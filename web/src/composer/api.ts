@@ -49,10 +49,10 @@ const modelChoiceSchema = z
 export type ModelChoice = z.infer<typeof modelChoiceSchema>
 
 // skippedMentionSchema is one mention the gateway did not attach: the path
-// as the browser sent it, and the generic reason it was left out.
-const skippedMentionSchema = z
-  .object({ path: z.string(), reason: z.enum(['too_large', 'missing', 'not_a_file']) })
-  .passthrough()
+// as the browser sent it, and the reason it was left out. The reason stays
+// a string, so a reason a later gateway adds is still shown instead of
+// failing the whole answer.
+const skippedMentionSchema = z.object({ path: z.string(), reason: z.string() }).passthrough()
 export type SkippedMention = z.infer<typeof skippedMentionSchema>
 
 // promptResponseSchema is the 202 body a prompt answers. Skipped is omitted
@@ -119,10 +119,12 @@ export function createComposerApi(client: ApiClient): ComposerApi {
       for (const mention of mentions) {
         form.append('mentions', mention)
       }
-      // An empty answer (a 204 from an older gateway) reads as accepted
-      // with no skipped mentions.
-      const answer = await client.sendForm<PromptResponse | undefined>(session(sessionId, 'prompt'), form)
-      return promptResponseSchema.parse(answer ?? { accepted: true })
+      // A 2xx means the gateway accepted the prompt, so the answer is a
+      // report and not a condition: one the schema cannot read still
+      // resolves accepted, with no skipped mentions named.
+      const answer = await client.sendForm<unknown>(session(sessionId, 'prompt'), form)
+      const parsed = promptResponseSchema.safeParse(answer)
+      return parsed.success ? parsed.data : { accepted: true, skipped: [] }
     },
     cancel: async (sessionId) => {
       await client.send('POST', session(sessionId, 'cancel'))

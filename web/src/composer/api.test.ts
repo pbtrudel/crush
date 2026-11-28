@@ -11,7 +11,8 @@ interface Call {
 }
 
 // fake answers each request from a table keyed by "METHOD path" and
-// records what was sent, so a test reads the request it caused.
+// records what was sent, so a test reads the request it caused. A Response
+// answer is returned as it is, status and body together.
 function fake(answers: Record<string, unknown>) {
   const calls: Call[] = []
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -20,6 +21,9 @@ function fake(answers: Record<string, unknown>) {
     const body = init?.body instanceof FormData ? init.body : init?.body ? JSON.parse(String(init.body)) : undefined
     calls.push({ path, method, body })
     const answer = answers[`${method} ${path}`]
+    if (answer instanceof Response) {
+      return answer
+    }
     return answer === undefined
       ? new Response(null, { status: 204 })
       : new Response(JSON.stringify(answer), { status: 200 })
@@ -30,7 +34,7 @@ function fake(answers: Record<string, unknown>) {
 
 describe('createComposerApi', () => {
   it('sends a prompt as multipart with its files and mentions', async () => {
-    const { api, calls } = fake({})
+    const { api, calls } = fake({ 'POST /api/sessions/s%201/prompt': { accepted: true } })
     const file = new File(['x'], 'shot.png', { type: 'image/png' })
     await api.sendPrompt('s 1', { text: 'Fix @a.go', files: [file], mentions: ['a.go', 'b.go'] })
     expect(calls[0].path).toBe('/api/sessions/s%201/prompt')
@@ -99,6 +103,31 @@ describe('createComposerApi', () => {
         { path: 'docs', reason: 'not_a_file' },
         { path: 'missing.go', reason: 'missing' },
       ],
+    })
+  })
+
+  it('accepts a prompt answer it cannot fully read', async () => {
+    // A reason the tab does not know yet is still a skip it can name.
+    const unknownReason = fake({
+      'POST /api/sessions/s1/prompt': new Response(
+        JSON.stringify({ accepted: true, skipped: [{ path: 'docs', reason: 'changed_later' }] }),
+        { status: 202 },
+      ),
+    })
+    await expect(unknownReason.api.sendPrompt('s1', { text: 'read @docs', files: [], mentions: ['docs'] })).resolves.toEqual({
+      accepted: true,
+      skipped: [{ path: 'docs', reason: 'changed_later' }],
+    })
+
+    // A body the schema cannot read is still a 2xx: the prompt was accepted.
+    const malformed = fake({
+      'POST /api/sessions/s1/prompt': new Response(JSON.stringify({ accepted: 'yes', skipped: 'nope' }), {
+        status: 202,
+      }),
+    })
+    await expect(malformed.api.sendPrompt('s1', { text: 'hi', files: [], mentions: [] })).resolves.toEqual({
+      accepted: true,
+      skipped: [],
     })
   })
 })

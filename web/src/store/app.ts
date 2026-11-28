@@ -331,7 +331,7 @@ export function reduceBootstrap(state: AppState, payload: Bootstrap): AppState {
     gatewayClosing: false,
     permissionMode: payload.permission_mode,
     inputMode: payload.input_mode,
-    planReadySessionId: payload.plan_ready_session_id ?? '',
+    planReadySessionId: payload.plan_ready_session_id,
   }
 }
 
