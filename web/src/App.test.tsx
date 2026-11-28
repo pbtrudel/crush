@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import type { ApiClient } from './api/http'
 import type { StreamClient } from './api/stream'
+import type { SessionRow } from './api/wire'
 import { useGateway, type Gateway } from './app/useGateway'
 import { createAppStore } from './store/app'
 import { memoryStorage } from './app/storage'
@@ -17,6 +18,18 @@ function gateway(overrides: Partial<Gateway> = {}): Gateway {
     client: { send: vi.fn(), get: vi.fn() } as unknown as ApiClient,
     stream: {} as StreamClient,
     store: createAppStore(memoryStorage()),
+    ...overrides,
+  }
+}
+
+function sessionRow(overrides: Partial<SessionRow> = {}): SessionRow {
+  return {
+    id: 's1',
+    parent_session_id: '',
+    title: 'Port the parser',
+    message_count: 0,
+    updated_at: 1,
+    status: 'idle',
     ...overrides,
   }
 }
@@ -87,5 +100,30 @@ describe('App', () => {
     // The launch token is gone from the address bar by now, so the only way
     // back is a fresh link from the terminal.
     expect(screen.getByText('/web')).toBeInTheDocument()
+  })
+
+  it('no longer draws the M1 alert row', () => {
+    render(<App />)
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull()
+  })
+
+  // P11: the open session's own error is the log's last row now, not a row
+  // of the shell above the conversation.
+  it('renders a session error as the end-of-log row', () => {
+    const store = createAppStore(memoryStorage())
+    store.set({ sessions: [sessionRow()], selectedSessionId: 's1' })
+    store.applyFrame({
+      seq: 1,
+      type: 'web_error',
+      payload: { session_id: 's1', code: 'prompt_failed', error: 'The prompt could not run.' },
+    })
+    vi.mocked(useGateway).mockReturnValue(gateway({ store }))
+    render(<App />)
+    const log = screen.getByTestId('conversation-log')
+    expect(within(log).getByRole('alert')).toHaveTextContent('The prompt could not run.')
+    const dismiss = within(log).getByRole('button', { name: 'Dismiss' })
+    // One Dismiss for the row, and it is the log's: no shell alert draws a
+    // second one above the conversation.
+    expect(screen.getAllByRole('button', { name: 'Dismiss' })).toEqual([dismiss])
   })
 })

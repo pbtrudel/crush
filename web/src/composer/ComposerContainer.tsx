@@ -18,6 +18,7 @@ import PermissionPicker from './PermissionPicker'
 import PlanHandoff from './PlanHandoff'
 import PlanModeChip from './PlanModeChip'
 import { handlePick, skillFiles, type ArgsRequest } from './picks'
+import { createPending, type Pending } from './pending'
 import { createRecallSelector } from './recall'
 import SideAnswer from './SideAnswer'
 import { maxPromptMentions, mentionSource, skippedMentionsText } from './sources/mentions'
@@ -29,6 +30,17 @@ export interface ComposerContainerProps {
   client: ApiClient
   store: Store<AppState> & AppStore
   storage: Storage
+  // onSent reports a prompt the composer delivered, with the session it
+  // went to: the log's retry row resends it when the turn fails. It is the
+  // session the request named, not the one on screen when it landed.
+  onSent?(sessionId: string, text: string): void
+  // pending is the per-session guard shared with the log's retry row, so a
+  // retry never races a prompt or a run for the same session. A container
+  // rendered on its own keeps its own.
+  pending?: Pending
+  // editorFocus is a counter the conversation bumps after its error row
+  // goes, so the editor takes the focus back instead of the body.
+  editorFocus?: number
 }
 
 const noQueue: string[] = []
@@ -72,8 +84,18 @@ function withoutToken(draft: Draft, token: string): Draft | null {
 // conversation above it is keyed by the session; the composer is not, so
 // its editor follows the selection and a pending edit is written under the
 // session it belongs to before the next session's draft loads.
-export default function ComposerContainer({ sessionId, client, store, storage }: ComposerContainerProps) {
+export default function ComposerContainer({
+  sessionId,
+  client,
+  store,
+  storage,
+  onSent,
+  pending: sharedPending,
+  editorFocus = 0,
+}: ComposerContainerProps) {
   const api = useMemo(() => createComposerApi(client), [client])
+  const [ownPending] = useState(createPending)
+  const pending = sharedPending ?? ownPending
   const toasts = useToasts()
   const status = useStore(store, (state) => state.sessions.find((row) => row.id === sessionId)?.status)
   const queued = useStore(store, (state) =>
@@ -195,20 +217,33 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
     [sessionId, store],
   )
 
-  // pendingRuns holds the sessions a picked command or MCP prompt is still
-  // running in, keyed by the view the pick came from (null is the
-  // new-session view). A run is one per session at a time: while one is in
-  // flight the composer refuses a prompt and ignores a second run pick.
-  const pendingRuns = useRef(new Set<string | null>())
+  // The guard owns "a request is in flight for this session"; runsPending is
+  // its rendered answer for the composer's aria-busy and Send button. A run
+  // is one per session at a time: while one is in flight the composer
+  // refuses a prompt and ignores a second run pick.
   const [runsPending, setRunsPending] = useState<ReadonlySet<string | null>>(() => new Set())
-  const markRun = useCallback((target: string | null, pending: boolean) => {
-    if (pending) {
-      pendingRuns.current.add(target)
-    } else {
-      pendingRuns.current.delete(target)
-    }
-    setRunsPending(new Set(pendingRuns.current))
-  }, [])
+  const markRun = useCallback(
+    (target: string | null, running: boolean) => {
+      if (running) {
+        if (!pending.hold(target)) {
+          return false
+        }
+      } else {
+        pending.release(target)
+      }
+      setRunsPending((current) => {
+        const next = new Set(current)
+        if (running) {
+          next.add(target)
+        } else {
+          next.delete(target)
+        }
+        return next
+      })
+      return true
+    },
+    [pending],
+  )
 
   // The cards above the editor, keyed by the session they came from: only
   // the card for the session on screen renders, so a switch can never show
@@ -302,7 +337,7 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
   const dispatch = useCallback(
     async (id: ActionId, text: string, attachments = 0) => {
       const target = sessionId
-      if (pendingRuns.current.has(target)) {
+      if (pending.busy(target)) {
         return false
       }
       const spec = actionSpecs.find((entry) => entry.id === id)
@@ -323,7 +358,9 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
         toasts.push('info', 'Actions do not take attachments.')
         return false
       }
-      markRun(target, true)
+      if (!markRun(target, true)) {
+        return false
+      }
       // forSession is the session the request went to, named in a toast
       // when the view moves before its answer lands.
       let forSession: string | null = target
@@ -349,14 +386,14 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
         markRun(target, false)
       }
     },
-    [api, ensureOpenSession, markRun, openedAfterSuccess, sessionId, showResult, store, toasts],
+    [api, ensureOpenSession, markRun, openedAfterSuccess, pending, sessionId, showResult, store, toasts],
   )
 
   const onSubmit = useCallback(
     async ({ draft, files }: Submission) => {
       // A run owns the session: a prompt must not slip out beside it, even
       // when the key that asked for it missed the composer's own guard.
-      if (pendingRuns.current.has(sessionId)) {
+      if (pending.busy(sessionId)) {
         return false
       }
       const mentions = draftMentions(draft)
@@ -380,17 +417,26 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
         toasts.push('info', `A prompt can mention at most ${maxPromptMentions} files.`)
         return false
       }
+      // The prompt holds the session's guard from before the first request
+      // to its settle, so the log's retry cannot send beside it.
+      if (!pending.hold(sessionId)) {
+        return false
+      }
       try {
         const id = await ensureOpenSession()
         // A skill travels as the Markdown file the agent reads. A failed
         // attach fails the send: the draft, chips and all stay where they
         // are, and the toast names the reason.
         const skills = await skillFiles(api, draftSkills(draft))
+        const text = draftText(draft)
         const answer = await api.sendPrompt(id, {
-          text: draftText(draft),
+          text,
           files: [...files, ...skills],
           mentions,
         })
+        // The prompt went through: the log's retry row may now resend it
+        // for the session the request named, whichever one is on screen.
+        onSent?.(id, text)
         // A mention the gateway skipped still names the file in the prompt
         // and leaves it for the agent to read. Say which ones, with the
         // session's title when the view moved while the send was in
@@ -405,9 +451,11 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
       } catch (cause) {
         toasts.push('error', errorText(cause))
         return false
+      } finally {
+        pending.release(sessionId)
       }
     },
-    [api, dispatch, ensureOpenSession, openedAfterSuccess, sessionId, store, toasts],
+    [api, dispatch, ensureOpenSession, onSent, openedAfterSuccess, pending, sessionId, store, toasts],
   )
 
   const sources = useMemo(
@@ -467,14 +515,14 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
           }
         },
         opened: openedAfterSuccess,
-        runPending: () => pendingRuns.current.has(target),
+        runPending: () => pending.busy(target),
         runStarted: () => markRun(target, true),
         runSettled: () => markRun(target, false),
         runAction: (id, text) => dispatch(id, text),
         settle,
       })
     },
-    [api, dispatch, ensureOpenSession, markRun, openedAfterSuccess, sessionId, settle, toasts],
+    [api, dispatch, ensureOpenSession, markRun, openedAfterSuccess, pending, sessionId, settle, toasts],
   )
 
   const onStop = useCallback(() => {
@@ -577,7 +625,7 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
       sources={sources}
       onPick={onPick}
       runPending={runsPending.has(sessionId)}
-      isRunPending={() => pendingRuns.current.has(sessionId)}
+      isRunPending={() => pending.busy(sessionId)}
       onSubmit={onSubmit}
       onStop={onStop}
       onClearQueue={onClearQueue}
@@ -592,7 +640,7 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
         </>
       }
       above={above}
-      focusEditor={focusTick}
+      focusEditor={focusTick + editorFocus}
       onEscape={() => {
         if (showPlan) {
           // The card's own guard decides: a handoff in flight keeps both

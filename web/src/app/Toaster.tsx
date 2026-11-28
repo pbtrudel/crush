@@ -7,9 +7,9 @@ export interface ToasterProps {
   toasts: Toasts
 }
 
-// focusMain moves focus to the shell's content region, the destination
-// Alert uses when its row goes: the dismiss button is about to unmount and
-// focus would otherwise fall to the body.
+// focusMain moves focus to the shell's content region when a dismissed
+// toast had it: the dismiss button is about to unmount and focus would
+// otherwise fall to the body.
 function focusMain(): void {
   const region = document.querySelector('main')
   if (region instanceof HTMLElement) {

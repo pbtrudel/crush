@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 
-import Alert from './app/Alert'
 import ConnectionStatus from './app/ConnectionStatus'
 import { safeStorage } from './app/storage'
 import Toaster from './app/Toaster'
@@ -30,17 +29,18 @@ export default function App() {
     return <Unauthorized />
   }
 
-  // The sidebar, the error row and the conversation share the frame: the
-  // first two belong to the shell, the conversation reads the selected
-  // session from the same store. The toaster is the tab's one notification
-  // stack and hands its toasts to every composer action below the provider.
+  // The sidebar and the conversation share the frame: the sidebar belongs
+  // to the shell, the conversation reads the selected session from the same
+  // store. A session's own error is the conversation log's last row now, so
+  // the frame has no row of its own for it. The toaster is the tab's one
+  // notification stack and hands its toasts to every composer action below
+  // the provider.
   return (
     <ToastContext.Provider value={toasts}>
       <AppFrame
         sidebar={<SidebarContainer client={gateway.client} store={gateway.store} />}
         status={<ConnectionStatus store={gateway.store} />}
       >
-        <Alert store={gateway.store} />
         <ConversationContainer client={gateway.client} store={gateway.store} storage={storage} />
       </AppFrame>
       <Toaster toasts={toasts} />

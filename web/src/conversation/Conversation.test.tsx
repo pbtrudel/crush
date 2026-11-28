@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -641,6 +641,80 @@ describe('Conversation', () => {
     expect(log.scrollTop).toBe(900)
   })
 
+  it('waits for an opened row to settle before re-pinning the log', () => {
+    vi.useFakeTimers()
+    const hold = createFollowHold()
+    const withCall: WireMessage = {
+      ...entry('m2', 'running it'),
+      parts: [
+        { type: 'text', data: { text: 'running it' } },
+        { type: 'tool_call', data: { id: 'tc-1', name: 'bash', input: '{"command":"ls"}', finished: true } },
+      ],
+    }
+    render(
+      <ToolEnvironmentProvider onReaderExpand={hold.hold}>
+        <Conversation {...props({ messages: [messages[0], withCall], followHold: hold })} />
+      </ToolEnvironmentProvider>,
+    )
+    const log = screen.getByTestId('conversation-log')
+    scrollState(log, { scrollTop: 4400, scrollHeight: 5000, clientHeight: 600 })
+    fireEvent.scroll(log)
+    fireEvent.click(screen.getByRole('button', { name: /Bash/ }))
+    // The row mounts before its body lays out: half grown, the log still
+    // reads as its end. That frame must not re-pin, or the log follows the
+    // very growth the reader asked to see.
+    ;(log as { scrollHeight: number }).scrollHeight = 5010
+    act(() => {
+      vi.advanceTimersToNextFrame()
+    })
+    expect(screen.getByRole('button', { name: 'Back to bottom' })).toBeInTheDocument()
+    // The rest lands past the slack: still no re-pin.
+    ;(log as { scrollHeight: number }).scrollHeight = 5040
+    act(() => {
+      vi.advanceTimersToNextFrame()
+    })
+    expect(screen.getByRole('button', { name: 'Back to bottom' })).toBeInTheDocument()
+  })
+
+  it('re-pins a staged growth that still fits the slack once it settles', () => {
+    vi.useFakeTimers()
+    const hold = createFollowHold()
+    const withCall: WireMessage = {
+      ...entry('m2', 'running it'),
+      parts: [
+        { type: 'text', data: { text: 'running it' } },
+        { type: 'tool_call', data: { id: 'tc-1', name: 'bash', input: '{"command":"ls"}', finished: true } },
+      ],
+    }
+    render(
+      <ToolEnvironmentProvider onReaderExpand={hold.hold}>
+        <Conversation {...props({ messages: [messages[0], withCall], followHold: hold })} />
+      </ToolEnvironmentProvider>,
+    )
+    const log = screen.getByTestId('conversation-log')
+    scrollState(log, { scrollTop: 4400, scrollHeight: 5000, clientHeight: 600 })
+    fireEvent.scroll(log)
+    fireEvent.click(screen.getByRole('button', { name: /Bash/ }))
+    ;(log as { scrollHeight: number }).scrollHeight = 5010
+    act(() => {
+      vi.advanceTimersToNextFrame()
+    })
+    ;(log as { scrollHeight: number }).scrollHeight = 5020
+    act(() => {
+      vi.advanceTimersToNextFrame()
+    })
+    expect(screen.getByRole('button', { name: 'Back to bottom' })).toBeInTheDocument()
+    // Two frames without growth settle the height; the 20px gap is inside
+    // the slack, so the log re-pins.
+    act(() => {
+      vi.advanceTimersToNextFrame()
+    })
+    act(() => {
+      vi.advanceTimersToNextFrame()
+    })
+    expect(screen.queryByRole('button', { name: 'Back to bottom' })).toBeNull()
+  })
+
   it('keeps the picked turn current when the browser caps the jump at the end', async () => {
     const many = [
       entry('u1', 'first ask', 'user'),
@@ -669,5 +743,99 @@ describe('Conversation', () => {
       'aria-current',
       'true',
     )
+  })
+
+  it('offers Retry under a canceled last turn and announces the end', () => {
+    const onRetry = vi.fn()
+    const canceled: WireMessage = {
+      ...entry('m2', 'half'),
+      parts: [{ type: 'text', data: { text: 'half' } }, { type: 'finish', data: { reason: 'canceled', time: 2 } }],
+    }
+    const { rerender } = render(<Conversation {...props({ status: 'running', messages: [messages[0], canceled] })} />)
+    // A turn still running offers no retry: the session is not idle.
+    expect(screen.queryByRole('button', { name: 'Retry the last prompt' })).toBeNull()
+    rerender(
+      <Conversation
+        {...props({ status: 'idle', messages: [messages[0], canceled], endOfTurn: { error: null, onRetry, onDismissError: vi.fn() } })}
+      />,
+    )
+    expect(screen.getByRole('status', { name: 'Reply status' })).toHaveTextContent('Reply canceled.')
+    expect(screen.getByRole('button', { name: 'Retry the last prompt' })).toBeInTheDocument()
+    expect(screen.getByTestId('conversation-log')).toHaveAttribute('aria-live', 'off')
+  })
+
+  it('offers no Retry while a turn is queued', () => {
+    const canceled: WireMessage = {
+      ...entry('m2', 'half'),
+      parts: [{ type: 'text', data: { text: 'half' } }, { type: 'finish', data: { reason: 'canceled', time: 2 } }],
+    }
+    render(
+      <Conversation
+        {...props({
+          status: 'queued',
+          messages: [messages[0], canceled],
+          endOfTurn: { error: null, onRetry: vi.fn(), onDismissError: vi.fn() },
+        })}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: 'Retry the last prompt' })).toBeNull()
+  })
+
+  it('keeps a new error row in view while the log is pinned at its end', () => {
+    const onDismissError = vi.fn()
+    const { rerender } = render(<Conversation {...props()} />)
+    const log = screen.getByTestId('conversation-log')
+    scrollState(log, { scrollTop: 4400, scrollHeight: 5000, clientHeight: 600 })
+    fireEvent.scroll(log)
+    rerender(
+      <Conversation
+        {...props({
+          endOfTurn: {
+            error: { session_id: 's1', code: 'prompt_failed', error: 'The prompt could not run.' },
+            onRetry: null,
+            onDismissError,
+          },
+        })}
+      />,
+    )
+    // The row lives in the log after the last turn...
+    expect(within(log).getByRole('alert')).toHaveTextContent('The prompt could not run.')
+    // ...and the pinned log follows it into view.
+    expect(log.scrollTop).toBe(5000)
+  })
+
+  it('asks the container to dismiss the session error', async () => {
+    const onDismissError = vi.fn()
+    render(
+      <Conversation
+        {...props({
+          endOfTurn: {
+            error: { session_id: 's1', code: 'prompt_failed', error: 'The prompt could not run.' },
+            onRetry: null,
+            onDismissError,
+          },
+        })}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(onDismissError).toHaveBeenCalledOnce()
+  })
+
+  it('hides the error row Retry while a turn is running', () => {
+    render(
+      <Conversation
+        {...props({
+          status: 'running',
+          endOfTurn: {
+            error: { session_id: 's1', code: 'prompt_failed', error: 'The prompt could not run.' },
+            onRetry: vi.fn(),
+            onDismissError: vi.fn(),
+          },
+        })}
+      />,
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent('The prompt could not run.')
+    expect(screen.queryByRole('button', { name: 'Retry the last prompt' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument()
   })
 })

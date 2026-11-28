@@ -4,6 +4,7 @@ import toaster from '../app/Toaster.module.css?raw'
 import copy from '../chat/CopyButton.module.css?raw'
 import markdown from '../chat/markdown/Markdown.module.css?raw'
 import message from '../chat/MessageView.module.css?raw'
+import conversation from '../conversation/Conversation.module.css?raw'
 import caps from '../tools/Tools.module.css?raw'
 import { contrast, rgbOf, vars, type Rgb } from './contrast'
 import app from './app.css?raw'
@@ -118,6 +119,28 @@ describe('toast colours', () => {
       const surface = rgbOf(local.get('toast-bg') ?? '', sheet)
       for (const ink of ['toast-fg', 'toast-error-fg']) {
         expect(contrast(rgbOf(local.get(ink) ?? '', sheet), surface), ink).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  })
+})
+
+describe('end-of-turn colours', () => {
+  it('keeps the error row ink and its actions at 4.5:1 on the page in both themes', () => {
+    // The dark block overrides only the ink the light block sets, so the
+    // dark map is the light block with the dark block on top.
+    const lightConversation = vars(conversation, 'light')
+    const darkConversation = new Map([...lightConversation, ...vars(conversation, 'dark')])
+    for (const [name, sheet, local] of [
+      ['light', light, lightConversation],
+      ['dark', dark, darkConversation],
+    ] as const) {
+      const page = rgbOf('var(--dsw-alias-bg-base)', sheet)
+      // The error sentence, and the row's own sentence and Dismiss/Retry
+      // buttons, which inherit the row's ink.
+      for (const ink of ['end-error-fg', 'end-row-fg']) {
+        expect(contrast(rgbOf(local.get(ink) ?? '', sheet), page), `${name} ${ink}`).toBeGreaterThanOrEqual(
+          4.5,
+        )
       }
     }
   })

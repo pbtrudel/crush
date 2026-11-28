@@ -1,9 +1,20 @@
 import { useCallback, useMemo, useState } from 'react'
 
 import type { ApiClient } from '../api/http'
+import { errorText, useToasts } from '../app/toasts'
 import { renderTranscript } from '../chat/Transcript'
+import { createComposerApi } from '../composer/api'
 import ComposerContainer from '../composer/ComposerContainer'
-import { visibleMessages, type AppState, type AppStore, type MessagesPage, type WireMessage } from '../store/app'
+import { createPending, type Pending } from '../composer/pending'
+import { recallList } from '../composer/recall'
+import {
+  visibleMessages,
+  visibleSessionError,
+  type AppState,
+  type AppStore,
+  type MessagesPage,
+  type WireMessage,
+} from '../store/app'
 import { useStore, type Store } from '../store/store'
 import { ToolEnvironmentProvider } from '../tools/environment'
 import Conversation from './Conversation'
@@ -38,6 +49,23 @@ export default function ConversationContainer({ client, store, storage }: Conver
     store,
     (state) => state.sessions.find((row) => row.id === state.selectedSessionId)?.title ?? '',
   )
+  // pending is the one per-session guard a prompt, a command run and the
+  // log's retry share: none of them starts beside another for the session.
+  const [pending] = useState(createPending)
+  // lastSent remembers the prompt the composer delivered to each session.
+  // A prompt that failed before the agent wrote it is only known here, so
+  // the retry row would have nothing to send otherwise.
+  const [lastSent, setLastSent] = useState<Record<string, string>>({})
+  const onSent = useCallback((sentSession: string, text: string) => {
+    setLastSent((current) => ({ ...current, [sentSession]: text }))
+  }, [])
+  // A dismissed error hands the focus to the editor: the row's button is
+  // about to unmount, and focus would otherwise fall to the body.
+  const [editorFocus, setEditorFocus] = useState(0)
+  const dismissError = useCallback(() => {
+    setEditorFocus((tick) => tick + 1)
+    store.dismissError()
+  }, [store])
   return (
     <div className={styles.column}>
       <SessionConversation
@@ -46,8 +74,19 @@ export default function ConversationContainer({ client, store, storage }: Conver
         title={title}
         client={client}
         store={store}
+        pending={pending}
+        lastSent={sessionId === null ? null : (lastSent[sessionId] ?? null)}
+        onDismissError={dismissError}
       />
-      <ComposerContainer sessionId={sessionId} client={client} store={store} storage={storage} />
+      <ComposerContainer
+        sessionId={sessionId}
+        client={client}
+        store={store}
+        storage={storage}
+        pending={pending}
+        onSent={onSent}
+        editorFocus={editorFocus}
+      />
     </div>
   )
 }
@@ -57,9 +96,20 @@ interface SessionConversationProps {
   title: string
   client: ApiClient
   store: Store<AppState> & AppStore
+  pending: Pending
+  lastSent: string | null
+  onDismissError(): void
 }
 
-function SessionConversation({ sessionId, title, client, store }: SessionConversationProps) {
+function SessionConversation({
+  sessionId,
+  title,
+  client,
+  store,
+  pending,
+  lastSent,
+  onDismissError,
+}: SessionConversationProps) {
   const data = useStore(store, (state) => (sessionId === null ? undefined : state.sessionData[sessionId]))
   const older = data?.older ?? noPages
   const live = data?.messages ?? noPages
@@ -81,7 +131,7 @@ function SessionConversation({ sessionId, title, client, store }: SessionConvers
     void client
       .get<MessagesPage>(`/api/sessions/${encodeURIComponent(sessionId)}/messages${query}`)
       .then((page) => store.applyOlderPage(ticket, page))
-      .catch((cause: unknown) => store.failOlderPage(ticket, errorText(cause)))
+      .catch((cause: unknown) => store.failOlderPage(ticket, pageErrorText(cause)))
   }, [client, sessionId, store])
 
   // The row keeps its identity until a frame changes it, so this selector
@@ -109,6 +159,42 @@ function SessionConversation({ sessionId, title, client, store }: SessionConvers
   // session, and so is this component.
   const [followHold] = useState(createFollowHold)
 
+  const api = useMemo(() => createComposerApi(client), [client])
+  const toasts = useToasts()
+  const error = useStore(store, visibleSessionError)
+  // The retry sends the prompt the composer last delivered for this session,
+  // or the session's own last prompt when the tab has not sent one.
+  const lastPrompt = useMemo(() => recallList(messages)[0] ?? null, [messages])
+  const retryText = lastSent ?? lastPrompt
+  const retry = useMemo(() => {
+    if (sessionId === null || retryText === null) {
+      return null
+    }
+    return () => {
+      // One request at a time for the session: a second click, or a click
+      // while a prompt or a command run is in flight, sends nothing.
+      if (!pending.hold(sessionId)) {
+        return
+      }
+      const answered = error
+      api
+        .sendPrompt(sessionId, { text: retryText, files: [], mentions: [] })
+        .then(() => {
+          // The error this retry answered is the one it clears: one that
+          // landed while it was in flight is not this row's to dismiss.
+          if (answered !== null && store.get().error === answered) {
+            store.dismissError()
+          }
+        })
+        .catch((cause: unknown) => toasts.push('error', errorText(cause)))
+        .finally(() => pending.release(sessionId))
+    }
+  }, [api, error, pending, retryText, sessionId, store, toasts])
+  const endOfTurn = useMemo(
+    () => ({ error, onRetry: retry, onDismissError }),
+    [error, onDismissError, retry],
+  )
+
   // renderTranscript is the module's own function, so the environment's value
   // keeps its identity between renders and a streamed delta re-renders no
   // tool row but the one it changed.
@@ -130,6 +216,7 @@ function SessionConversation({ sessionId, title, client, store }: SessionConvers
           status={row?.status}
           usage={usage}
           followHold={followHold}
+          endOfTurn={endOfTurn}
           onLoadOlder={loadOlder}
         />
       </ToolEnvironmentProvider>
@@ -137,8 +224,8 @@ function SessionConversation({ sessionId, title, client, store }: SessionConvers
   )
 }
 
-// errorText is the gateway's own sentence for a refused request. The token
-// and the request never reach it.
-function errorText(cause: unknown): string {
+// pageErrorText is what a failed older page says: the gateway's own sentence
+// for a refused request, or the thrown value for anything else.
+function pageErrorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }

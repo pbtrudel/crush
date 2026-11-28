@@ -42,7 +42,8 @@ describe('Toaster', () => {
     })
     const alert = screen.getByRole('alert')
     // The live region says the message and nothing else: the button adds no
-    // glyph and its name is the constant "Dismiss", as in Alert.
+    // glyph and its name is the constant "Dismiss", as in the log's error
+    // row.
     expect(alert.textContent).toBe('refused')
     const button = screen.getByRole('button', { name: 'Dismiss' })
     expect(button).toHaveAccessibleName('Dismiss')

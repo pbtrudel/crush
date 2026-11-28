@@ -2,14 +2,17 @@ import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/rea
 import { clsx } from 'clsx'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import type { SessionStatus } from '../api/wire'
+import type { SessionStatus, WebError } from '../api/wire'
 import MessageView, { drawsNothing } from '../chat/MessageView'
+import { finishOf, messageParts } from '../chat/parts'
 import { isTurnActive } from '../chat/toolStatus'
 import { turnFooters } from '../chat/turns'
 import { useResults } from '../chat/useResults'
 import UsageSummary, { type Usage } from '../chat/UsageSummary'
 import type { WireMessage } from '../store/app'
+import EndOfTurn, { retryReason } from './EndOfTurn'
 import type { FollowHold } from './followHold'
+import ReplyStatus from './ReplyStatus'
 import { anchoredScrollTop, isAtEnd, prependedCount } from './scroll'
 import TurnRail from './TurnRail'
 import { turnMarks, type TurnMark } from './turns'
@@ -29,6 +32,9 @@ export interface ConversationProps {
   // followHold carries the reader's expansions; without one the log
   // follows every mutation while pinned, as before.
   followHold?: FollowHold
+  // endOfTurn is the session's error and the retry the container offers;
+  // without it the log draws neither row.
+  endOfTurn?: { error: WebError | null; onRetry: (() => void) | null; onDismissError(): void }
   onLoadOlder(): void
 }
 
@@ -122,6 +128,7 @@ function Log({
   status,
   usage = null,
   followHold,
+  endOfTurn,
   onLoadOlder,
 }: ConversationProps) {
   const log = useRef<HTMLDivElement>(null)
@@ -154,6 +161,12 @@ function Log({
   // Only the turn after the last user message can still be running.
   const lastUser = drawn.findLastIndex((entry) => entry.role === 'user')
   const live = isTurnActive(status)
+  // The last turn's finish, by the last assistant row the log draws: a
+  // canceled or failed finish draws its notice, so its row carries it.
+  const lastFinish = useMemo(() => {
+    const last = drawn.findLast((entry) => entry.role === 'assistant')
+    return last === undefined ? null : finishOf(messageParts(last))
+  }, [drawn])
 
   const rangeExtractor = useCallback(
     (range: Range) => {
@@ -211,8 +224,12 @@ function Log({
   // A reader expansion unpins the log before its content grows, so the
   // observer and the layout effect leave the view where the reader is.
   // A short log, or a growth that still fits the view, is at its end all
-  // the same: the next frame re-pins it, so the button does not strand
-  // the reader away from the live edge.
+  // the same: the next settled frame re-pins it, so the button does not
+  // strand the reader away from the live edge. A reader expansion can land
+  // in more than one commit (a row mounts, then its body lays out), so the
+  // height must hold across two frames before the end is trusted: a
+  // half-grown frame reads as the end of a log that is about to grow past
+  // it, and re-pinning there would follow the very row the reader opened.
   useEffect(() => {
     if (followHold === undefined) {
       return
@@ -224,16 +241,30 @@ function Log({
       if (frame !== undefined) {
         cancelAnimationFrame(frame)
       }
-      frame = requestAnimationFrame(() => {
+      let height = log.current?.scrollHeight
+      let still = 1
+      const check = () => {
         frame = undefined
         const element = log.current
         if (element === null || !isAtEnd(element)) {
           return
         }
+        const next = element.scrollHeight
+        if (next === height) {
+          still += 1
+        } else {
+          height = next
+          still = 0
+        }
+        if (still < 2) {
+          frame = requestAnimationFrame(check)
+          return
+        }
         pinned.current = true
         setAway(false)
         element.scrollTop = element.scrollHeight
-      })
+      }
+      frame = requestAnimationFrame(check)
     })
     return () => {
       unsubscribe()
@@ -400,6 +431,17 @@ function Log({
               )
             })}
           </div>
+          {endOfTurn !== undefined ? (
+            <EndOfTurn
+              error={endOfTurn.error}
+              // A queued session has a turn waiting, so it is not idle: its
+              // retry would race the turn about to start. The same gate
+              // hides the error row's Retry while a turn is in flight.
+              retryReason={retryReason(lastFinish, live || status === 'queued')}
+              onRetry={live || status === 'queued' ? null : endOfTurn.onRetry}
+              onDismiss={endOfTurn.onDismissError}
+            />
+          ) : null}
         </div>
         {away ? (
           <button type="button" className={styles.toEnd} onClick={jumpToEnd}>
@@ -407,6 +449,7 @@ function Log({
           </button>
         ) : null}
       </div>
+      <ReplyStatus status={status} finish={lastFinish} />
     </section>
   )
 }
