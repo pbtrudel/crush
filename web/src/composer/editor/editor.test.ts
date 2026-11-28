@@ -2,6 +2,8 @@ import {
   $getRoot,
   $getSelection,
   $isRangeSelection,
+  $isTextNode,
+  TextNode,
   getNearestEditorFromDOMNode,
   PASTE_COMMAND,
   type LexicalEditor,
@@ -9,7 +11,12 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { normalizeDraft, textDraft } from '../draft'
-import { $isChipNode } from './ChipNode'
+import {
+  $createChipNode,
+  $isChipNode,
+  ChipNode,
+  type SerializedChipNode,
+} from './ChipNode'
 import { createComposerEditor, readDraft, registerComposerCore, writeDraft } from './editor'
 
 let editor: LexicalEditor
@@ -56,6 +63,77 @@ describe('the composer editor', () => {
       expect(chips).toHaveLength(3)
       expect(chips.every((chip) => chip.isToken())).toBe(true)
     })
+  })
+
+  it('gives every chip kind a distinct accessible name', () => {
+    writeDraft(editor, draft)
+    const names = [...root.querySelectorAll('[data-chip]')].map((chip) =>
+      chip.getAttribute('aria-label'),
+    )
+    expect(names).toEqual(['Command /note', 'File @a.go', 'Skill /go-tests'])
+    expect(root.textContent).toBe('/note fix @a.gothen /go-tests')
+  })
+
+  it('rejects a chip whose label, path, name or id is blank', () => {
+    editor.update(() => {
+      expect(() => $createChipNode({ kind: 'command', id: 'note', label: '  ' })).toThrow(
+        /non-empty/,
+      )
+      expect(() => $createChipNode({ kind: 'command', id: '', label: '/note' })).toThrow(
+        /non-empty/,
+      )
+      expect(() => $createChipNode({ kind: 'mention', path: '' })).toThrow(/non-empty/)
+      expect(() => $createChipNode({ kind: 'skill', name: ' ' })).toThrow(/non-empty/)
+    }, { discrete: true })
+  })
+
+  it('round-trips a chip through exportJSON and importJSON', () => {
+    writeDraft(editor, draft)
+    const exported = editor.getEditorState().read(() => {
+      const chip = $getRoot().getAllTextNodes().find($isChipNode)
+      if (!chip) {
+        throw new Error('expected a chip')
+      }
+      return chip.exportJSON()
+    })
+    editor.update(() => {
+      const imported = ChipNode.importJSON(exported)
+      expect($isChipNode(imported)).toBe(true)
+      if ($isChipNode(imported)) {
+        expect(imported.exportJSON()).toEqual(exported)
+        expect(imported.isToken()).toBe(true)
+      }
+    }, { discrete: true })
+  })
+
+  it('imports a malformed chip as plain text', () => {
+    const base: SerializedChipNode = {
+      type: 'crush-chip',
+      version: 1,
+      text: '/note',
+      format: 0,
+      style: '',
+      mode: 'token',
+      detail: 0,
+    }
+    const payloads: SerializedChipNode[] = [
+      base,
+      { ...base, part: { kind: 'command', id: 'note', label: '' } as SerializedChipNode['part'] },
+      { ...base, part: { kind: 'mention', path: ' ' } as SerializedChipNode['part'] },
+      { ...base, part: { kind: 'chip' } as unknown as SerializedChipNode['part'] },
+    ]
+    for (const payload of payloads) {
+      editor.update(() => {
+        const imported = ChipNode.importJSON(payload)
+        expect($isChipNode(imported)).toBe(false)
+        expect(imported).toBeInstanceOf(TextNode)
+        expect($isTextNode(imported)).toBe(true)
+        if ($isTextNode(imported)) {
+          expect(imported.getTextContent()).toBe('/note')
+          expect(imported.isToken()).toBe(false)
+        }
+      }, { discrete: true })
+    }
   })
 
   it('leaves the caret at the end of a written draft', () => {

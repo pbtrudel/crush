@@ -1,4 +1,10 @@
-import { normalizeDraft, type Draft, type DraftPart } from './draft'
+import {
+  chipPartFrom,
+  isDraftEmpty,
+  normalizeDraft,
+  type Draft,
+  type DraftPart,
+} from './draft'
 
 export const draftsKey = 'crush.drafts'
 
@@ -6,12 +12,19 @@ export const draftsKey = 'crush.drafts'
 // session id never starts with "~", so it cannot collide.
 export const newSessionKey = '~new'
 
-// maxDraftBytes bounds one stored draft. A draft past it is not written:
-// the editor keeps it, and the last one that fit stays in storage.
-export const maxDraftBytes = 64 * 1024
+// maxDraftUnits bounds one stored draft, counted in UTF-16 code units:
+// the unit a JavaScript string's length and localStorage's quota use. A
+// draft past it is not written: the editor keeps it, and the last one
+// that fit stays in storage.
+export const maxDraftUnits = 64 * 1024
 
-// maxStoredDrafts bounds the whole map too, so a workspace that never
-// prunes cannot grow the value without limit. The oldest write goes first.
+// maxStoredUnits bounds the whole serialized map, also in UTF-16 code
+// units. The oldest-updated entries are evicted before a write that would
+// pass it.
+export const maxStoredUnits = 1024 * 1024
+
+// maxStoredDrafts bounds the number of sessions too, so tiny drafts cannot
+// grow the map without limit. The oldest write goes first.
 export const maxStoredDrafts = 100
 
 type Stored = Record<string, DraftPart[]>
@@ -25,20 +38,10 @@ function validPart(value: unknown): DraftPart | null {
     return null
   }
   const part = value as Record<string, unknown>
-  switch (part.kind) {
-    case 'text':
-      return typeof part.text === 'string' ? { kind: 'text', text: part.text } : null
-    case 'mention':
-      return typeof part.path === 'string' ? { kind: 'mention', path: part.path } : null
-    case 'skill':
-      return typeof part.name === 'string' ? { kind: 'skill', name: part.name } : null
-    case 'command':
-      return typeof part.id === 'string' && typeof part.label === 'string'
-        ? { kind: 'command', id: part.id, label: part.label }
-        : null
-    default:
-      return null
+  if (part.kind === 'text') {
+    return typeof part.text === 'string' ? { kind: 'text', text: part.text } : null
   }
+  return chipPartFrom(value)
 }
 
 // readAll answers every stored draft, dropping what does not parse: one
@@ -76,6 +79,44 @@ function writeAll(storage: Storage, drafts: Stored): boolean {
   }
 }
 
+// storedUnits is the size localStorage meters: the serialized map in
+// UTF-16 code units.
+function storedUnits(drafts: Stored): number {
+  return JSON.stringify(drafts).length
+}
+
+// trimToUnits evicts the oldest-updated entries until the serialized map
+// fits. saveDraft deletes and re-inserts the key it writes, so the map's
+// key order is the update order and the first key is the oldest. The key
+// just written is never evicted here.
+function trimToUnits(drafts: Stored, keep: string): boolean {
+  while (storedUnits(drafts) > maxStoredUnits) {
+    const oldest = Object.keys(drafts).find((key) => key !== keep)
+    if (oldest === undefined) {
+      return false
+    }
+    delete drafts[oldest]
+  }
+  return true
+}
+
+// writeBounded trims the map and writes it. If the browser still refuses
+// the write (a lower quota, or another tab taking the room), it gives up
+// the next-oldest entry and retries once.
+function writeBounded(storage: Storage, drafts: Stored, keep: string): boolean {
+  if (!trimToUnits(drafts, keep)) {
+    return false
+  }
+  if (writeAll(storage, drafts)) {
+    return true
+  }
+  const oldest = Object.keys(drafts).find((candidate) => candidate !== keep)
+  if (oldest !== undefined) {
+    delete drafts[oldest]
+  }
+  return writeAll(storage, drafts)
+}
+
 export function loadDraft(storage: Storage, sessionId: string | null): Draft {
   return normalizeDraft(readAll(storage)[keyFor(sessionId)] ?? [])
 }
@@ -85,23 +126,22 @@ export function loadDraft(storage: Storage, sessionId: string | null): Draft {
 export function saveDraft(storage: Storage, sessionId: string | null, draft: Draft): boolean {
   const drafts = readAll(storage)
   const key = keyFor(sessionId)
-  const empty = draft.parts.every((part) => part.kind === 'text' && part.text.trim() === '')
-  if (empty) {
+  if (isDraftEmpty(draft)) {
     delete drafts[key]
-    return writeAll(storage, drafts)
+    return writeBounded(storage, drafts, key)
   }
-  if (JSON.stringify(draft.parts).length > maxDraftBytes) {
+  if (JSON.stringify(draft.parts).length > maxDraftUnits) {
     return false
   }
-  // Re-insert the key so the map's order is the write order, which is
-  // what the cap below evicts from.
+  // Re-insert the key so the map's order is the update order, which is
+  // what the eviction reads.
   delete drafts[key]
   drafts[key] = draft.parts
   const keys = Object.keys(drafts)
   for (const stale of keys.slice(0, Math.max(0, keys.length - maxStoredDrafts))) {
     delete drafts[stale]
   }
-  return writeAll(storage, drafts)
+  return writeBounded(storage, drafts, key)
 }
 
 // pruneDrafts forgets the drafts of sessions the gateway no longer lists,
@@ -116,5 +156,5 @@ export function pruneDrafts(storage: Storage, liveIds: readonly string[]): void 
   for (const key of stale) {
     delete drafts[key]
   }
-  writeAll(storage, drafts)
+  writeBounded(storage, drafts, newSessionKey)
 }

@@ -13,6 +13,38 @@ export interface Draft {
 
 export const emptyDraft: Draft = { parts: [] }
 
+// ChipPart is a part that draws a chip; text never does.
+export type ChipPart = Exclude<DraftPart, { kind: 'text' }>
+
+// chipPartFrom reads a chip part from typed, pasted or stored data. A
+// chip with a blank label, path, name or id cannot be opened, sent or
+// announced, so it is not a chip at all.
+export function chipPartFrom(value: unknown): ChipPart | null {
+  if (typeof value !== 'object' || value === null) {
+    return null
+  }
+  const part = value as Record<string, unknown>
+  switch (part.kind) {
+    case 'mention':
+      return typeof part.path === 'string' && part.path.trim() !== ''
+        ? { kind: 'mention', path: part.path }
+        : null
+    case 'skill':
+      return typeof part.name === 'string' && part.name.trim() !== ''
+        ? { kind: 'skill', name: part.name }
+        : null
+    case 'command':
+      return typeof part.id === 'string' &&
+        part.id.trim() !== '' &&
+        typeof part.label === 'string' &&
+        part.label.trim() !== ''
+        ? { kind: 'command', id: part.id, label: part.label }
+        : null
+    default:
+      return null
+  }
+}
+
 // placeholderChars are the characters that stand for a chip in the
 // editor's text projection (U+FFFC, as in DSH's detect projection) and
 // DSH's legacy reference placeholders (U+E100 to U+E11D). A literal one

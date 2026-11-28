@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  chipPartFrom,
   draftMentions,
   draftSkills,
   draftText,
@@ -60,5 +61,17 @@ describe('the draft model', () => {
     expect(sanitizeText('a\uFFFCbc')).toBe('abc')
     expect(sanitizeText('a\uE100b')).toBe('ab')
     expect(textDraft('x\uFFFCy').parts).toEqual([{ kind: 'text', text: 'xy' }])
+  })
+
+  it('rejects a chip part with a blank identity', () => {
+    expect(chipPartFrom({ kind: 'mention', path: '' })).toBeNull()
+    expect(chipPartFrom({ kind: 'skill', name: ' ' })).toBeNull()
+    expect(chipPartFrom({ kind: 'command', id: '', label: '/note' })).toBeNull()
+    expect(chipPartFrom({ kind: 'command', id: 'note', label: '  ' })).toBeNull()
+    expect(chipPartFrom({ kind: 'chip' })).toBeNull()
+    expect(chipPartFrom({ kind: 'mention', path: 'a.go' })).toEqual({
+      kind: 'mention',
+      path: 'a.go',
+    })
   })
 })
