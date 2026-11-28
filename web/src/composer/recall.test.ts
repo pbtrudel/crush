@@ -73,3 +73,17 @@ describe('createRecallSelector', () => {
     expect(select([])).toBe(select(undefined))
   })
 })
+
+describe('createRecall walking', () => {
+  it('reports an active walk until it steps back to the draft or resets', () => {
+    const recall = createRecall(() => ['only'])
+    expect(recall.walking()).toBe(false)
+    recall.older(textDraft('mine'))
+    expect(recall.walking()).toBe(true)
+    expect(recall.newer()).toEqual(textDraft('mine'))
+    expect(recall.walking()).toBe(false)
+    recall.older(textDraft('mine'))
+    recall.reset()
+    expect(recall.walking()).toBe(false)
+  })
+})

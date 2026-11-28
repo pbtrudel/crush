@@ -141,12 +141,14 @@ export default function Composer({
         if (!sent) {
           return
         }
-        recall.reset()
         if (mounted.current && currentSession.current === target) {
           // Clear only what the send delivered: text typed while it was in
           // flight stays where it is.
           if (sameDraft(readDraft(editor), submitted)) {
             clear()
+            // The sent prompt is gone from the editor, so undo must not be
+            // able to bring it back.
+            editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined)
           }
           editor.focus()
           return

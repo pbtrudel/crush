@@ -47,8 +47,10 @@ function $caretAt(edge: 'start' | 'end'): boolean {
 }
 
 // registerRecallKeys binds ArrowUp at the start and ArrowDown at the end
-// to the recall walk. They run at high priority, below the trigger menu's
-// critical arrows, so an open menu keeps its keys.
+// to the recall walk. Once the walk is active the arrows keep walking
+// without the caret needing to reach an edge first; an edit ends the walk.
+// They run at high priority, below the trigger menu's critical arrows, so
+// an open menu keeps its keys.
 export function registerRecallKeys(editor: LexicalEditor, recall: Recall): () => void {
   const step = (event: KeyboardEvent | null, next: Draft | null): boolean => {
     if (next === null) {
@@ -67,12 +69,13 @@ export function registerRecallKeys(editor: LexicalEditor, recall: Recall): () =>
   return mergeRegister(
     editor.registerCommand(
       KEY_ARROW_UP_COMMAND,
-      (event) => ($caretAt('start') ? step(event, recall.older($readDraft())) : false),
+      (event) =>
+        (recall.walking() || $caretAt('start')) ? step(event, recall.older($readDraft())) : false,
       COMMAND_PRIORITY_HIGH,
     ),
     editor.registerCommand(
       KEY_ARROW_DOWN_COMMAND,
-      (event) => ($caretAt('end') ? step(event, recall.newer()) : false),
+      (event) => (recall.walking() || $caretAt('end') ? step(event, recall.newer()) : false),
       COMMAND_PRIORITY_HIGH,
     ),
     editor.registerUpdateListener(({ tags, dirtyLeaves, dirtyElements }) => {

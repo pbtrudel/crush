@@ -5,6 +5,7 @@ import { emptyDraft, type Draft } from './draft'
 import { createDraftAutosave, type DraftAutosave } from './draftAutosave'
 import { loadDraft } from './drafts'
 import { $writeDraft, createComposerEditor, readDraft, registerComposerCore, writeDraft } from './editor/editor'
+import { recallTag } from './editor/recallKeys'
 
 export interface ComposerEditor {
   editor: LexicalEditor
@@ -16,8 +17,9 @@ export interface ComposerEditor {
 
 // useComposerEditor owns one editor for one session's composer. The
 // stored draft is written into the editor state before the first render,
-// so the composer never paints empty and then fills. Every update is
-// scheduled in the session's autosave, and a session switch flushes the
+// so the composer never paints empty and then fills. Every edit the person
+// makes is scheduled in the session's autosave; a recalled prompt is not
+// their draft, so the walk never overwrites it. A session switch flushes the
 // pending edit under the session it belongs to before the next session's
 // draft is loaded. StrictMode's second effect registers the same listeners
 // again after the first cleanup removed them.
@@ -46,7 +48,7 @@ export function useComposerEditor(storage: Storage, sessionId: string | null): C
 
   useEffect(() => {
     const core = registerComposerCore(editor)
-    const stopUpdates = editor.registerUpdateListener(() => {
+    const stopUpdates = editor.registerUpdateListener(({ tags }) => {
       const next = readDraft(editor)
       const key = JSON.stringify(next)
       if (key === last.current) {
@@ -54,7 +56,12 @@ export function useComposerEditor(storage: Storage, sessionId: string | null): C
       }
       last.current = key
       setDraft(next)
-      autosave.current?.schedule(next)
+      // A recalled prompt replaces what is on screen, not what was being
+      // written: the stashed draft stays in storage. Editing the recalled
+      // text is an untagged update and saves normally.
+      if (!tags.has(recallTag)) {
+        autosave.current?.schedule(next)
+      }
     })
     return () => {
       stopUpdates()

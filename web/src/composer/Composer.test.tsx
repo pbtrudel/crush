@@ -5,9 +5,9 @@ import { StrictMode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { memoryStorage } from '../app/storage'
-import { emptyDraft, textDraft } from './draft'
+import { emptyDraft, normalizeDraft, textDraft } from './draft'
 import { extrasMarker } from './editor/extras'
-import { readDraft } from './editor/editor'
+import { readDraft, writeDraft } from './editor/editor'
 import { loadDraft, saveDraft } from './drafts'
 import Composer, { type ComposerProps } from './Composer'
 import { editorIn, pressKey, typeText } from './testing'
@@ -308,5 +308,123 @@ describe('Composer', () => {
       editorIn(box()).dispatchCommand(UNDO_COMMAND, undefined)
     })
     expect(readDraft(editorIn(box())).parts).toEqual([])
+  })
+
+  it('keeps the person\'s draft in storage across a session switch mid-walk', () => {
+    const storage = memoryStorage()
+    const view = render(<Composer {...props({ storage, sessionId: 's1', history: ['third'] })} />)
+    typeText(box(), 'long draft')
+    act(() => editorIn(box()).update(() => $getRoot().selectStart(), { discrete: true }))
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('third'))
+    view.rerender(<Composer {...props({ storage, sessionId: 's2', history: ['third'] })} />)
+    expect(loadDraft(storage, 's1')).toEqual(textDraft('long draft'))
+    view.rerender(<Composer {...props({ storage, sessionId: 's1', history: ['third'] })} />)
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('long draft'))
+  })
+
+  it('keeps the person\'s draft in storage when the page hides mid-walk', () => {
+    const storage = memoryStorage()
+    render(<Composer {...props({ storage, history: ['third'] })} />)
+    typeText(box(), 'long draft')
+    act(() => editorIn(box()).update(() => $getRoot().selectStart(), { discrete: true }))
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('third'))
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'))
+    })
+    expect(loadDraft(storage, 's1')).toEqual(textDraft('long draft'))
+  })
+
+  it('keeps the walk and the draft while a send of that draft resolves', async () => {
+    let finish: (sent: boolean) => void = () => undefined
+    const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => (finish = resolve)))
+    const storage = memoryStorage()
+    render(<Composer {...props({ storage, history: ['third'], onSubmit })} />)
+    typeText(box(), 'mine')
+    pressKey(box(), 'Enter')
+    act(() => editorIn(box()).update(() => $getRoot().selectStart(), { discrete: true }))
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('third'))
+    await act(async () => finish(true))
+    // The send delivered "mine", not the recalled prompt: the walk keeps
+    // the draft it stashed.
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('third'))
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'))
+    })
+    expect(loadDraft(storage, 's1')).toEqual(textDraft('mine'))
+    act(() => editorIn(box()).update(() => $getRoot().selectEnd(), { discrete: true }))
+    pressKey(box(), 'ArrowDown')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('mine'))
+  })
+
+  it('keeps walking on repeated arrow presses', () => {
+    render(<Composer {...props({ history: ['third', 'second'] })} />)
+    typeText(box(), 'mine')
+    act(() => editorIn(box()).update(() => $getRoot().selectStart(), { discrete: true }))
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('third'))
+    // The caret sits at the end of the recalled text; the walk still owns
+    // the arrows.
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('second'))
+    pressKey(box(), 'ArrowDown')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('third'))
+    pressKey(box(), 'ArrowDown')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('mine'))
+  })
+
+  it('appends to a recalled prompt and starts the walk over from the edit', () => {
+    render(<Composer {...props({ history: ['third', 'second'] })} />)
+    pressKey(box(), 'ArrowUp')
+    typeText(box(), ' again')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('third again'))
+    // The edit ended the walk: Up at the end is a plain caret move.
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('third again'))
+    // From the start the edited draft is the one stashed for the walk.
+    act(() => editorIn(box()).update(() => $getRoot().selectStart(), { discrete: true }))
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('third'))
+    act(() => editorIn(box()).update(() => $getRoot().selectEnd(), { discrete: true }))
+    pressKey(box(), 'ArrowDown')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('third again'))
+  })
+
+  it('does not let undo bring back a sent prompt', async () => {
+    render(<Composer {...props({ onSubmit: vi.fn(async () => true) })} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), 'sent')
+    pressKey(box(), 'Enter')
+    await act(async () => undefined)
+    await act(async () => {
+      editorIn(box()).dispatchCommand(UNDO_COMMAND, undefined)
+    })
+    expect(readDraft(editorIn(box())).parts).toEqual([])
+  })
+
+  it('restores a stashed draft that carries a chip', () => {
+    const mine = normalizeDraft([
+      { kind: 'text', text: 'see ' },
+      { kind: 'mention', path: 'a.go' },
+    ])
+    render(<Composer {...props({ history: ['third'] })} />)
+    act(() => writeDraft(editorIn(box()), mine))
+    act(() => editorIn(box()).update(() => $getRoot().selectStart(), { discrete: true }))
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('third'))
+    act(() => editorIn(box()).update(() => $getRoot().selectEnd(), { discrete: true }))
+    pressKey(box(), 'ArrowDown')
+    expect(readDraft(editorIn(box()))).toEqual(mine)
+  })
+
+  it('recalls a multi-line prompt and a mention as plain text', () => {
+    render(<Composer {...props({ history: ['first line\nsecond line', 'look at @a.go'] })} />)
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('first line\nsecond line'))
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('look at @a.go'))
+    expect(box().querySelector('[data-chip]')).toBeNull()
   })
 })

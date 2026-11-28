@@ -28,6 +28,9 @@ export function recallList(messages: readonly WireMessage[]): string[] {
 export interface Recall {
   older(current: Draft): Draft | null
   newer(): Draft | null
+  // walking reports a recalled prompt on screen: the arrows keep walking
+  // until an edit or a reset ends the walk.
+  walking(): boolean
   reset(): void
 }
 
@@ -56,6 +59,7 @@ export function createRecall(list: () => readonly string[]): Recall {
       index -= 1
       return index === -1 ? stash : textDraft(list()[index] ?? '')
     },
+    walking: () => index >= 0,
     reset: () => {
       index = -1
       stash = emptyDraft
