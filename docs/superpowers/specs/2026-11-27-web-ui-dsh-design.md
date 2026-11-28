@@ -134,9 +134,12 @@ Per-session frames, sent only to connections subscribed to that session:
   `{"type":"unsubscribe","session_id":"…"}`.
 - On subscribe the server sends `session_snapshot`: the latest page of
   messages, edited files, queue, busy state.
-- Then live updates `message`, `file`, `shell_output` and `run_complete`.
-  These four, and only these four, carry `session_id` at the top level of
-  the frame beside the global sequence number; every other frame is global.
+- Then live updates `message`, `file`, `shell_output`, `run_complete` and
+  (from M3) `session_queue`. These five, and only these five, carry
+  `session_id` at the top level of the frame beside the global sequence
+  number; every other frame is global. `session_queue` is per-session so it
+  is held back until after the session's snapshot and never applies a stale
+  queue.
 - A connection may hold several subscriptions at once: the open session plus
   any session that is not idle, at most 32. A background session that
   returns to `idle` and is not the open one is dropped.
