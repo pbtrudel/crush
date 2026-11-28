@@ -16,13 +16,6 @@ describe('the composer cards', () => {
     expect(onClose).toHaveBeenCalled()
   })
 
-  it('closes a side answer on Escape', async () => {
-    const onClose = vi.fn()
-    render(<SideAnswer question="How?" answer="Like that." onClose={onClose} />)
-    await userEvent.keyboard('{Escape}')
-    expect(onClose).toHaveBeenCalledTimes(1)
-  })
-
   it('gives the focus back to where the card found it', async () => {
     const opener = document.createElement('button')
     opener.textContent = 'opener'
@@ -33,15 +26,6 @@ describe('the composer cards', () => {
     expect(opener).toHaveFocus()
     view.unmount()
     opener.remove()
-  })
-
-  it('leaves an Escape the editor already took alone', () => {
-    const onClose = vi.fn()
-    render(<SideAnswer question="How?" answer="Like that." onClose={onClose} />)
-    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
-    event.preventDefault()
-    document.dispatchEvent(event)
-    expect(onClose).not.toHaveBeenCalled()
   })
 
   it('adds no live region of its own', () => {

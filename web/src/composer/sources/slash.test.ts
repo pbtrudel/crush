@@ -64,8 +64,6 @@ describe('the / sources', () => {
     expect(await source.fetch('go', signal)).toEqual([
       { id: 'skill:go-tests', label: '/go-tests', detail: 'Run the Go tests', pick: { kind: 'skill', name: 'go-tests' } },
     ])
-    // P8: a skill matches on its name (its label), never its description.
-    expect(await source.fetch('Run the', signal)).toEqual([])
   })
 
   it('names an MCP prompt by its server', async () => {
@@ -74,10 +72,6 @@ describe('the / sources', () => {
     expect(await source.fetch('tri', signal)).toEqual([
       { id: 'mcp:github:triage', label: '/github:triage', detail: 'Triage an issue', pick: { kind: 'mcp', prompt } },
     ])
-    // P8: the server and the prompt are the label; the title and the
-    // description are the detail and never match.
-    expect(await source.fetch('Sort it', signal)).toEqual([])
-    expect(await source.fetch('Triage an issue', signal)).toEqual([])
   })
 
   it('loads a list again after a failed load', async () => {

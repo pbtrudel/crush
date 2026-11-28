@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { $getRoot } from 'lexical'
 import { Profiler } from 'react'
@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ApiClient } from '../api/http'
 import type { Bootstrap, ParsedFrame, WireMessage } from '../api/wire'
 import { memoryStorage } from '../app/storage'
+import Toaster from '../app/Toaster'
 import { ToastContext, createToasts } from '../app/toasts'
 import { createAppStore } from '../store/app'
 import { useStore } from '../store/store'
@@ -877,9 +878,11 @@ describe('ComposerContainer', () => {
   })
 
   // A draft with a leading command chip and the text after it.
-  function chipDraft(id: string, label: string, text: string, session: string) {
+  function chipDraft(id: string, label: string, text: string, session: string, extra: object[] = []) {
     return memoryStorage({
-      'crush.drafts': JSON.stringify({ [session]: [{ kind: 'command', id, label }, ...(text === '' ? [] : [{ kind: 'text', text }])] }),
+      'crush.drafts': JSON.stringify({
+        [session]: [{ kind: 'command', id, label }, ...(text === '' ? [] : [{ kind: 'text', text }]), ...extra],
+      }),
     })
   }
 
@@ -924,9 +927,29 @@ describe('ComposerContainer', () => {
     render(<ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />)
     pressKey(box(), 'Enter')
     expect(await screen.findByRole('region', { name: 'Side question' })).toBeInTheDocument()
-    await userEvent.keyboard('{Escape}')
+    pressKey(box(), 'Escape')
     expect(screen.queryByRole('region', { name: 'Side question' })).toBeNull()
     await waitFor(() => expect(box()).toHaveFocus())
+  })
+
+  it('keeps the side answer open on Escape inside the toasts and closes it from the editor', async () => {
+    const { client, store, toasts } = setup({
+      'POST /api/sessions/s1/ask': new Response(JSON.stringify({ answer: 'Recursive descent.' }), { status: 200 }),
+    })
+    const storage = chipDraft('ask', '/ask', ' How?', 's1')
+    render(
+      <ToastContext.Provider value={toasts}>
+        <Toaster toasts={toasts} />
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    pressKey(box(), 'Enter')
+    expect(await screen.findByRole('region', { name: 'Side question' })).toBeInTheDocument()
+    // The toast region keeps Escape for its own dismiss gesture.
+    fireEvent.keyDown(screen.getByRole('status'), { key: 'Escape' })
+    expect(screen.getByRole('region', { name: 'Side question' })).toBeInTheDocument()
+    pressKey(box(), 'Escape')
+    expect(screen.queryByRole('region', { name: 'Side question' })).toBeNull()
   })
 
   it('keeps the draft and its chip when a note is refused', async () => {
@@ -954,13 +977,87 @@ describe('ComposerContainer', () => {
     ])
   })
 
-  it('keeps the new-session view and the draft when the first action fails', async () => {
+  it('refuses a lone /note before creating the session it would need', async () => {
+    const { client, store, toasts, calls } = setup()
+    const storage = chipDraft('note', '/note', '', '~new')
+    store.set({ selectedSessionId: null })
+    render(
+      <ToastContext.Provider value={toasts}>
+        <Bound client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    pressKey(box(), 'Enter')
+    await waitFor(() =>
+      expect(toasts.get()).toMatchObject([{ tone: 'info', text: 'Write the note after /note.' }]),
+    )
+    expect(calls).toHaveLength(0)
+    expect(store.get().selectedSessionId).toBeNull()
+    expect(readDraft(editorIn(box())).parts).toEqual([{ kind: 'command', id: 'note', label: '/note' }])
+  })
+
+  it('refuses a stored /compact in the new-session view before any request', async () => {
+    const { client, store, toasts, calls } = setup()
     const storage = chipDraft('compact', '/compact', '', '~new')
+    store.set({ selectedSessionId: null })
+    render(
+      <ToastContext.Provider value={toasts}>
+        <Bound client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    // The menu does not offer it without a session (TUI parity), but a
+    // stored chip from an older draft is refused here, not run.
+    pressKey(box(), 'Enter')
+    await waitFor(() =>
+      expect(toasts.get()).toMatchObject([{ tone: 'info', text: 'Open a session to use /compact.' }]),
+    )
+    expect(calls).toHaveLength(0)
+    expect(store.get().selectedSessionId).toBeNull()
+    expect(readDraft(editorIn(box())).parts).toEqual([{ kind: 'command', id: 'compact', label: '/compact' }])
+  })
+
+  it('refuses an action that carries a skill chip', async () => {
+    const { client, store, toasts, calls } = setup()
+    const storage = chipDraft('note', '/note', ' buy milk', 's1', [{ kind: 'skill', name: 'go-tests' }])
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    pressKey(box(), 'Enter')
+    await waitFor(() =>
+      expect(toasts.get()).toMatchObject([{ tone: 'info', text: 'Actions do not take attachments.' }]),
+    )
+    expect(calls).toHaveLength(0)
+    expect(readDraft(editorIn(box())).parts).toEqual([
+      { kind: 'command', id: 'note', label: '/note' },
+      { kind: 'text', text: ' buy milk' },
+      { kind: 'skill', name: 'go-tests' },
+    ])
+  })
+
+  it('refuses an unknown stored action chip plainly', async () => {
+    const { client, store, toasts, calls } = setup()
+    const storage = chipDraft('bogus', '/bogus', '', 's1')
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    pressKey(box(), 'Enter')
+    await waitFor(() =>
+      expect(toasts.get()).toMatchObject([{ tone: 'info', text: 'That action is not available.' }]),
+    )
+    expect(calls).toHaveLength(0)
+    expect(readDraft(editorIn(box())).parts).toEqual([{ kind: 'command', id: 'bogus', label: '/bogus' }])
+  })
+
+  it('keeps the new-session view and the draft when the first action fails', async () => {
+    const storage = chipDraft('goal', '/goal', ' ship it', '~new')
     const { client, store, toasts, calls } = setup({
       'POST /api/sessions': new Response(JSON.stringify({ id: 's9', title: 'New Session' }), { status: 201 }),
-      'POST /api/sessions/s9/summarize': new Response(
-        JSON.stringify({ code: 'summarize_failed', error: 'Crush is still starting' }),
-        { status: 503 },
+      'POST /api/sessions/s9/automation': new Response(
+        JSON.stringify({ code: 'automation_failed', error: 'The command could not run.' }),
+        { status: 500 },
       ),
     })
     store.set({ selectedSessionId: null })
@@ -970,13 +1067,20 @@ describe('ComposerContainer', () => {
       </ToastContext.Provider>,
     )
     pressKey(box(), 'Enter')
-    await waitFor(() => expect(toasts.get()).toMatchObject([{ tone: 'error', text: 'Crush is still starting' }]))
+    await waitFor(() =>
+      expect(toasts.get()).toMatchObject([{ tone: 'error', text: 'The command could not run.' }]),
+    )
     expect(store.get().selectedSessionId).toBeNull()
-    expect(calls.map((call) => call.path)).toEqual(['/api/sessions', '/api/sessions/s9/summarize'])
-    expect(readDraft(editorIn(box())).parts).toEqual([{ kind: 'command', id: 'compact', label: '/compact' }])
+    expect(calls.map((call) => call.path)).toEqual(['/api/sessions', '/api/sessions/s9/automation'])
+    expect(readDraft(editorIn(box())).parts).toEqual([
+      { kind: 'command', id: 'goal', label: '/goal' },
+      { kind: 'text', text: ' ship it' },
+    ])
     cleanup()
-    expect(loadDraft(storage, null)).toEqual(loadDraft(storage, '~new'))
-    expect(loadDraft(storage, null).parts).toEqual([{ kind: 'command', id: 'compact', label: '/compact' }])
+    expect(loadDraft(storage, null).parts).toEqual([
+      { kind: 'command', id: 'goal', label: '/goal' },
+      { kind: 'text', text: ' ship it' },
+    ])
   })
 
   it('starts one /compact and sends no prompt while it is pending', async () => {
@@ -1017,51 +1121,48 @@ describe('ComposerContainer', () => {
     expect(screen.queryByRole('region', { name: 'Goal' })).toBeNull()
   })
 
-  it('clears the side answer when the session changes', async () => {
-    const { client, store } = setup({
-      'POST /api/sessions/s1/ask': new Response(JSON.stringify({ answer: 'Recursive descent.' }), { status: 200 }),
-    })
-    const storage = chipDraft('ask', '/ask', ' How?', 's1')
-    render(<Bound client={client} store={store} storage={storage} />)
-    pressKey(box(), 'Enter')
-    expect(await screen.findByRole('region', { name: 'Side question' })).toBeInTheDocument()
-    act(() => store.selectSession('s2'))
-    await waitFor(() => expect(store.get().selectedSessionId).toBe('s2'))
-    expect(screen.queryByRole('region', { name: 'Side question' })).toBeNull()
-    // Coming back does not bring another session's answer with it.
-    act(() => store.selectSession('s1'))
-    await waitFor(() => expect(store.get().selectedSessionId).toBe('s1'))
-    expect(screen.queryByRole('region', { name: 'Side question' })).toBeNull()
+  it('offers only the session-free Crush actions in the new-session view', async () => {
+    const { client, store } = setup()
+    store.set({ selectedSessionId: null })
+    render(<Bound client={client} store={store} storage={memoryStorage()} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    const group = await within(list).findByRole('group', { name: 'Crush' })
+    await waitFor(() => expect(within(group).getAllByRole('option')).toHaveLength(3))
+    // TUI parity: compact, export and ask act on a session that does not
+    // exist yet, so the group leaves them out.
+    expect(within(group).getAllByRole('option').map((option) => option.firstElementChild?.textContent)).toEqual([
+      '/goal',
+      '/loop',
+      '/note',
+    ])
   })
 
-  it('opens the session a first action created and clears the ~new draft', async () => {
-    const storage = chipDraft('compact', '/compact', '', '~new')
-    const { client, store, calls } = setup({
-      'POST /api/sessions': new Response(JSON.stringify({ id: 's9', title: 'New Session' }), { status: 201 }),
+  it('keeps the typed /compact in the draft when the menu pick is refused', async () => {
+    const storage = memoryStorage()
+    const { client, store, toasts, calls } = commandSetup([], {
+      'POST /api/sessions/s1/summarize': new Response(
+        JSON.stringify({ code: 'summarize_failed', error: 'The session is busy' }),
+        { status: 409 },
+      ),
     })
-    store.set({ selectedSessionId: null })
-    render(<Bound client={client} store={store} storage={storage} />)
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/compact')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
     pressKey(box(), 'Enter')
-    await waitFor(() => expect(store.get().selectedSessionId).toBe('s9'))
-    expect(calls.map((call) => call.path)).toEqual(['/api/sessions', '/api/sessions/s9/summarize'])
-    // The chip left the ~new draft only because the action went through.
-    await waitFor(() => expect(loadDraft(storage, null)).toEqual(emptyDraft))
-  })
-
-  it('opens a first side answer in the session its action created', async () => {
-    const storage = chipDraft('ask', '/ask', ' How?', '~new')
-    const { client, store } = setup({
-      'POST /api/sessions': new Response(JSON.stringify({ id: 's9', title: 'New Session' }), { status: 201 }),
-      'POST /api/sessions/s9/ask': new Response(JSON.stringify({ answer: 'Recursive descent.' }), { status: 200 }),
-    })
-    store.set({ selectedSessionId: null })
-    render(<Bound client={client} store={store} storage={storage} />)
-    pressKey(box(), 'Enter')
-    // The answer belongs to the session the action created, so opening that
-    // session must not clear the card it is about to show.
-    expect(await screen.findByRole('region', { name: 'Side question' })).toHaveTextContent('Recursive descent.')
-    expect(store.get().selectedSessionId).toBe('s9')
-    await waitFor(() => expect(loadDraft(storage, null)).toEqual(emptyDraft))
+    await waitFor(() => expect(toasts.get()).toMatchObject([{ tone: 'error', text: 'The session is busy' }]))
+    // The typed trigger is the pick's to keep until the action succeeds.
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('/compact'))
+    cleanup()
+    expect(loadDraft(storage, 's1')).toEqual(textDraft('/compact'))
+    expect(calls.filter((call) => call.path.endsWith('/prompt'))).toHaveLength(0)
   })
 
   it('runs /compact from the menu once and keeps its token shut', async () => {
@@ -1084,6 +1185,27 @@ describe('ComposerContainer', () => {
     expect(screen.queryByRole('listbox')).toBeNull()
     expect(calls.filter((call) => call.path === '/api/sessions/s1/summarize')).toHaveLength(1)
     expect(calls.filter((call) => call.path.endsWith('/prompt'))).toHaveLength(0)
+  })
+
+  it('opens the session a first action created and clears the ~new draft', async () => {
+    const storage = chipDraft('goal', '/goal', ' ship the parser', '~new')
+    const { client, store, calls } = setup({
+      'POST /api/sessions': new Response(JSON.stringify({ id: 's9', title: 'New Session' }), { status: 201 }),
+      'POST /api/sessions/s9/automation': new Response(
+        JSON.stringify({ reply: 'Goal set: ship the parser' }),
+        { status: 200 },
+      ),
+    })
+    store.set({ selectedSessionId: null })
+    render(<Bound client={client} store={store} storage={storage} />)
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s9'))
+    expect(calls.map((call) => call.path)).toEqual(['/api/sessions', '/api/sessions/s9/automation'])
+    // The goal reply belongs to the session the action created, so opening
+    // that session shows the strip instead of clearing it.
+    expect(await screen.findByRole('region', { name: 'Goal' })).toHaveTextContent('Goal set: ship the parser')
+    // The chip left the ~new draft only because the action went through.
+    await waitFor(() => expect(loadDraft(storage, null)).toEqual(emptyDraft))
   })
 
   it('drops a side answer that lands after a switch and keeps the other draft', async () => {
@@ -1117,7 +1239,75 @@ describe('ComposerContainer', () => {
     expect(loadDraft(storage, 's2')).toEqual(textDraft('second draft'))
   })
 
-  it('clears the goal strip when the session changes', async () => {
+  it('names the session in an export result that lands after a switch', async () => {
+    const storage = chipDraft('export', '/export', '', 's1')
+    const { client, store, toasts, calls, gates } = gated(
+      { 'POST /api/sessions/s1/export': new Response(JSON.stringify({ path: '/repo/session.md' }), { status: 200 }) },
+      ['POST /api/sessions/s1/export'],
+    )
+    render(
+      <ToastContext.Provider value={toasts}>
+        <Bound client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(calls.filter((call) => call.path === '/api/sessions/s1/export')).toHaveLength(1))
+    act(() => store.selectSession('s2'))
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s2'))
+    await act(async () => {
+      gates.get('POST /api/sessions/s1/export')?.release()
+    })
+    // A result that is only news still lands, naming the session it came
+    // from so it cannot be mistaken for the one on screen.
+    await waitFor(() =>
+      expect(toasts.get()).toMatchObject([{ tone: 'info', text: 'One: Exported to /repo/session.md' }]),
+    )
+  })
+
+  it('names the session in an error that lands after a switch', async () => {
+    const storage = chipDraft('export', '/export', '', 's1')
+    const { client, store, toasts, calls, gates } = gated(
+      {
+        'POST /api/sessions/s1/export': new Response(
+          JSON.stringify({ code: 'export_failed', error: 'disk is full' }),
+          { status: 500 },
+        ),
+      },
+      ['POST /api/sessions/s1/export'],
+    )
+    render(
+      <ToastContext.Provider value={toasts}>
+        <Bound client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(calls.filter((call) => call.path === '/api/sessions/s1/export')).toHaveLength(1))
+    act(() => store.selectSession('s2'))
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s2'))
+    await act(async () => {
+      gates.get('POST /api/sessions/s1/export')?.release()
+    })
+    await waitFor(() => expect(toasts.get()).toMatchObject([{ tone: 'error', text: 'One: disk is full' }]))
+  })
+
+  it('hides the side answer when the session changes and shows it again on return', async () => {
+    const { client, store } = setup({
+      'POST /api/sessions/s1/ask': new Response(JSON.stringify({ answer: 'Recursive descent.' }), { status: 200 }),
+    })
+    const storage = chipDraft('ask', '/ask', ' How?', 's1')
+    render(<Bound client={client} store={store} storage={storage} />)
+    pressKey(box(), 'Enter')
+    expect(await screen.findByRole('region', { name: 'Side question' })).toBeInTheDocument()
+    act(() => store.selectSession('s2'))
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s2'))
+    expect(screen.queryByRole('region', { name: 'Side question' })).toBeNull()
+    // The answer belongs to s1; coming back shows s1's answer, never s2's.
+    act(() => store.selectSession('s1'))
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s1'))
+    expect(await screen.findByRole('region', { name: 'Side question' })).toHaveTextContent('Recursive descent.')
+  })
+
+  it('hides the goal strip when the session changes and shows it again on return', async () => {
     const { client, store } = setup({
       'POST /api/sessions/s1/automation': new Response(JSON.stringify({ reply: 'Goal set.' }), { status: 200 }),
     })
@@ -1128,5 +1318,8 @@ describe('ComposerContainer', () => {
     act(() => store.selectSession('s2'))
     await waitFor(() => expect(store.get().selectedSessionId).toBe('s2'))
     expect(screen.queryByRole('region', { name: 'Goal' })).toBeNull()
+    act(() => store.selectSession('s1'))
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s1'))
+    expect(await screen.findByRole('region', { name: 'Goal' })).toHaveTextContent('Goal set.')
   })
 })

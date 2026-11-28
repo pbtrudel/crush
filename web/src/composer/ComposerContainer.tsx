@@ -4,7 +4,7 @@ import type { ApiClient } from '../api/http'
 import { errorText, useToasts } from '../app/toasts'
 import type { AppState, AppStore } from '../store/app'
 import { useStore, type Store } from '../store/store'
-import { ActionRefusal, actionSource, runAction, type ActionResult } from './actions'
+import { ActionRefusal, actionSpecs, actionSource, refusal, runAction, type ActionResult } from './actions'
 import ArgsForm from './ArgsForm'
 import { createComposerApi } from './api'
 import Composer, { type Submission } from './Composer'
@@ -25,6 +25,14 @@ export interface ComposerContainerProps {
 }
 
 const noQueue: string[] = []
+
+// sessionTitle names a session in a toast the way the background error
+// toasts do: the title, or "a session" when the row is missing.
+function sessionTitle(store: Store<AppState>, sessionId: string | null): string {
+  const title =
+    sessionId === null ? undefined : store.get().sessions.find((row) => row.id === sessionId)?.title
+  return title === undefined || title === '' ? 'a session' : title
+}
 
 // ComposerContainer wires the composer to the gateway and the store. The
 // conversation above it is keyed by the session; the composer is not, so
@@ -146,25 +154,28 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
     setRunsPending(new Set(pendingRuns.current))
   }, [])
 
-  // answer and goal are the cards above the editor, and both belong to the
-  // session they came from: a switch clears them.
-  const [answer, setAnswer] = useState<{ question: string; answer: string } | null>(null)
-  const [goal, setGoal] = useState<string | null>(null)
-  // ignoreSwitch names the session an action created and is about to open.
-  // Its result belongs to that new session, so the switch landing there
-  // must not clear the card the action is about to show.
-  const ignoreSwitch = useRef<string | null>(null)
+  // The cards above the editor, keyed by the session they came from: only
+  // the card for the session on screen renders, so a switch can never show
+  // another session's answer and no effect has to clear them.
+  const [answer, setAnswer] = useState<{ session: string; question: string; answer: string } | null>(null)
+  const [goal, setGoal] = useState<{ session: string; reply: string } | null>(null)
 
-  // showResult puts an action's result where it belongs. A result that is
-  // only news (a compact, an export, a note, a loop) is a toast.
+  // showResult puts an action's result where it belongs. A toast is always
+  // shown, named after its session when the view moved during the run; a
+  // card is only shown while its own session is still the one on screen.
   const showResult = useCallback(
-    (result: ActionResult) => {
+    (result: ActionResult, session: string, away: string | null) => {
       if (result.kind === 'toast') {
-        toasts.push('info', result.text)
-      } else if (result.kind === 'answer') {
-        setAnswer({ question: result.question, answer: result.answer })
+        toasts.push('info', away === null ? result.text : `${away}: ${result.text}`)
+        return
+      }
+      if (away !== null) {
+        return
+      }
+      if (result.kind === 'answer') {
+        setAnswer({ session, question: result.question, answer: result.answer })
       } else {
-        setGoal(result.reply)
+        setGoal({ session, reply: result.reply })
       }
     },
     [toasts],
@@ -172,40 +183,61 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
 
   // dispatch runs one action once and shows its result or its refusal. It
   // holds the same per-session guard as a picked command: while it is in
-  // flight a prompt is refused and another action waits. A refusal the
-  // action raised itself (no text) is shown in its own words, so the toast
-  // says what to write.
+  // flight a prompt is refused and another action waits. Everything that
+  // can be refused without a request is refused here, before a session is
+  // created for it; a refusal the action raises itself is shown in its own
+  // words, as info so it goes away by itself.
   const dispatch = useCallback(
-    async (id: ActionId, text: string) => {
+    async (id: ActionId, text: string, attachments = 0) => {
       const target = sessionId
       if (pendingRuns.current.has(target)) {
         return false
       }
+      const spec = actionSpecs.find((entry) => entry.id === id)
+      if (spec === undefined) {
+        toasts.push('info', 'That action is not available.')
+        return false
+      }
+      if (target === null && spec.needsSession) {
+        toasts.push('info', `Open a session to use ${spec.label}.`)
+        return false
+      }
+      const refused = refusal(spec.id, text)
+      if (refused !== null) {
+        toasts.push('info', refused)
+        return false
+      }
+      if (attachments > 0) {
+        toasts.push('info', 'Actions do not take attachments.')
+        return false
+      }
       markRun(target, true)
+      // forSession is the session the request went to, named in a toast
+      // when the view moves before its answer lands.
+      let forSession: string | null = target
       try {
         const opened = await ensureOpenSession()
-        const result = await runAction(api, opened, id, text)
-        // A result belongs to the view its action came from, so one that
-        // lands after a switch is dropped. A first action opens the session
-        // it created only now, and that switch keeps the card it is about
-        // to show.
-        const stillHere = view.current === target
-        if (target === null && view.current === null) {
-          ignoreSwitch.current = opened
-        }
+        forSession = opened
+        const result = await runAction(api, opened, spec.id, text)
+        // The result belongs to the view it came from: a card that lands
+        // after a switch is dropped, a toast names its session. A first
+        // action opens the session it created only now, and its card is
+        // keyed to that session.
+        const away = view.current === target ? null : sessionTitle(store, forSession)
         openedAfterSuccess(opened)
-        if (stillHere) {
-          showResult(result)
-        }
+        showResult(result, opened, away)
         return true
       } catch (cause) {
-        toasts.push('error', cause instanceof ActionRefusal ? cause.message : errorText(cause))
+        const ownRefusal = cause instanceof ActionRefusal
+        const sentence = ownRefusal ? cause.message : errorText(cause)
+        const away = view.current === target ? null : sessionTitle(store, forSession)
+        toasts.push(ownRefusal ? 'info' : 'error', away === null ? sentence : `${away}: ${sentence}`)
         return false
       } finally {
         markRun(target, false)
       }
     },
-    [api, ensureOpenSession, markRun, openedAfterSuccess, sessionId, showResult, toasts],
+    [api, ensureOpenSession, markRun, openedAfterSuccess, sessionId, showResult, store, toasts],
   )
 
   const onSubmit = useCallback(
@@ -219,7 +251,9 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
       // its argument. It is dispatched, never sent as a prompt.
       const command = leadingCommand(draft)
       if (command !== null) {
-        return dispatch(command.id as ActionId, draftText(draft))
+        // A skill chip or an attached file would be dropped silently by a
+        // route that only takes text, so the action refuses them instead.
+        return dispatch(command.id as ActionId, draftText(draft), files.length + draftSkills(draft).length)
       }
       try {
         const id = await ensureOpenSession()
@@ -243,25 +277,17 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
   )
 
   const sources = useMemo(
-    () => [actionSource(), commandSource(api), skillSource(api), mcpPromptSource(api)],
-    [api],
+    () => [actionSource(sessionId !== null), commandSource(api), skillSource(api), mcpPromptSource(api)],
+    [api, sessionId],
   )
   const [argsRequest, setArgsRequest] = useState<ArgsRequest | null>(null)
   const closeArgs = useCallback(() => setArgsRequest(null), [])
 
-  // A form and the cards belong to the session they were opened in: a
-  // switch closes them, so their values can never run against the session
-  // the person moved to, and another session's answer is never shown.
+  // A form belongs to the session it was opened in: a switch closes it, so
+  // its values can never run against the session the person moved to. The
+  // cards are keyed by their own session and need no clearing.
   useEffect(() => {
     setArgsRequest(null)
-    if (ignoreSwitch.current !== null && ignoreSwitch.current === sessionId) {
-      // The action's own session, opened after it succeeded: keep its card.
-      ignoreSwitch.current = null
-      return
-    }
-    ignoreSwitch.current = null
-    setAnswer(null)
-    setGoal(null)
   }, [sessionId])
 
   // onPick does what a / or @ menu entry asks for. A run that needs a
@@ -285,7 +311,7 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
         runPending: () => pendingRuns.current.has(target),
         runStarted: () => markRun(target, true),
         runSettled: () => markRun(target, false),
-        runAction: (id, text) => void dispatch(id, text),
+        runAction: (id, text) => dispatch(id, text),
       })
     },
     [api, dispatch, ensureOpenSession, markRun, openedAfterSuccess, sessionId, toasts],
@@ -303,19 +329,25 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
     }
   }, [api, sessionId, toasts])
 
-  // above is null when no card is open, so the composer can tell a card
-  // closing from an empty set of cards and give the focus back to the
-  // editor exactly then.
+  // Only the cards of the session on screen render. above is null when
+  // none is open, so the composer can tell a card closing from an empty set
+  // and give the focus back to the editor exactly then.
+  const shownAnswer = answer !== null && answer.session === sessionId ? answer : null
+  const shownGoal = goal !== null && goal.session === sessionId ? goal : null
   const above =
-    argsRequest === null && answer === null && goal === null ? null : (
+    argsRequest === null && shownAnswer === null && shownGoal === null ? null : (
       <>
         {argsRequest !== null ? <ArgsForm request={argsRequest} onDone={closeArgs} /> : null}
-        {answer !== null ? (
-          <SideAnswer question={answer.question} answer={answer.answer} onClose={() => setAnswer(null)} />
+        {shownAnswer !== null ? (
+          <SideAnswer
+            question={shownAnswer.question}
+            answer={shownAnswer.answer}
+            onClose={() => setAnswer(null)}
+          />
         ) : null}
-        {goal !== null ? (
+        {shownGoal !== null ? (
           <GoalStrip
-            reply={goal}
+            reply={shownGoal.reply}
             onStatus={() => void dispatch('goal', 'status')}
             onClear={() => void dispatch('goal', 'clear')}
             onHide={() => setGoal(null)}
@@ -340,6 +372,7 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
       onStop={onStop}
       onClearQueue={onClearQueue}
       above={above}
+      onEscape={() => setAnswer(null)}
     />
   )
 }

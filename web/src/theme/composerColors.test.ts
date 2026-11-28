@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import markdownCss from '../chat/markdown/Markdown.module.css?raw'
 import composerCss from '../composer/Composer.module.css?raw'
 import editorCss from '../composer/editor/Editor.module.css?raw'
 import menuCss from '../composer/triggers/TriggerMenu.module.css?raw'
@@ -199,14 +200,20 @@ describe('argument form colours', () => {
 describe('composer card colours', () => {
   // The side answer sits on the same opaque panel as the argument form;
   // its question, its Close button and its Markdown inherit the panel ink.
-  // The goal strip is the queue's surface and ink, one row high.
-  const local = vars(composerCss, 'light')
-  const localDark = new Map([...local, ...vars(composerCss, 'dark')])
+  // The goal strip is the queue's surface and ink, one row high. The
+  // Markdown sheet supplies the link ink and the blockquote ink the answer
+  // renders with, so both are measured on the card's own panel.
+  const markdownLight = vars(markdownCss, 'light')
+  const markdownDark = new Map([...markdownLight, ...vars(markdownCss, 'dark')])
+  const local = new Map([...vars(composerCss, 'light'), ...markdownLight])
+  const localDark = new Map([...local, ...markdownDark, ...vars(composerCss, 'dark')])
   const sheet = new Map([...light, ...local])
   const sheetDark = new Map([...dark, ...localDark])
   const pairs: [string, string][] = [
     ['field-fg', 'card-above'],
     ['queue-fg', 'var(--dsw-alias-bg-layer-2)'],
+    ['markdown-link', 'card-above'],
+    ['var(--dsw-alias-label-secondary)', 'card-above'],
   ]
 
   it('keeps the side answer and the goal strip at 4.5:1 in the light theme', () => {

@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type KeyboardEvent,
   type ReactNode,
 } from 'react'
 
@@ -76,12 +77,16 @@ export interface ComposerProps {
   // that sit over the editor (Tasks 11, 12 and 16).
   toolbar?: ReactNode
   above?: ReactNode
+  // onEscape closes a card above the editor. It is called only for a key
+  // that arrives from inside the composer (the editor or the card) and that
+  // no inner handler (the menu, the argument form) already took.
+  onEscape?(): void
 }
 
 // canSend says whether a draft has something to send: text, or a leading
-// command chip (a lone /goal asks for the goal's status). The gateway
-// refuses a prompt with no text, so a draft of blanks or a lone skill
-// waits.
+// command chip (a lone /goal asks for the status or resumes the goal). The
+// gateway refuses a prompt with no text, so a draft of blanks or a lone
+// skill waits.
 function canSend(draft: Draft): boolean {
   return leadingCommand(draft) !== null || (!isDraftEmpty(draft) && draftText(draft) !== '')
 }
@@ -114,6 +119,7 @@ export default function Composer({
   onClearQueue,
   toolbar,
   above,
+  onEscape,
 }: ComposerProps) {
   const { editor, draft, clear, replace, forget } = useComposerEditor(storage, sessionId)
   // The hook returns a new object on every render; only these members are
@@ -338,6 +344,17 @@ export default function Composer({
     submitRef.current()
   }
 
+  // Escape reaches this handler only from a descendant of the composer, so
+  // the drawer and the toasts keep their own Escape. An inner card or the
+  // trigger menu that already used the key calls preventDefault, and an
+  // IME's Escape is never a dismissal.
+  const onComposerKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) {
+      return
+    }
+    onEscape?.()
+  }
+
   // Only a ready, rendered option can be active: a pending refinement
   // keeps its stale rows on screen but points at none of them.
   const activeHighlight = menuMounted ? validHighlight(menuState.highlight, menuState.groups) : null
@@ -350,7 +367,7 @@ export default function Composer({
     // The cards above the editor (argument forms, the plan handoff) carry
     // forms of their own, and a form may not nest in another, so they sit
     // beside the composer's form rather than inside it.
-    <div className={styles.composer}>
+    <div className={styles.composer} onKeyDown={onComposerKeyDown}>
       {above}
       <QueueStrip queued={queued} onClear={onClearQueue} />
       <form className={styles.form} aria-label="Composer" aria-busy={busy} onSubmit={onFormSubmit}>

@@ -9,7 +9,7 @@ function deps(api: Partial<ComposerApi>, askArgs = vi.fn(), pending = () => fals
   const runStarted = vi.fn()
   const runSettled = vi.fn()
   const toasts = createToasts()
-  const runAction = vi.fn()
+  const runAction = vi.fn(async () => true)
   const pick: PickDeps = {
     api: api as ComposerApi,
     ensureSession: async () => 's1',
@@ -177,15 +177,40 @@ describe('handlePick', () => {
     expect(chip.replace).toHaveBeenCalledWith({ kind: 'skill', name: 'go-tests' })
   })
 
-  it('puts a text-taking action in a leading chip and runs the others at once', () => {
+  it('puts a text-taking action in a leading chip at once', () => {
     const runAction = vi.fn()
     const editor = { replace: vi.fn() }
-    const d = { ...deps({}), runAction }
-    handlePick({ kind: 'action', action: 'note' }, editor, d)
+    handlePick({ kind: 'action', action: 'note' }, editor, { ...deps({}), runAction })
     expect(editor.replace).toHaveBeenLastCalledWith({ kind: 'command', id: 'note', label: '/note' })
-    handlePick({ kind: 'action', action: 'export' }, editor, d)
-    expect(editor.replace).toHaveBeenLastCalledWith(null)
+    expect(runAction).not.toHaveBeenCalled()
+  })
+
+  it('runs a pick-at-once action and clears the trigger only after it succeeds', async () => {
+    const runAction = vi.fn(async () => true)
+    const into = { replace: vi.fn(() => true) }
+    handlePick({ kind: 'action', action: 'export' }, into, { ...deps({}), runAction })
     expect(runAction).toHaveBeenCalledWith('export', '')
+    // The typed trigger stays while the action runs: a refusal must leave
+    // the draft exactly as the person wrote it.
+    expect(into.replace).not.toHaveBeenCalled()
+    await flush()
+    expect(into.replace).toHaveBeenCalledWith(null)
+  })
+
+  it('leaves the draft alone when a pick-at-once action is refused', async () => {
+    const into = { replace: vi.fn() }
+    handlePick({ kind: 'action', action: 'compact' }, into, { ...deps({}), runAction: vi.fn(async () => false) })
+    await flush()
+    expect(into.replace).not.toHaveBeenCalled()
+  })
+
+  it('runs a pick-at-once action even when the span is stale and leaves the draft', async () => {
+    const runAction = vi.fn(async () => true)
+    const stale = { replace: vi.fn(() => false) }
+    handlePick({ kind: 'action', action: 'export' }, stale, { ...deps({}), runAction })
+    await flush()
+    expect(runAction).toHaveBeenCalledWith('export', '')
+    expect(stale.replace).toHaveBeenCalledWith(null)
   })
 
   it('creates the session only after the run succeeds', async () => {

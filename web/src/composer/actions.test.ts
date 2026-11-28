@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import type { ComposerApi } from './api'
-import { actionSource, runAction } from './actions'
+import { actionSource, actionSpecs, refusal, runAction } from './actions'
 
 function api(overrides: Partial<ComposerApi>): ComposerApi {
   return overrides as ComposerApi
@@ -12,11 +12,11 @@ const signal = new AbortController().signal
 
 describe('the Crush actions', () => {
   it('lists the actions that match, with their detail', async () => {
-    const items = await actionSource().fetch('no', signal)
+    const items = await actionSource(true).fetch('no', signal)
     expect(items).toEqual([
       { id: 'action:note', label: '/note', detail: 'Add a note to the session', pick: { kind: 'action', action: 'note' } },
     ])
-    expect((await actionSource().fetch('', signal)).map((item) => item.label)).toEqual([
+    expect((await actionSource(true).fetch('', signal)).map((item) => item.label)).toEqual([
       '/compact',
       '/export',
       '/goal',
@@ -26,10 +26,26 @@ describe('the Crush actions', () => {
     ])
   })
 
+  it('offers only the session-free actions when no session is open', async () => {
+    // TUI parity: compact, export and ask act on a session, so the palette
+    // leaves them out until one exists. Goals and loops create one on
+    // demand; a note is added to the session a first attempt makes.
+    expect((await actionSource(false).fetch('', signal)).map((item) => item.label)).toEqual([
+      '/goal',
+      '/loop',
+      '/note',
+    ])
+    expect(
+      actionSpecs
+        .filter((spec) => spec.needsSession)
+        .map((spec) => spec.id),
+    ).toEqual(['compact', 'export', 'ask'])
+  })
+
   it('matches an action on its id and label, never its description', async () => {
     // "summarize" is only in /compact's detail, never in its id or label.
-    expect(await actionSource().fetch('summarize', signal)).toEqual([])
-    expect((await actionSource().fetch('COMPACT', signal)).map((item) => item.label)).toEqual(['/compact'])
+    expect(await actionSource(true).fetch('summarize', signal)).toEqual([])
+    expect((await actionSource(true).fetch('COMPACT', signal)).map((item) => item.label)).toEqual(['/compact'])
   })
 
   it('answers each action with where its result belongs', async () => {
@@ -53,6 +69,17 @@ describe('the Crush actions', () => {
     await runAction(calls, 's1', 'goal', 'clear')
     expect(calls.automation).toHaveBeenCalledWith('s1', 'goal', 'status')
     expect(calls.automation).toHaveBeenCalledWith('s1', 'goal', 'clear')
+  })
+
+  it('answers the refusal sentence without a request', () => {
+    expect(refusal('note', '  ')).toBe('Write the note after /note.')
+    expect(refusal('ask', '')).toBe('Write the question after /ask.')
+    // Everything else can start with nothing to type: a bare /goal asks
+    // for the status or resumes the goal.
+    expect(refusal('compact', '')).toBeNull()
+    expect(refusal('export', '')).toBeNull()
+    expect(refusal('goal', '')).toBeNull()
+    expect(refusal('loop', '')).toBeNull()
   })
 
   it('refuses a note or a side question with no text before any request', async () => {

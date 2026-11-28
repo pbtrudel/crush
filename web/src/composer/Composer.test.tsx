@@ -1191,7 +1191,9 @@ describe('Composer', () => {
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
-  it('can send a lone goal chip, which asks for the goal status', async () => {
+  // A bare /goal asks for the status, or resumes a paused goal; either way
+  // it sends no prompt text, and the gateway route takes an empty argument.
+  it('can send a lone goal chip, which asks for the status or resumes', async () => {
     const storage = memoryStorage({ 'crush.drafts': JSON.stringify({ s1: [{ kind: 'command', id: 'goal', label: '/goal' }] }) })
     render(<Composer {...props({ storage })} />)
     expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()

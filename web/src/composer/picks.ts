@@ -31,8 +31,10 @@ export interface PickDeps {
   // composer can refuse a prompt and close the menu while it is in flight.
   runStarted(): void
   runSettled(): void
-  // runAction runs a Crush action that takes no text, on the pick.
-  runAction(id: ActionId, text: string): void
+  // runAction runs a Crush action that takes no text, on the pick. True
+  // says it went through; the trigger is removed only then, so a refused
+  // action leaves the draft as the person wrote it.
+  runAction(id: ActionId, text: string): Promise<boolean>
 }
 
 // runOrAsk runs a command at once, or asks for its arguments first. A
@@ -119,8 +121,15 @@ export function handlePick(pick: ComposerPick, editor: PickEditor, deps: PickDep
         editor.replace({ kind: 'command', id: spec.id, label: spec.label })
         return
       }
-      editor.replace(null)
-      deps.runAction(spec.id, '')
+      // The trigger stays in the draft until the action went through. A
+      // pick cannot tell whether its span is still there without editing,
+      // so it runs anyway and a stale span's false answer leaves the draft
+      // alone.
+      void (async () => {
+        if (await deps.runAction(spec.id, '')) {
+          editor.replace(null)
+        }
+      })()
       return
     }
   }
