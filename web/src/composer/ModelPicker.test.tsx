@@ -1,0 +1,397 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { StrictMode, useCallback } from 'react'
+import { describe, expect, it, vi } from 'vitest'
+
+import { HttpError } from '../api/http'
+import type { Bootstrap, ModelInfo, ParsedFrame } from '../api/wire'
+import { memoryStorage } from '../app/storage'
+import { ToastContext, createToasts } from '../app/toasts'
+import { createAppStore } from '../store/app'
+import { useStore } from '../store/store'
+import type { ComposerApi, ModelChoice } from './api'
+import ModelPicker, { modelLabel } from './ModelPicker'
+
+const model: ModelInfo = {
+  id: 'm1',
+  name: 'Model One',
+  provider: 'p1',
+  context_window: 200000,
+  agent_ready: true,
+  can_reason: true,
+  effort_levels: ['low', 'high'],
+  reasoning_effort: 'low',
+  think: false,
+}
+
+// modelTwo is what the switch route answers: a model with no reasoning
+// levels, so its label carries no effort.
+const modelTwo: ModelInfo = { ...model, id: 'm2', name: 'Model Two', effort_levels: [], can_reason: false }
+
+const choices: ModelChoice[] = [
+  {
+    provider: 'p1',
+    provider_name: 'Provider One',
+    id: 'm1',
+    name: 'Model One',
+    context_window: 200000,
+    can_reason: true,
+    effort_levels: ['low', 'high'],
+    default_effort: 'low',
+  },
+  {
+    provider: 'p1',
+    provider_name: 'Provider One',
+    id: 'm2',
+    name: 'Model Two',
+    context_window: 100000,
+    can_reason: false,
+    effort_levels: [],
+    default_effort: '',
+  },
+]
+
+type PickerApi = Pick<ComposerApi, 'providers' | 'selectModel' | 'setReasoning'>
+
+function api(overrides: Partial<PickerApi> = {}): PickerApi {
+  return {
+    providers: vi.fn(async () => choices),
+    selectModel: vi.fn(async () => modelTwo),
+    setReasoning: vi.fn(async (change: { effort: string } | { think: boolean }) => ({
+      ...model,
+      reasoning_effort: 'effort' in change ? change.effort : model.reasoning_effort,
+    })),
+    ...overrides,
+  }
+}
+
+// deferred holds a request open so a test can decide when its answer lands.
+function deferred<T>() {
+  let resolve: (value: T) => void = () => undefined
+  let reject: (cause: unknown) => void = () => undefined
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+// storeWith seeds the bootstrap model the picker reads, the way the shell
+// does, so a test can land a model_changed frame beside a route answer.
+function storeWith(current: ModelInfo) {
+  const store = createAppStore(memoryStorage())
+  store.applyBootstrap({
+    version: 't',
+    working_dir: '/repo',
+    current_session_id: 's1',
+    sessions: [],
+    model: current,
+    agent_ready: true,
+    permission_mode: 'normal',
+    input_mode: 'code',
+    lsp: {},
+    mcp: {},
+    agent_runs: [],
+  } as unknown as Bootstrap)
+  return store
+}
+
+function Harness({ pickerApi, store }: { pickerApi: PickerApi; store: ReturnType<typeof createAppStore> }) {
+  const current = useStore(store, (state) => state.bootstrap?.model ?? null)
+  const onModel = useCallback((info: ModelInfo) => store.applyModel(info), [store])
+  return current === null ? null : <ModelPicker model={current} api={pickerApi} onModel={onModel} />
+}
+
+function modelFrame(payload: ModelInfo): ParsedFrame {
+  return { seq: 1, type: 'model_changed', payload }
+}
+
+function trigger(name = 'Model: Model One · low'): HTMLElement {
+  return screen.getByRole('button', { name })
+}
+
+describe('ModelPicker', () => {
+  it('names the model and its effort on its button', () => {
+    expect(modelLabel(model)).toBe('Model One · low')
+    expect(modelLabel({ ...model, effort_levels: [], think: true })).toBe('Model One · thinking')
+    expect(modelLabel({ ...model, name: '', effort_levels: [], can_reason: false })).toBe('m1')
+  })
+
+  it('lists the choices by provider and switches the model', async () => {
+    const calls = api()
+    const onModel = vi.fn()
+    render(<ModelPicker model={model} api={calls} onModel={onModel} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Model: Model One · low' }))
+    const group = await screen.findByRole('group', { name: 'Provider One' })
+    expect(screen.getByRole('radio', { name: 'Model One' })).toBeChecked()
+    await userEvent.click(screen.getByRole('radio', { name: 'Model Two' }))
+    expect(calls.selectModel).toHaveBeenCalledWith('p1', 'm2')
+    expect(onModel).toHaveBeenCalledWith(expect.objectContaining({ id: 'm2' }))
+    expect(group).not.toBeInTheDocument()
+  })
+
+  it('sets the reasoning effort the model offers', async () => {
+    const calls = api()
+    const onModel = vi.fn()
+    render(<ModelPicker model={model} api={calls} onModel={onModel} />)
+    await userEvent.click(screen.getByRole('button', { name: /Model:/ }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'high' }))
+    expect(calls.setReasoning).toHaveBeenCalledWith({ effort: 'high' })
+    expect(onModel).toHaveBeenCalledWith(expect.objectContaining({ reasoning_effort: 'high' }))
+  })
+
+  it('offers the think switch for a model that reasons without levels', async () => {
+    const calls = api()
+    render(<ModelPicker model={{ ...model, effort_levels: [] }} api={calls} onModel={vi.fn()} />)
+    await userEvent.click(screen.getByRole('button', { name: /Model:/ }))
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Think before answering' }))
+    expect(calls.setReasoning).toHaveBeenCalledWith({ think: true })
+  })
+
+  it('toasts a refused switch and keeps the model', async () => {
+    const toasts = createToasts()
+    const calls = api({
+      selectModel: vi.fn(async () => Promise.reject(new HttpError(409, 'agent_busy', 'the agent is busy'))),
+    })
+    const onModel = vi.fn()
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ModelPicker model={model} api={calls} onModel={onModel} />
+      </ToastContext.Provider>,
+    )
+    await userEvent.click(screen.getByRole('button', { name: /Model:/ }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Model Two' }))
+    await waitFor(() => expect(toasts.get()[0]?.text).toBe('the agent is busy'))
+    expect(onModel).not.toHaveBeenCalled()
+    expect(trigger()).toHaveTextContent('Model: Model One · low')
+    expect(screen.getByRole('radio', { name: 'Model One' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Model Two' })).toBeEnabled()
+  })
+
+  it('closes on Escape and gives the focus back to its button', async () => {
+    render(<ModelPicker model={model} api={api()} onModel={vi.fn()} />)
+    const button = screen.getByRole('button', { name: /Model:/ })
+    await userEvent.click(button)
+    await screen.findByRole('dialog', { name: 'Model' })
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(button).toHaveFocus()
+  })
+
+  it('leaves an Escape that ends an IME composition to the composition', async () => {
+    render(<ModelPicker model={model} api={api()} onModel={vi.fn()} />)
+    await userEvent.click(trigger())
+    await screen.findByRole('dialog', { name: 'Model' })
+    fireEvent.keyDown(document, { key: 'Escape', isComposing: true })
+    expect(screen.getByRole('dialog', { name: 'Model' })).toBeInTheDocument()
+  })
+
+  it('opens a labelled dialog from a button that names the panel it controls', async () => {
+    render(<ModelPicker model={model} api={api()} onModel={vi.fn()} />)
+    const button = trigger()
+    expect(button).toHaveAttribute('aria-haspopup', 'dialog')
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    expect(button).not.toHaveAttribute('aria-controls')
+    await userEvent.click(button)
+    const dialog = await screen.findByRole('dialog', { name: 'Model' })
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+    expect(button).toHaveAttribute('aria-controls', dialog.id)
+  })
+
+  it('puts the focus on the checked model radio when the panel opens', async () => {
+    render(<ModelPicker model={model} api={api()} onModel={vi.fn()} />)
+    await userEvent.click(trigger())
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Model One' })).toHaveFocus())
+  })
+
+  it('closes when a press lands outside it', async () => {
+    render(
+      <>
+        <ModelPicker model={model} api={api()} onModel={vi.fn()} />
+        <p>elsewhere</p>
+      </>,
+    )
+    await userEvent.click(trigger())
+    await screen.findByRole('dialog', { name: 'Model' })
+    await userEvent.click(screen.getByText('elsewhere'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  // The picker sits inside the composer's form: an Enter on a radio would
+  // otherwise submit that form and send the draft.
+  it('takes the Enter that would submit the surrounding form', async () => {
+    render(<ModelPicker model={model} api={api()} onModel={vi.fn()} />)
+    await userEvent.click(trigger())
+    const radio = await screen.findByRole('radio', { name: 'Model One' })
+    expect(fireEvent.keyDown(radio, { key: 'Enter' })).toBe(false)
+    expect(screen.getByRole('dialog', { name: 'Model' })).toBeInTheDocument()
+  })
+
+  it('reads the providers only on the first open, and again on each open', async () => {
+    const calls = api()
+    render(<ModelPicker model={model} api={calls} onModel={vi.fn()} />)
+    expect(calls.providers).not.toHaveBeenCalled()
+    await userEvent.click(trigger())
+    await screen.findByRole('group', { name: 'Provider One' })
+    expect(calls.providers).toHaveBeenCalledTimes(1)
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(trigger())
+    await screen.findByRole('group', { name: 'Provider One' })
+    expect(calls.providers).toHaveBeenCalledTimes(2)
+  })
+
+  it('says when no configured provider offers a model', async () => {
+    const calls = api({ providers: vi.fn(async () => []) })
+    render(<ModelPicker model={model} api={calls} onModel={vi.fn()} />)
+    await userEvent.click(trigger())
+    expect(await screen.findByText('No configured provider offers a model.')).toBeInTheDocument()
+  })
+
+  it('says the list failed and toasts why', async () => {
+    const toasts = createToasts()
+    const calls = api({
+      providers: vi.fn(async () => Promise.reject(new HttpError(500, 'internal', 'the providers could not be read'))),
+    })
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ModelPicker model={model} api={calls} onModel={vi.fn()} />
+      </ToastContext.Provider>,
+    )
+    await userEvent.click(trigger())
+    expect(await screen.findByText('The models could not be listed.')).toBeInTheDocument()
+    await waitFor(() => expect(toasts.get()[0]?.text).toBe('the providers could not be read'))
+    expect(screen.getByRole('dialog', { name: 'Model' })).toBeInTheDocument()
+  })
+
+  it('aborts a read on close, and an aborted read never toasts', async () => {
+    const toasts = createToasts()
+    const signals: AbortSignal[] = []
+    const providers = vi.fn((signal?: AbortSignal) => {
+      if (signal !== undefined) {
+        signals.push(signal)
+      }
+      return new Promise<ModelChoice[]>((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('a late failure')))
+      })
+    })
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ModelPicker model={model} api={api({ providers })} onModel={vi.fn()} />
+      </ToastContext.Provider>,
+    )
+    await userEvent.click(trigger())
+    await waitFor(() => expect(signals).toHaveLength(1))
+    await userEvent.keyboard('{Escape}')
+    expect(signals[0].aborted).toBe(true)
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(toasts.get()).toEqual([])
+    expect(screen.queryByText('The models could not be listed.')).toBeNull()
+    await userEvent.click(trigger())
+    await waitFor(() => expect(signals).toHaveLength(2))
+  })
+
+  it('aborts a read when the picker goes away, and never toasts for it', async () => {
+    const toasts = createToasts()
+    const signals: AbortSignal[] = []
+    const providers = vi.fn((signal?: AbortSignal) => {
+      if (signal !== undefined) {
+        signals.push(signal)
+      }
+      return new Promise<ModelChoice[]>((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('a late failure')))
+      })
+    })
+    const view = render(
+      <ToastContext.Provider value={toasts}>
+        <ModelPicker model={model} api={api({ providers })} onModel={vi.fn()} />
+      </ToastContext.Provider>,
+    )
+    await userEvent.click(trigger())
+    await waitFor(() => expect(signals).toHaveLength(1))
+    view.unmount()
+    expect(signals[0].aborted).toBe(true)
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(toasts.get()).toEqual([])
+  })
+
+  it('holds every change while a switch is in flight', async () => {
+    const gate = deferred<ModelInfo>()
+    const calls = api({ selectModel: vi.fn(() => gate.promise) })
+    const onModel = vi.fn()
+    render(<ModelPicker model={model} api={calls} onModel={onModel} />)
+    await userEvent.click(trigger())
+    await userEvent.click(await screen.findByRole('radio', { name: 'Model Two' }))
+    expect(screen.getByRole('radio', { name: 'Model One' })).toBeDisabled()
+    expect(screen.getByRole('radio', { name: 'high' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('radio', { name: 'high' }))
+    expect(calls.selectModel).toHaveBeenCalledTimes(1)
+    expect(calls.setReasoning).not.toHaveBeenCalled()
+    await act(async () => {
+      gate.resolve(modelTwo)
+    })
+    await waitFor(() => expect(onModel).toHaveBeenCalledWith(modelTwo))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('takes a model_changed frame that lands before the switch answer', async () => {
+    const gate = deferred<ModelInfo>()
+    const calls = api({ selectModel: vi.fn(() => gate.promise) })
+    const store = storeWith(model)
+    render(<Harness pickerApi={calls} store={store} />)
+    await userEvent.click(trigger())
+    await userEvent.click(await screen.findByRole('radio', { name: 'Model Two' }))
+    act(() => store.applyFrame(modelFrame(modelTwo)))
+    expect(trigger('Model: Model Two')).toBeInTheDocument()
+    await act(async () => {
+      gate.resolve(modelTwo)
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(trigger('Model: Model Two')).toBeInTheDocument()
+    expect(store.get().bootstrap?.model).toEqual(modelTwo)
+  })
+
+  it('takes a model_changed frame that lands after the switch answer', async () => {
+    const calls = api()
+    const store = storeWith(model)
+    render(<Harness pickerApi={calls} store={store} />)
+    await userEvent.click(trigger())
+    await userEvent.click(await screen.findByRole('radio', { name: 'Model Two' }))
+    await waitFor(() => expect(trigger('Model: Model Two')).toBeInTheDocument())
+    act(() => store.applyFrame(modelFrame(modelTwo)))
+    expect(trigger('Model: Model Two')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(store.get().bootstrap?.model).toEqual(modelTwo)
+  })
+
+  it('keeps one pair of document listeners per open under StrictMode', async () => {
+    const add = vi.spyOn(document, 'addEventListener')
+    const remove = vi.spyOn(document, 'removeEventListener')
+    const live = (type: string) =>
+      add.mock.calls.filter(([name]) => name === type).length -
+      remove.mock.calls.filter(([name]) => name === type).length
+    try {
+      const view = render(
+        <StrictMode>
+          <ModelPicker model={model} api={api()} onModel={vi.fn()} />
+        </StrictMode>,
+      )
+      await userEvent.click(trigger())
+      await screen.findByRole('dialog', { name: 'Model' })
+      expect([live('keydown'), live('pointerdown')]).toEqual([1, 1])
+      await userEvent.keyboard('{Escape}')
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect([live('keydown'), live('pointerdown')]).toEqual([0, 0])
+      await userEvent.click(trigger())
+      await screen.findByRole('dialog', { name: 'Model' })
+      view.unmount()
+      expect([live('keydown'), live('pointerdown')]).toEqual([0, 0])
+    } finally {
+      add.mockRestore()
+      remove.mockRestore()
+    }
+  })
+})

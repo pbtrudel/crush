@@ -84,7 +84,7 @@ export interface ComposerApi {
   listSkills(signal?: AbortSignal): Promise<SkillInfo[]>
   attachSkill(name: string): Promise<SkillAttachment>
   completeFiles(query: string, signal?: AbortSignal): Promise<string[]>
-  providers(): Promise<ModelChoice[]>
+  providers(signal?: AbortSignal): Promise<ModelChoice[]>
   selectModel(provider: string, model: string): Promise<ModelInfo>
   setReasoning(change: { effort: string } | { think: boolean }): Promise<ModelInfo>
   setPermissionMode(mode: PermissionMode): Promise<void>
@@ -163,8 +163,8 @@ export function createComposerApi(client: ApiClient): ComposerApi {
       z
         .object({ files: z.array(z.string()) })
         .parse(await client.get(`/api/complete/files?q=${encodeURIComponent(query)}`, { signal })).files,
-    providers: async () =>
-      z.object({ choices: z.array(modelChoiceSchema) }).parse(await client.get('/api/providers')).choices,
+    providers: async (signal) =>
+      z.object({ choices: z.array(modelChoiceSchema) }).parse(await client.get('/api/providers', { signal })).choices,
     selectModel: async (provider, model) =>
       modelInfoSchema.parse(await client.send('POST', '/api/models/select', { type: 'main', provider, model })),
     setReasoning: async (change) => modelInfoSchema.parse(await client.send('POST', '/api/models/reasoning', change)),

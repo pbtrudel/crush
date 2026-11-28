@@ -23,7 +23,17 @@ const bootstrap = {
   working_dir: '/repo',
   current_session_id: 's1',
   sessions: [{ id: 's1', parent_session_id: '', title: 'One', message_count: 0, updated_at: 1, status: 'idle' }],
-  model: { id: 'm', name: 'M', provider: 'p', context_window: 1, agent_ready: true },
+  model: {
+    id: 'm',
+    name: 'M',
+    provider: 'p',
+    context_window: 1,
+    agent_ready: true,
+    can_reason: false,
+    effort_levels: [],
+    reasoning_effort: '',
+    think: false,
+  },
   agent_ready: true,
   permission_mode: 'normal',
   input_mode: 'code',
@@ -1828,5 +1838,39 @@ describe('ComposerContainer', () => {
         { kind: 'mention', path: '../etc/passwd' },
       ],
     })
+  })
+
+  // The picker applies the switch route's answer at once: the trigger names
+  // the new model before any model_changed frame arrives.
+  it('shows the model in the toolbar and applies the answer it gets', async () => {
+    const { client, store, calls } = setup({
+      'GET /api/providers': new Response(
+        JSON.stringify({
+          choices: [
+            { provider: 'p', provider_name: 'Provider', id: 'm', name: 'M', context_window: 1, can_reason: false },
+            {
+              provider: 'p',
+              provider_name: 'Provider',
+              id: 'm2',
+              name: 'Model Two',
+              context_window: 2,
+              can_reason: false,
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+      'POST /api/models/select': new Response(
+        JSON.stringify({ id: 'm2', name: 'Model Two', provider: 'p', context_window: 2, agent_ready: true }),
+        { status: 200 },
+      ),
+    })
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Model: M' }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Model Two' }))
+    await waitFor(() => expect(store.get().bootstrap?.model.name).toBe('Model Two'))
+    expect(screen.getByRole('button', { name: 'Model: Model Two' })).toBeInTheDocument()
+    expect(calls.map((call) => call.path)).toEqual(['/api/providers', '/api/models/select'])
+    expect(JSON.parse(String(calls[1].body))).toEqual({ type: 'main', provider: 'p', model: 'm2' })
   })
 })

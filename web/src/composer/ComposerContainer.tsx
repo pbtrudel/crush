@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { ApiClient } from '../api/http'
+import type { ModelInfo } from '../api/wire'
 import { errorText, useToasts } from '../app/toasts'
 import type { AppState, AppStore } from '../store/app'
 import { useStore, type Store } from '../store/store'
@@ -11,6 +12,7 @@ import Composer, { type Submission } from './Composer'
 import { draftMentions, draftSkills, draftText, leadingCommand, normalizeDraft, type Draft } from './draft'
 import { loadDraft, pruneDrafts, saveDraft } from './drafts'
 import GoalStrip from './GoalStrip'
+import ModelPicker from './ModelPicker'
 import { handlePick, skillFiles, type ArgsRequest } from './picks'
 import { createRecallSelector } from './recall'
 import SideAnswer from './SideAnswer'
@@ -74,6 +76,7 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
     sessionId === null ? noQueue : (state.sessionData[sessionId]?.queued ?? noQueue),
   )
   const agentReady = useStore(store, (state) => state.bootstrap?.model.agent_ready ?? false)
+  const model = useStore(store, (state) => state.bootstrap?.model ?? null)
   const sessions = useStore(store, (state) => state.sessions)
   // The recall list is the session's user messages, memoised on the
   // prompts alone: a streamed assistant delta makes a new message array
@@ -418,6 +421,11 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
     }
   }, [api, sessionId, toasts])
 
+  // The picker applies the route's answer at once, so the trigger never
+  // waits for the model_changed frame; the frame writes the same model
+  // when it lands, in either order.
+  const onModel = useCallback((info: ModelInfo) => store.applyModel(info), [store])
+
   // Only the cards of the session on screen render. above is null when
   // none is open, so the composer can tell a card closing from an empty set
   // and give the focus back to the editor exactly then.
@@ -461,6 +469,7 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
       onStop={onStop}
       onClearQueue={onClearQueue}
       wasOpenedByMe={(id) => openedByMe.current === id}
+      toolbar={model !== null ? <ModelPicker model={model} api={api} onModel={onModel} /> : null}
       above={above}
       onEscape={() =>
         setAnswer((current) => (current !== null && current.session === sessionId ? null : current))

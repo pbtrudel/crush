@@ -4,6 +4,7 @@ import markdownCss from '../chat/markdown/Markdown.module.css?raw'
 import attachmentsCss from '../composer/Attachments.module.css?raw'
 import composerCss from '../composer/Composer.module.css?raw'
 import editorCss from '../composer/editor/Editor.module.css?raw'
+import pickerCss from '../composer/Picker.module.css?raw'
 import menuCss from '../composer/triggers/TriggerMenu.module.css?raw'
 import { contrast, rgbOf, vars } from './contrast'
 import app from './app.css?raw'
@@ -304,5 +305,77 @@ describe('attachment colours', () => {
     const darkSurface = rgbOf('var(--dsw-alias-bg-layer-2)', dark)
     expect(contrast(lightInk, lightSurface)).toBeGreaterThanOrEqual(4.5)
     expect(contrast(darkInk, darkSurface)).toBeGreaterThanOrEqual(4.5)
+  })
+})
+
+describe('picker colours', () => {
+  // The picker panel sits over the composer card, so it needs an opaque
+  // surface. The sheet's light block declares the properties; a dark block
+  // may override them, so the dark view is the light block under the dark
+  // one, as P4 asks.
+  const local = vars(pickerCss, 'light')
+  const localDark = new Map([...local, ...vars(pickerCss, 'dark')])
+  // The option ink is the primary one; a row can be highlighted by a hover
+  // or tinted because its radio is checked, and the note ink can sit inside
+  // an option (Task 16's detail) as well as beside the list.
+  const pairs: [string, string][] = [
+    ['picker-option-fg', 'picker-surface'],
+    ['picker-option-fg', 'picker-highlight'],
+    ['picker-option-fg', 'picker-checked-bg'],
+    ['picker-note-fg', 'picker-surface'],
+    ['picker-note-fg', 'picker-highlight'],
+    ['picker-note-fg', 'picker-checked-bg'],
+    ['picker-trigger-fg', 'var(--dsw-alias-bg-layer-1)'],
+    ['picker-trigger-fg', 'picker-highlight'],
+    ['picker-pressed-fg', 'var(--dsw-alias-bg-layer-1)'],
+    ['picker-pressed-fg', 'picker-highlight'],
+  ]
+
+  it('keeps the option, the legend, the note and the trigger at 4.5:1 in the light theme', () => {
+    expect(below(light, local, pairs)).toEqual([])
+  })
+
+  it('keeps them at 4.5:1 in the dark theme', () => {
+    expect(below(dark, localDark, pairs)).toEqual([])
+  })
+
+  // The token sheet's --dsw-specific-menu is a translucent rgba, so the
+  // panel cannot use it: the surface is an opaque token and the note mixes
+  // toward the primary ink, as the trigger menu's detail does.
+  it('pins the panel to an opaque surface and the note ink to a mix', () => {
+    expect(local.get('picker-surface')).toBe('var(--dsw-alias-bg-layer-2)')
+    expect(localDark.get('picker-surface')).toBe('var(--dsw-alias-bg-layer-2)')
+    expect(local.get('picker-highlight')).toBe('var(--dsw-alias-interactive-bg-hover-solid)')
+    expect(localDark.get('picker-highlight')).toBe('var(--dsw-alias-interactive-bg-hover-solid)')
+    expect(local.get('picker-checked-bg')).toBe('var(--dsw-alias-state-business-tertiary)')
+    expect(localDark.get('picker-checked-bg')).toBe('var(--dsw-alias-state-business-tertiary)')
+    expect(local.get('picker-option-fg')).toBe('var(--dsw-alias-label-primary)')
+    expect(localDark.get('picker-option-fg')).toBe('var(--dsw-alias-label-primary)')
+    expect(local.get('picker-trigger-fg')).toBe('var(--dsw-alias-label-primary)')
+    expect(localDark.get('picker-trigger-fg')).toBe('var(--dsw-alias-label-primary)')
+    // The pressed chip the Plan mode toggle reuses (Task 16) is 4.23:1 with
+    // the plain business colour on the light card, so both themes pin a mix
+    // toward the higher-contrast end of their ramp.
+    expect(local.get('picker-pressed-fg')).toBe(
+      'color-mix(in srgb, var(--dsw-static-deepseek-500) 70%, var(--dsw-static-deepseek-900))',
+    )
+    expect(localDark.get('picker-pressed-fg')).toBe(
+      'color-mix(in srgb, var(--dsw-static-deepseek-400) 75%, var(--dsw-static-deepseek-100))',
+    )
+    const pressedLight = contrast(
+      rgbOf(local.get('picker-pressed-fg') ?? '', light),
+      rgbOf('var(--dsw-alias-bg-layer-1)', light),
+    )
+    const pressedDark = contrast(
+      rgbOf(localDark.get('picker-pressed-fg') ?? '', dark),
+      rgbOf('var(--dsw-alias-bg-layer-1)', dark),
+    )
+    expect(pressedLight).toBeGreaterThanOrEqual(4.5)
+    expect(pressedDark).toBeGreaterThanOrEqual(4.5)
+    expect(local.get('picker-note-fg')).toBe(
+      'color-mix(in srgb, var(--dsw-alias-label-tertiary) 75%, var(--dsw-alias-label-primary))',
+    )
+    expect(localDark.get('picker-note-fg')).toBe(local.get('picker-note-fg'))
+    expect(pickerCss.replace(/\/\*[\s\S]*?\*\//g, '')).not.toContain('--dsw-specific-menu')
   })
 })

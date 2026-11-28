@@ -66,13 +66,16 @@ describe('createComposerApi', () => {
       'GET /api/skills': { skills: [] },
       'GET /api/mcp/prompts': { prompts: [] },
       'GET /api/complete/files?q=': { files: [] },
+      'GET /api/providers': { choices: [] },
     })
     const controller = new AbortController()
     await api.listCommands(controller.signal)
     await api.listSkills(controller.signal)
     await api.listMcpPrompts(controller.signal)
     await api.completeFiles('', controller.signal)
+    await api.providers(controller.signal)
     expect(calls.map((call) => call.signal)).toEqual([
+      controller.signal,
       controller.signal,
       controller.signal,
       controller.signal,
