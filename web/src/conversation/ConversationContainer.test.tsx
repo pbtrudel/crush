@@ -83,7 +83,9 @@ function setup(seed: Partial<AppState>, get: Get = async () => ({ messages: [], 
   const store = createAppStore(memoryStorage())
   store.set(seed)
   const client = { get: vi.fn(get) } as unknown as ApiClient
-  const view = render(<ConversationContainer client={client} store={store} />)
+  const view = render(
+    <ConversationContainer client={client} store={store} storage={memoryStorage()} />,
+  )
   return { store, client, view }
 }
 

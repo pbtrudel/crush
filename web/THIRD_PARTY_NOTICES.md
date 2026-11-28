@@ -17,6 +17,8 @@ its header comment and lists what changed:
   (`packages/client/ui-chat/src/client/chat/TurnNavigator.module.css`).
 - `web/src/composer/editor/ContentEditable.tsx`
   (`packages/client/ui-conversation/src/client/input/editor/ComposerContentEditable.tsx`).
+- `web/src/composer/editor/keymap.ts`, the composition guard
+  (`packages/client/ui-conversation/src/client/input/editor/keymap.ts`).
 - `web/src/composer/editor/Editor.module.css`, the chip treatment
   (`packages/client/ui-conversation/src/client/input/editor/composer-editor.module.css`).
 

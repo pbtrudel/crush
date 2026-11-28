@@ -2,15 +2,18 @@ import { useCallback, useMemo, useState } from 'react'
 
 import type { ApiClient } from '../api/http'
 import { renderTranscript } from '../chat/Transcript'
+import ComposerContainer from '../composer/ComposerContainer'
 import { visibleMessages, type AppState, type AppStore, type MessagesPage, type WireMessage } from '../store/app'
 import { useStore, type Store } from '../store/store'
 import { ToolEnvironmentProvider } from '../tools/environment'
 import Conversation from './Conversation'
+import styles from './ConversationContainer.module.css'
 import { createFollowHold } from './followHold'
 
 export interface ConversationContainerProps {
   client: ApiClient
   store: Store<AppState> & AppStore
+  storage: Storage
 }
 
 // messagePageLimit is the page size the tab asks for. It is explicit so the
@@ -26,27 +29,34 @@ const noPages: WireMessage[] = []
 // renders a new one rather than the old conversation with the new snapshot:
 // that key is what keeps one session's view from appearing beside another,
 // not even for a single render. It remounts the tool environment too, so a
-// session's diff cache never outlives it.
-export default function ConversationContainer({ client, store }: ConversationContainerProps) {
+// session's diff cache never outlives it. The composer stays outside that
+// key: it owns one editor whose draft follows the selection, so a pending
+// edit is written under its own session before the next one loads.
+export default function ConversationContainer({ client, store, storage }: ConversationContainerProps) {
   const sessionId = useStore(store, (state) => state.selectedSessionId)
   const title = useStore(
     store,
     (state) => state.sessions.find((row) => row.id === state.selectedSessionId)?.title ?? '',
   )
   return (
-    <SessionConversation
-      key={sessionId ?? ''}
-      sessionId={sessionId}
-      title={title}
-      client={client}
-      store={store}
-    />
+    <div className={styles.column}>
+      <SessionConversation
+        key={sessionId ?? ''}
+        sessionId={sessionId}
+        title={title}
+        client={client}
+        store={store}
+      />
+      <ComposerContainer sessionId={sessionId} client={client} store={store} storage={storage} />
+    </div>
   )
 }
 
-interface SessionConversationProps extends ConversationContainerProps {
+interface SessionConversationProps {
   sessionId: string | null
   title: string
+  client: ApiClient
+  store: Store<AppState> & AppStore
 }
 
 function SessionConversation({ sessionId, title, client, store }: SessionConversationProps) {
@@ -103,25 +113,27 @@ function SessionConversation({ sessionId, title, client, store }: SessionConvers
   // keeps its identity between renders and a streamed delta re-renders no
   // tool row but the one it changed.
   return (
-    <ToolEnvironmentProvider
-      mcpServers={mcpServers}
-      store={store}
-      renderTranscript={renderTranscript}
-      onReaderExpand={followHold.hold}
-    >
-      <Conversation
-        sessionId={sessionId}
-        title={title}
-        messages={messages}
-        hasMore={data?.hasMore ?? false}
-        loadingOlder={data?.loadingOlder ?? false}
-        error={data?.olderError ?? null}
-        status={row?.status}
-        usage={usage}
-        followHold={followHold}
-        onLoadOlder={loadOlder}
-      />
-    </ToolEnvironmentProvider>
+    <div className={styles.conversation}>
+      <ToolEnvironmentProvider
+        mcpServers={mcpServers}
+        store={store}
+        renderTranscript={renderTranscript}
+        onReaderExpand={followHold.hold}
+      >
+        <Conversation
+          sessionId={sessionId}
+          title={title}
+          messages={messages}
+          hasMore={data?.hasMore ?? false}
+          loadingOlder={data?.loadingOlder ?? false}
+          error={data?.olderError ?? null}
+          status={row?.status}
+          usage={usage}
+          followHold={followHold}
+          onLoadOlder={loadOlder}
+        />
+      </ToolEnvironmentProvider>
+    </div>
   )
 }
 

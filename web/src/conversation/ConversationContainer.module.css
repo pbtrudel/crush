@@ -1,0 +1,16 @@
+.column {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The log keeps a readable slice even when the composer and the shell's
+ * own chrome leave little room; the composer scrolls inside what is left. */
+.conversation {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 64px;
+  overflow: hidden;
+}

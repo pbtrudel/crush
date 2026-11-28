@@ -10,7 +10,7 @@ import {
 } from 'lexical'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { normalizeDraft, textDraft } from '../draft'
+import { normalizeDraft, textDraft, type Draft } from '../draft'
 import {
   $createChipNode,
   $isChipNode,
@@ -85,6 +85,21 @@ describe('the composer editor', () => {
       expect(() => $createChipNode({ kind: 'mention', path: '' })).toThrow(/non-empty/)
       expect(() => $createChipNode({ kind: 'skill', name: ' ' })).toThrow(/non-empty/)
     }, { discrete: true })
+  })
+
+  it('drops a chip with a blank identity instead of throwing', () => {
+    const broken: Draft = {
+      parts: [
+        { kind: 'text', text: 'a' },
+        { kind: 'mention', path: ' ' },
+        { kind: 'skill', name: '' },
+        { kind: 'command', id: '', label: '/note' },
+        { kind: 'text', text: 'b' },
+      ],
+    }
+    expect(() => writeDraft(editor, broken)).not.toThrow()
+    expect(readDraft(editor)).toEqual(textDraft('ab'))
+    expect(root.querySelectorAll('[data-chip]')).toHaveLength(0)
   })
 
   it('round-trips a chip through exportJSON and importJSON', () => {

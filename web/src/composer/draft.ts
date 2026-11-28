@@ -57,12 +57,17 @@ export function sanitizeText(text: string): string {
 }
 
 // normalizeDraft merges neighbouring text, drops empty text and strips
-// placeholders, so two drafts that read the same compare equal.
+// placeholders, so two drafts that read the same compare equal. A chip
+// whose label, path, name or id is blank cannot be drawn or sent, so it
+// is dropped here rather than failing the whole draft.
 export function normalizeDraft(parts: readonly DraftPart[]): Draft {
   const out: DraftPart[] = []
   for (const part of parts) {
     if (part.kind !== 'text') {
-      out.push(part)
+      const chip = chipPartFrom(part)
+      if (chip !== null) {
+        out.push(chip)
+      }
       continue
     }
     const text = sanitizeText(part.text)

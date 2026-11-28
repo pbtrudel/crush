@@ -63,6 +63,19 @@ describe('the draft model', () => {
     expect(textDraft('x\uFFFCy').parts).toEqual([{ kind: 'text', text: 'xy' }])
   })
 
+  it('drops a chip part with a blank identity instead of keeping it', () => {
+    expect(
+      normalizeDraft([
+        { kind: 'text', text: 'a' },
+        { kind: 'mention', path: ' ' },
+        { kind: 'skill', name: '' },
+        { kind: 'command', id: 'note', label: '  ' },
+        { kind: 'command', id: '', label: '/note' },
+        { kind: 'text', text: 'b' },
+      ]),
+    ).toEqual(textDraft('ab'))
+  })
+
   it('rejects a chip part with a blank identity', () => {
     expect(chipPartFrom({ kind: 'mention', path: '' })).toBeNull()
     expect(chipPartFrom({ kind: 'skill', name: ' ' })).toBeNull()

@@ -1,0 +1,124 @@
+.composer {
+  /* The brand pair is 4.23:1 with a white label in the light theme, so the
+   * fill mixes toward the deep end of the same ramp. */
+  --send-bg: color-mix(in srgb, var(--dsw-static-deepseek-500) 70%, var(--dsw-static-deepseek-900));
+  --send-fg: #ffffff;
+  --hint-fg: var(--dsw-alias-label-tertiary);
+  --queue-fg: var(--dsw-alias-label-secondary);
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  padding: 0 16px 12px;
+  overflow-y: auto;
+}
+
+/* The dark theme's pale business step is 2.33:1 with a white label; the
+ * ink mixes toward the deep end of its own ramp instead of dropping the
+ * brand's fill. */
+[data-ds-theme='dark'] .composer {
+  --send-bg: var(--dsw-alias-state-business-primary);
+  --send-fg: color-mix(in srgb, var(--dsw-static-deepseek-800) 50%, var(--dsw-static-deepseek-900));
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.card {
+  position: relative;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.card:focus-within {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 8px 8px;
+}
+
+.tools {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+}
+
+.send,
+.stop {
+  min-width: 64px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--dsw-radius-md);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.send {
+  border: 0;
+  background: var(--send-bg);
+  color: var(--send-fg);
+}
+
+.send:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.stop {
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+}
+
+.hint {
+  margin: 0 4px;
+  color: var(--hint-fg);
+  font-size: 11px;
+}
+
+.queue {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  padding: 6px 10px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--queue-fg);
+  font-size: 12px;
+}
+
+.queueTitle {
+  margin: 0;
+  font-weight: 600;
+}
+
+.queueList {
+  flex-basis: 100%;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

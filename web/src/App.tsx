@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 
 import Alert from './app/Alert'
 import ConnectionStatus from './app/ConnectionStatus'
+import { safeStorage } from './app/storage'
 import Toaster from './app/Toaster'
 import { ToastContext, createToasts, forwardGlobalErrors } from './app/toasts'
 import Unauthorized from './app/Unauthorized'
@@ -14,6 +15,7 @@ import SidebarContainer from './sidebar/SidebarContainer'
 export default function App() {
   const gateway = useGateway()
   const [toasts] = useState(createToasts)
+  const [storage] = useState(() => safeStorage('local'))
   // The store outlives StrictMode's double effect, so the second subscribe
   // simply replaces the first.
   useEffect(() => forwardGlobalErrors(gateway.store, toasts), [gateway.store, toasts])
@@ -39,7 +41,7 @@ export default function App() {
         status={<ConnectionStatus store={gateway.store} />}
       >
         <Alert store={gateway.store} />
-        <ConversationContainer client={gateway.client} store={gateway.store} />
+        <ConversationContainer client={gateway.client} store={gateway.store} storage={storage} />
       </AppFrame>
       <Toaster toasts={toasts} />
     </ToastContext.Provider>

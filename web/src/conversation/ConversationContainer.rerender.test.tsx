@@ -61,7 +61,7 @@ function setup(messages: WireMessage[]) {
   }
   store.set(state)
   const client = { get: vi.fn() } as unknown as ApiClient
-  render(<ConversationContainer client={client} store={store} />)
+  render(<ConversationContainer client={client} store={store} storage={memoryStorage()} />)
   return store
 }
 

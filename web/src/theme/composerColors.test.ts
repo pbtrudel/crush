@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import composerCss from '../composer/Composer.module.css?raw'
 import editorCss from '../composer/editor/Editor.module.css?raw'
 import { contrast, rgbOf, vars } from './contrast'
 import app from './app.css?raw'
@@ -60,6 +61,46 @@ describe('composer colours', () => {
     const lightSurface = rgbOf(lightLocal.get('chip-bg') ?? '', light)
     const darkInk = rgbOf(darkLocal.get('chip-fg') ?? '', dark)
     const darkSurface = rgbOf(darkLocal.get('chip-bg') ?? '', dark)
+    expect(contrast(lightInk, lightSurface)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(darkInk, darkSurface)).toBeGreaterThanOrEqual(4.5)
+  })
+})
+
+describe('composer toolbar colours', () => {
+  // The sheet's light block declares the properties; a dark block may
+  // override them, so the dark view is the light block under the dark one.
+  const local = vars(composerCss, 'light')
+  const localDark = new Map([...local, ...vars(composerCss, 'dark')])
+  const pairs: [string, string][] = [
+    ['send-fg', 'send-bg'],
+    ['hint-fg', 'var(--dsw-alias-bg-base)'],
+    ['queue-fg', 'var(--dsw-alias-bg-layer-2)'],
+  ]
+
+  it('keeps the Send label, the hint and the queue at 4.5:1 in the light theme', () => {
+    expect(below(light, local, pairs)).toEqual([])
+  })
+
+  it('keeps them at 4.5:1 in the dark theme', () => {
+    expect(below(dark, localDark, pairs)).toEqual([])
+  })
+
+  // The plain brand pair is 4.23:1 light and 2.33:1 dark with a white
+  // label, so the exact mixes are pinned: a token change that takes the
+  // button below AA fails here even if it still compiles.
+  it('pins the Send pair to higher contrast in each theme', () => {
+    expect(local.get('send-bg')).toBe(
+      'color-mix(in srgb, var(--dsw-static-deepseek-500) 70%, var(--dsw-static-deepseek-900))',
+    )
+    expect(local.get('send-fg')).toBe('#ffffff')
+    expect(localDark.get('send-bg')).toBe('var(--dsw-alias-state-business-primary)')
+    expect(localDark.get('send-fg')).toBe(
+      'color-mix(in srgb, var(--dsw-static-deepseek-800) 50%, var(--dsw-static-deepseek-900))',
+    )
+    const lightInk = rgbOf(local.get('send-fg') ?? '', light)
+    const lightSurface = rgbOf(local.get('send-bg') ?? '', light)
+    const darkInk = rgbOf(localDark.get('send-fg') ?? '', dark)
+    const darkSurface = rgbOf(localDark.get('send-bg') ?? '', dark)
     expect(contrast(lightInk, lightSurface)).toBeGreaterThanOrEqual(4.5)
     expect(contrast(darkInk, darkSurface)).toBeGreaterThanOrEqual(4.5)
   })
