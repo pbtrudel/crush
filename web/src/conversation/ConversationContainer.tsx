@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 
 import type { ApiClient } from '../api/http'
 import { renderTranscript } from '../chat/Transcript'
@@ -6,6 +6,7 @@ import { visibleMessages, type AppState, type AppStore, type MessagesPage, type 
 import { useStore, type Store } from '../store/store'
 import { ToolEnvironmentProvider } from '../tools/environment'
 import Conversation from './Conversation'
+import { createFollowHold } from './followHold'
 
 export interface ConversationContainerProps {
   client: ApiClient
@@ -94,12 +95,20 @@ function SessionConversation({ sessionId, title, client, store }: SessionConvers
   // would rebuild the tool environment and re-render every row in the log.
   const mcp = useStore(store, (state) => state.bootstrap?.mcp)
   const mcpServers = useMemo(() => Object.keys(mcp ?? {}), [mcp])
+  // One hold per session: the provider and the log below are keyed by the
+  // session, and so is this component.
+  const [followHold] = useState(createFollowHold)
 
   // renderTranscript is the module's own function, so the environment's value
   // keeps its identity between renders and a streamed delta re-renders no
   // tool row but the one it changed.
   return (
-    <ToolEnvironmentProvider mcpServers={mcpServers} store={store} renderTranscript={renderTranscript}>
+    <ToolEnvironmentProvider
+      mcpServers={mcpServers}
+      store={store}
+      renderTranscript={renderTranscript}
+      onReaderExpand={followHold.hold}
+    >
       <Conversation
         sessionId={sessionId}
         title={title}
@@ -109,6 +118,7 @@ function SessionConversation({ sessionId, title, client, store }: SessionConvers
         error={data?.olderError ?? null}
         status={row?.status}
         usage={usage}
+        followHold={followHold}
         onLoadOlder={loadOlder}
       />
     </ToolEnvironmentProvider>

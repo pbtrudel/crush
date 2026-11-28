@@ -13,6 +13,8 @@ its header comment and lists what changed:
 - `web/src/chat/markdown/highlighter.ts`, in part
   (`packages/client/ui-primitives/src/markdown/highlight.ts`).
 - `web/src/theme/shiki.css` (`packages/client/ui-theme/src/styles/shiki.css`).
+- `web/src/conversation/TurnRail.module.css`
+  (`packages/client/ui-chat/src/client/chat/TurnNavigator.module.css`).
 
 MIT License
 

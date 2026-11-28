@@ -8,6 +8,7 @@ import type { WireMessage } from '../store/app'
 import { scrollState, stubLayout } from '../test/layout'
 import { ToolEnvironmentProvider } from '../tools/environment'
 import Conversation, { type ConversationProps } from './Conversation'
+import { createFollowHold } from './followHold'
 
 function entry(id: string, value: string, role = 'assistant'): WireMessage {
   return {
@@ -540,5 +541,46 @@ describe('Conversation', () => {
       'data-role',
       'assistant',
     )
+  })
+
+  it('stays put when the reader opens a tool row in the last message while pinned', async () => {
+    const hold = createFollowHold()
+    const withCall: WireMessage = {
+      ...entry('m2', 'running it'),
+      parts: [
+        { type: 'text', data: { text: 'running it' } },
+        { type: 'tool_call', data: { id: 'tc-1', name: 'bash', input: '{"command":"ls"}', finished: true } },
+      ],
+    }
+    render(
+      <ToolEnvironmentProvider onReaderExpand={hold.hold}>
+        <Conversation {...props({ messages: [messages[0], withCall], followHold: hold })} />
+      </ToolEnvironmentProvider>,
+    )
+    const log = screen.getByTestId('conversation-log')
+    scrollState(log, { scrollTop: 4400, scrollHeight: 5000, clientHeight: 600 })
+    fireEvent.scroll(log)
+    // jsdom neither clamps a scroll top to the end nor drains the scroll
+    // render's observer before a pointer sequence: settle both, then put
+    // the view back at its end before the row opens.
+    await act(async () => {})
+    log.scrollTop = 4400
+    ;(log as { scrollHeight: number }).scrollHeight = 5600
+    await userEvent.click(screen.getByRole('button', { name: /Bash/ }))
+    expect(log.scrollTop).toBe(4400)
+    expect(screen.getByRole('button', { name: 'Back to bottom' })).toBeInTheDocument()
+  })
+
+  it('jumps to a turn from the rail and stops following', async () => {
+    const many = [entry('u1', 'first ask', 'user'), entry('a1', 'one'), entry('u2', 'second ask', 'user'), entry('a2', 'two')]
+    render(<Conversation {...props({ messages: many })} />)
+    const log = screen.getByTestId('conversation-log')
+    scrollState(log, { scrollTop: 4400, scrollHeight: 5000, clientHeight: 600 })
+    fireEvent.scroll(log)
+    await userEvent.click(screen.getByRole('button', { name: 'Turn 1: first ask' }))
+    // Row 0 of the virtualizer is the history edge, so the first message's
+    // row starts one estimated row down.
+    expect(log.scrollTop).toBeLessThan(4400)
+    expect(screen.getByRole('button', { name: 'Back to bottom' })).toBeInTheDocument()
   })
 })

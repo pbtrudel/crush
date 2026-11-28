@@ -8,7 +8,10 @@ import { turnFooters } from '../chat/turns'
 import { useResults } from '../chat/useResults'
 import UsageSummary, { type Usage } from '../chat/UsageSummary'
 import type { WireMessage } from '../store/app'
+import type { FollowHold } from './followHold'
 import { anchoredScrollTop, isAtEnd, prependedCount } from './scroll'
+import TurnRail from './TurnRail'
+import { turnMarks, type TurnMark } from './turns'
 import styles from './Conversation.module.css'
 
 export interface ConversationProps {
@@ -22,6 +25,9 @@ export interface ConversationProps {
   status?: SessionStatus
   // usage is the session's context and cost, for the header.
   usage?: Usage | null
+  // followHold carries the reader's expansions; without one the log
+  // follows every mutation while pinned, as before.
+  followHold?: FollowHold
   onLoadOlder(): void
 }
 
@@ -114,6 +120,7 @@ function Log({
   error = null,
   status,
   usage = null,
+  followHold,
   onLoadOlder,
 }: ConversationProps) {
   const log = useRef<HTMLDivElement>(null)
@@ -200,6 +207,52 @@ function Log({
     }
   })
 
+  // A reader expansion unpins the log before its content grows, so the
+  // observer and the layout effect leave the view where the reader is.
+  useEffect(() => {
+    if (followHold === undefined) {
+      return
+    }
+    return followHold.subscribe(() => {
+      pinned.current = false
+      setAway(true)
+    })
+  }, [followHold])
+
+  const marks = useMemo(() => turnMarks(drawn), [drawn])
+  const [activeTurn, setActiveTurn] = useState<number | null>(null)
+  // activeFor answers the turn whose row starts at or above the top of the
+  // view. Row 0 is the history edge, so a mark's row is one further down.
+  const activeFor = useCallback(
+    (scrollTop: number) => {
+      let current: number | null = null
+      for (const mark of marks) {
+        const start = virtualizer.measurementsCache[mark.row + 1]?.start
+        if (start === undefined || start > scrollTop + 1) {
+          break
+        }
+        current = mark.turn
+      }
+      return current
+    },
+    [marks, virtualizer],
+  )
+
+  const jumpToTurn = useCallback(
+    (mark: TurnMark) => {
+      const element = log.current
+      const start = virtualizer.measurementsCache[mark.row + 1]?.start
+      if (element === null || start === undefined) {
+        return
+      }
+      pinned.current = false
+      setAway(true)
+      element.scrollTop = start
+      setActiveTurn(mark.turn)
+    },
+    [virtualizer],
+  )
+
   const trackScroll = useCallback(() => {
     const element = log.current
     if (element === null) {
@@ -208,10 +261,11 @@ function Log({
     const atEnd = isAtEnd(element)
     pinned.current = atEnd
     setAway(!atEnd)
+    setActiveTurn(activeFor(element.scrollTop))
     if (shape.current !== null) {
       shape.current.scrollTop = element.scrollTop
     }
-  }, [])
+  }, [activeFor])
 
   // A streamed delta lands in a row's own memoised view, which does not
   // re-render this component: the layout effect above cannot see the row
@@ -252,6 +306,7 @@ function Log({
         {usage !== null ? <UsageSummary usage={usage} /> : null}
       </header>
       <div className={styles.body}>
+        <TurnRail marks={marks} active={activeTurn} onJump={jumpToTurn} />
         <div
           ref={log}
           className={styles.log}
