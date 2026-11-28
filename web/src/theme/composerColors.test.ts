@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import markdownCss from '../chat/markdown/Markdown.module.css?raw'
+import attachmentsCss from '../composer/Attachments.module.css?raw'
 import composerCss from '../composer/Composer.module.css?raw'
 import editorCss from '../composer/editor/Editor.module.css?raw'
 import menuCss from '../composer/triggers/TriggerMenu.module.css?raw'
@@ -77,9 +78,10 @@ describe('composer toolbar colours', () => {
     ['send-fg', 'send-bg'],
     ['hint-fg', 'var(--dsw-alias-bg-base)'],
     ['queue-fg', 'var(--dsw-alias-bg-layer-2)'],
+    ['drop-border', 'var(--dsw-alias-bg-layer-1)'],
   ]
 
-  it('keeps the Send label, the hint and the queue at 4.5:1 in the light theme', () => {
+  it('keeps the Send label, the hint, the queue and the drop border at 4.5:1 in the light theme', () => {
     expect(below(light, local, pairs)).toEqual([])
   })
 
@@ -103,6 +105,23 @@ describe('composer toolbar colours', () => {
     const lightSurface = rgbOf(local.get('send-bg') ?? '', light)
     const darkInk = rgbOf(localDark.get('send-fg') ?? '', dark)
     const darkSurface = rgbOf(localDark.get('send-bg') ?? '', dark)
+    expect(contrast(lightInk, lightSurface)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(darkInk, darkSurface)).toBeGreaterThanOrEqual(4.5)
+  })
+
+  // The plain business colour is 4.23:1 on the light card, so the drop
+  // border mixes toward the deep end of its own ramp; the dark theme's
+  // pale business step already clears AA on the card. Both are pinned so a
+  // token change that drops the highlight under AA fails here.
+  it('pins the drop border to the card in each theme', () => {
+    expect(local.get('drop-border')).toBe(
+      'color-mix(in srgb, var(--dsw-alias-state-business-primary) 70%, var(--dsw-static-deepseek-900))',
+    )
+    expect(localDark.get('drop-border')).toBe('var(--dsw-alias-state-business-primary)')
+    const lightInk = rgbOf(local.get('drop-border') ?? '', light)
+    const lightSurface = rgbOf('var(--dsw-alias-bg-layer-1)', light)
+    const darkInk = rgbOf(localDark.get('drop-border') ?? '', dark)
+    const darkSurface = rgbOf('var(--dsw-alias-bg-layer-1)', dark)
     expect(contrast(lightInk, lightSurface)).toBeGreaterThanOrEqual(4.5)
     expect(contrast(darkInk, darkSurface)).toBeGreaterThanOrEqual(4.5)
   })
@@ -234,5 +253,42 @@ describe('composer card colours', () => {
     const goal = /\.goal\s*\{([^}]*)\}/.exec(sheetText)
     expect(goal?.[1]).toContain('background: var(--dsw-alias-bg-layer-2)')
     expect(sheetText).not.toMatch(/rgba?\(/)
+  })
+})
+
+describe('attachment colours', () => {
+  // The sheet's light block declares the properties; a dark block may
+  // override them, so the dark view is the light block under the dark one.
+  const local = vars(attachmentsCss, 'light')
+  const localDark = new Map([...local, ...vars(attachmentsCss, 'dark')])
+  // The file name and the Remove label are the primary ink; the size is the
+  // muted one, and all three sit on the rail's layer-2 chip.
+  const pairs: [string, string][] = [
+    ['attachment-size-fg', 'var(--dsw-alias-bg-layer-2)'],
+    ['var(--dsw-alias-label-primary)', 'var(--dsw-alias-bg-layer-2)'],
+  ]
+
+  it('keeps the file size at 4.5:1 on the rail in the light theme', () => {
+    expect(below(light, local, pairs)).toEqual([])
+  })
+
+  it('keeps the file size at 4.5:1 on the rail in the dark theme', () => {
+    expect(below(dark, localDark, pairs)).toEqual([])
+  })
+
+  // The plain tertiary ink is 3.71:1 on the light chip, so the size mixes
+  // toward the primary ink; the exact value is pinned so a token change
+  // that drops it under AA fails here even if it still compiles.
+  it('pins the size ink to a mix toward higher contrast in each theme', () => {
+    expect(local.get('attachment-size-fg')).toBe(
+      'color-mix(in srgb, var(--dsw-alias-label-tertiary) 75%, var(--dsw-alias-label-primary))',
+    )
+    expect(localDark.get('attachment-size-fg')).toBe(local.get('attachment-size-fg'))
+    const lightInk = rgbOf(local.get('attachment-size-fg') ?? '', light)
+    const lightSurface = rgbOf('var(--dsw-alias-bg-layer-2)', light)
+    const darkInk = rgbOf(localDark.get('attachment-size-fg') ?? '', dark)
+    const darkSurface = rgbOf('var(--dsw-alias-bg-layer-2)', dark)
+    expect(contrast(lightInk, lightSurface)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(darkInk, darkSurface)).toBeGreaterThanOrEqual(4.5)
   })
 })

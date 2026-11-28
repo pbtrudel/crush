@@ -5,6 +5,10 @@
   --send-fg: #ffffff;
   --hint-fg: var(--dsw-alias-label-tertiary);
   --queue-fg: var(--dsw-alias-label-secondary);
+  /* The plain business colour is 4.23:1 on the light card, so the drop
+   * highlight mixes toward the deep end of its own ramp; the dark theme's
+   * pale step already clears AA on the card. */
+  --drop-border: color-mix(in srgb, var(--dsw-alias-state-business-primary) 70%, var(--dsw-static-deepseek-900));
   /* The argument form sits over the editor, so its surface is opaque. The
    * token sheet's error red is 4.50:1 on the light panel, just under AA, and
    * 4.77:1 on the dark one; the ink mixes toward the higher-contrast end of
@@ -30,6 +34,7 @@
   --send-bg: var(--dsw-alias-state-business-primary);
   --send-fg: color-mix(in srgb, var(--dsw-static-deepseek-800) 50%, var(--dsw-static-deepseek-900));
   --field-error-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100));
+  --drop-border: var(--dsw-alias-state-business-primary);
 }
 
 .form {
@@ -55,6 +60,13 @@
   border-color: var(--dsw-alias-state-business-primary);
 }
 
+/* A file dragged over the composer: the state is the class alone, so no
+ * inline style ever reaches the card. */
+.dropping {
+  border-style: dashed;
+  border-color: var(--drop-border);
+}
+
 /* The editor gives way first on a short window; the action row below it
  * is the one part of the composer that never scrolls away. */
 .editor {
@@ -78,6 +90,21 @@
   gap: 4px;
   align-items: center;
   min-width: 0;
+}
+
+.tool {
+  padding: 3px 8px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tool:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 .send,

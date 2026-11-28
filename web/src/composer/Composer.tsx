@@ -1,5 +1,5 @@
 import { clsx } from 'clsx'
-import { CLEAR_HISTORY_COMMAND } from 'lexical'
+import { CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_CRITICAL, PASTE_COMMAND } from 'lexical'
 import {
   lazy,
   Suspense,
@@ -9,12 +9,16 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent,
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
 
 import type { SessionStatus } from '../api/wire'
+import { useToasts } from '../app/toasts'
+import Attachments from './Attachments'
+import { addFiles, refusalText, type PendingFile } from './attachments'
 import { draftText, emptyDraft, isDraftEmpty, leadingCommand, type Draft } from './draft'
 import { loadDraft, saveDraft } from './drafts'
 import { ContentEditable } from './editor/ContentEditable'
@@ -122,6 +126,66 @@ export default function Composer({
   onEscape,
 }: ComposerProps) {
   const { editor, draft, clear, replace, forget } = useComposerEditor(storage, sessionId)
+  const toasts = useToasts()
+  // The files live in state for the render and in a ref for the handlers
+  // that outlive it (the paste command, the submit). Every write sets both.
+  const [files, setFiles] = useState<PendingFile[]>([])
+  const filesRef = useRef<PendingFile[]>([])
+  const [dropping, setDropping] = useState(false)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const nextFileId = useRef(0)
+
+  const writeFiles = useCallback((next: PendingFile[]) => {
+    filesRef.current = next
+    setFiles(next)
+  }, [])
+
+  // attach adds the files that fit and says which ones did not. The refusals
+  // are toasted outside any state updater: StrictMode runs an updater twice.
+  const attach = useCallback(
+    (incoming: readonly File[]) => {
+      const { next, refused } = addFiles(filesRef.current, incoming, () => `file-${(nextFileId.current += 1)}`)
+      writeFiles(next)
+      for (const refusal of refused) {
+        toasts.push('info', refusalText(refusal))
+      }
+    },
+    [toasts, writeFiles],
+  )
+  const attachRef = useRef(attach)
+  attachRef.current = attach
+
+  // The rail belongs to the session its files were picked in: a switch
+  // starts the next session's rail empty, so no file of one session can
+  // ride out with another session's prompt. The thumbnails revoke their
+  // blob URLs as they leave.
+  useEffect(() => {
+    if (filesRef.current.length > 0) {
+      writeFiles([])
+    }
+  }, [sessionId, writeFiles])
+
+  // A paste that carries files attaches them; a text paste falls through
+  // to the plain-text binding, which runs at the editor priority below this
+  // one and returns true.
+  useEffect(
+    () =>
+      editor.registerCommand(
+        PASTE_COMMAND,
+        (event) => {
+          const list = (event as ClipboardEvent).clipboardData?.files
+          if (list === undefined || list === null || list.length === 0) {
+            return false
+          }
+          event.preventDefault()
+          attachRef.current([...list])
+          return true
+        },
+        COMMAND_PRIORITY_CRITICAL,
+      ),
+    [editor],
+  )
+
   // The hook returns a new object on every render; only these members are
   // stable, and the registration effects below may depend on them alone.
   const { state: menuState, stateRef, onHit, move, hover, close, dismiss } = useTriggerMenu(sources ?? noSources)
@@ -283,14 +347,22 @@ export default function Composer({
     if (!agentReady || !canSend(submitted)) {
       return
     }
+    const sentFiles = filesRef.current
     inFlight.current.add(target)
     setSending(new Set(inFlight.current))
-    void onSubmit({ draft: submitted, files: [] })
+    void onSubmit({ draft: submitted, files: sentFiles.map((entry) => entry.file) })
       .then((sent) => {
         if (!sent) {
           return
         }
         if (mounted.current && currentSession.current === target) {
+          // Clear only the files the send delivered: one added while it was
+          // in flight stays in the rail, as text typed in flight stays in
+          // the editor.
+          if (sentFiles.length > 0) {
+            const sentIds = new Set(sentFiles.map((entry) => entry.id))
+            writeFiles(filesRef.current.filter((entry) => !sentIds.has(entry.id)))
+          }
           // Clear only what the send delivered: text typed while it was in
           // flight stays where it is.
           if (sameDraft(readDraft(editor), submitted)) {
@@ -345,6 +417,30 @@ export default function Composer({
     submitRef.current()
   }
 
+  // The form is the drop zone: a file dragged anywhere over the card
+  // highlights it. The highlight leaves only when the pointer leaves the
+  // form, not when it moves onto a child or between two of them.
+  const onDragOver = (event: DragEvent<HTMLFormElement>) => {
+    if (event.dataTransfer.types.includes('Files')) {
+      event.preventDefault()
+      setDropping(true)
+    }
+  }
+  const onDragLeave = (event: DragEvent<HTMLFormElement>) => {
+    const next = event.relatedTarget
+    if (next instanceof Node && event.currentTarget.contains(next)) {
+      return
+    }
+    setDropping(false)
+  }
+  const onDrop = (event: DragEvent<HTMLFormElement>) => {
+    if (event.dataTransfer.files.length > 0) {
+      event.preventDefault()
+      attach([...event.dataTransfer.files])
+    }
+    setDropping(false)
+  }
+
   // Escape reaches this handler only from a descendant of the composer, so
   // the drawer and the toasts keep their own Escape. An inner card or the
   // trigger menu that already used the key calls preventDefault, and an
@@ -371,8 +467,20 @@ export default function Composer({
     <div className={styles.composer} onKeyDown={onComposerKeyDown}>
       {above}
       <QueueStrip queued={queued} onClear={onClearQueue} />
-      <form className={styles.form} aria-label="Composer" aria-busy={busy} onSubmit={onFormSubmit}>
-        <div className={styles.card}>
+      <form
+        className={styles.form}
+        aria-label="Composer"
+        aria-busy={busy}
+        onSubmit={onFormSubmit}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
+      >
+        <div className={clsx(styles.card, dropping && styles.dropping)}>
+          <Attachments
+            files={files}
+            onRemove={(id) => writeFiles(filesRef.current.filter((entry) => entry.id !== id))}
+          />
           <Suspense fallback={null}>
             {menuState.open ? (
               <TriggerMenu id={menuId} state={menuState} onHover={hover} onPick={pickItem} onMount={onMenuMount} />
@@ -397,7 +505,23 @@ export default function Composer({
             ) : null}
           </div>
           <div className={styles.toolbar}>
-            <div className={styles.tools}>{toolbar}</div>
+            <div className={styles.tools}>
+              <input
+                ref={fileInput}
+                type="file"
+                multiple
+                hidden
+                aria-label="Attach files"
+                onChange={(event) => {
+                  attach([...(event.target.files ?? [])])
+                  event.target.value = ''
+                }}
+              />
+              <button type="button" className={styles.tool} onClick={() => fileInput.current?.click()}>
+                Attach
+              </button>
+              {toolbar}
+            </div>
             {running ? (
               <button type="button" className={styles.stop} onClick={onStop}>
                 Stop

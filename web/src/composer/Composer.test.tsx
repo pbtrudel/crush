@@ -8,17 +8,20 @@ import {
   $isTextNode,
   COMMAND_PRIORITY_CRITICAL,
   KEY_ARROW_DOWN_COMMAND,
+  PASTE_COMMAND,
   UNDO_COMMAND,
 } from 'lexical'
 import { StrictMode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { memoryStorage } from '../app/storage'
+import { createToasts, ToastContext } from '../app/toasts'
 import { emptyDraft, normalizeDraft, textDraft } from './draft'
 import { extrasMarker } from './editor/extras'
 import { readDraft, writeDraft } from './editor/editor'
 import { loadDraft, saveDraft } from './drafts'
 import Composer, { type ComposerProps } from './Composer'
+import styles from './Composer.module.css'
 import type { MenuItem } from './triggers/types'
 import { editorIn, pressKey, typeText } from './testing'
 
@@ -38,6 +41,71 @@ function props(overrides: Partial<ComposerProps> = {}): ComposerProps {
 
 function box(): HTMLElement {
   return screen.getByRole('textbox', { name: 'Message' })
+}
+
+// objectUrls stubs the blob URL functions jsdom lacks, so a test can watch
+// one URL per thumbnail be created and revoked. Each stub is removed
+// afterwards, putting the environment back the way it was.
+function objectUrls() {
+  const created: string[] = []
+  let next = 0
+  const create = vi.fn(() => {
+    next += 1
+    const url = `blob:crush-${next}`
+    created.push(url)
+    return url
+  })
+  const revoke = vi.fn()
+  const previous = {
+    create: Object.getOwnPropertyDescriptor(URL, 'createObjectURL'),
+    revoke: Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL'),
+  }
+  Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: create })
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revoke })
+  return {
+    created,
+    create,
+    revoke,
+    restore() {
+      if (previous.create === undefined) {
+        Reflect.deleteProperty(URL, 'createObjectURL')
+      } else {
+        Object.defineProperty(URL, 'createObjectURL', previous.create)
+      }
+      if (previous.revoke === undefined) {
+        Reflect.deleteProperty(URL, 'revokeObjectURL')
+      } else {
+        Object.defineProperty(URL, 'revokeObjectURL', previous.revoke)
+      }
+    },
+  }
+}
+
+// fakeClipboard builds a ClipboardEvent the plain-text binding can read:
+// Lexical matches the event by its constructor's name, and jsdom has no
+// ClipboardEvent to construct.
+function fakeClipboard(data: Record<string, string>) {
+  const original = (globalThis as { ClipboardEvent?: unknown }).ClipboardEvent
+  const FakeClipboardEvent = class ClipboardEvent {
+    readonly clipboardData: { getData(type: string): string }
+
+    constructor() {
+      this.clipboardData = { getData: (type: string) => data[type] ?? '' }
+    }
+
+    preventDefault() {}
+  }
+  ;(globalThis as { ClipboardEvent?: unknown }).ClipboardEvent = FakeClipboardEvent
+  return {
+    event: new FakeClipboardEvent() as unknown as ClipboardEvent,
+    restore() {
+      if (original === undefined) {
+        delete (globalThis as { ClipboardEvent?: unknown }).ClipboardEvent
+      } else {
+        ;(globalThis as { ClipboardEvent?: unknown }).ClipboardEvent = original
+      }
+    },
+  }
 }
 
 describe('Composer', () => {
@@ -1197,5 +1265,215 @@ describe('Composer', () => {
     const storage = memoryStorage({ 'crush.drafts': JSON.stringify({ s1: [{ kind: 'command', id: 'goal', label: '/goal' }] }) })
     render(<Composer {...props({ storage })} />)
     expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+  })
+
+  it('attaches from the picker, shows the rail and removes a file', async () => {
+    render(<Composer {...props()} />)
+    const shot = new File(['png'], 'shot.png', { type: 'image/png' })
+    await userEvent.upload(screen.getByLabelText('Attach files'), shot)
+    const rail = screen.getByRole('list', { name: 'Attachments' })
+    expect(rail).toHaveTextContent('shot.png')
+    expect(rail).toHaveTextContent('3 B')
+    await userEvent.click(screen.getByRole('button', { name: 'Remove shot.png' }))
+    expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
+  })
+
+  it('sends the attached files with the draft and clears them once sent', async () => {
+    const onSubmit = vi.fn(async () => true)
+    render(<Composer {...props({ onSubmit })} />)
+    const notes = new File(['x'], 'notes.txt', { type: 'text/plain' })
+    await userEvent.upload(screen.getByLabelText('Attach files'), notes)
+    typeText(box(), 'read this')
+    pressKey(box(), 'Enter')
+    await act(async () => undefined)
+    expect(onSubmit).toHaveBeenCalledWith({ draft: textDraft('read this'), files: [notes] })
+    expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
+  })
+
+  it('keeps the attached files and the draft when the send fails', async () => {
+    render(<Composer {...props({ onSubmit: vi.fn(async () => false) })} />)
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['x'], 'keep.txt'))
+    typeText(box(), 'keep me')
+    pressKey(box(), 'Enter')
+    await act(async () => undefined)
+    expect(screen.getByRole('list', { name: 'Attachments' })).toHaveTextContent('keep.txt')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('keep me'))
+  })
+
+  it('keeps a file added while the send is in flight after the sent ones clear', async () => {
+    let finish: (sent: boolean) => void = () => undefined
+    const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => (finish = resolve)))
+    render(<Composer {...props({ onSubmit })} />)
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['a'], 'sent.txt'))
+    typeText(box(), 'ship it')
+    pressKey(box(), 'Enter')
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['b'], 'later.txt'))
+    await act(async () => finish(true))
+    const rail = screen.getByRole('list', { name: 'Attachments' })
+    expect(rail).toHaveTextContent('later.txt')
+    expect(rail).not.toHaveTextContent('sent.txt')
+  })
+
+  it('does not carry files into the next session', async () => {
+    const storage = memoryStorage()
+    const view = render(<Composer {...props({ storage, sessionId: 's1' })} />)
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['a'], 'one.txt'))
+    expect(screen.getByRole('list', { name: 'Attachments' })).toHaveTextContent('one.txt')
+    view.rerender(<Composer {...props({ storage, sessionId: 's2' })} />)
+    expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
+  })
+
+  it('attaches a dropped file and a pasted one', () => {
+    render(<Composer {...props()} />)
+    const dropped = new File(['a'], 'dropped.go')
+    fireEvent.drop(screen.getByRole('form', { name: 'Composer' }), {
+      dataTransfer: { files: [dropped], types: ['Files'] },
+    })
+    const pasted = new File(['b'], 'pasted.png', { type: 'image/png' })
+    act(() => {
+      editorIn(box()).dispatchCommand(PASTE_COMMAND, {
+        clipboardData: { files: [pasted], getData: () => '', types: ['Files'] },
+        preventDefault: () => undefined,
+      } as unknown as ClipboardEvent)
+    })
+    const rail = screen.getByRole('list', { name: 'Attachments' })
+    expect(rail).toHaveTextContent('dropped.go')
+    expect(rail).toHaveTextContent('pasted.png')
+  })
+
+  it('leaves a text paste to the plain-text handler', async () => {
+    render(<Composer {...props()} />)
+    const clipboard = fakeClipboard({ 'text/plain': 'plain words' })
+    try {
+      expect(editorIn(box()).dispatchCommand(PASTE_COMMAND, clipboard.event)).toBe(true)
+    } finally {
+      clipboard.restore()
+    }
+    await act(async () => undefined)
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('plain words'))
+    expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
+  })
+
+  it('pastes rich HTML as plain text and attaches nothing', async () => {
+    render(<Composer {...props()} />)
+    const clipboard = fakeClipboard({
+      'text/html': '<b>bold</b><img src=x onerror=alert(1)>',
+      'text/plain': 'plain',
+    })
+    try {
+      expect(editorIn(box()).dispatchCommand(PASTE_COMMAND, clipboard.event)).toBe(true)
+    } finally {
+      clipboard.restore()
+    }
+    await act(async () => undefined)
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('plain'))
+    expect(box().querySelector('b, img')).toBeNull()
+    expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
+  })
+
+  it('says which file it refused', async () => {
+    const toasts = createToasts()
+    render(
+      <ToastContext.Provider value={toasts}>
+        <Composer {...props()} />
+      </ToastContext.Provider>,
+    )
+    const huge = new File([new Uint8Array(32 * 1024 * 1024)], 'huge.bin')
+    await userEvent.upload(screen.getByLabelText('Attach files'), huge)
+    expect(toasts.get()[0]).toMatchObject({ tone: 'info', text: 'huge.bin is over the 31 MB attachment limit.' })
+    expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
+  })
+
+  it('still attaches files while a run is pending, since only the send is guarded', async () => {
+    render(<Composer {...props({ runPending: true })} />)
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['x'], 'during.txt'))
+    expect(screen.getByRole('list', { name: 'Attachments' })).toHaveTextContent('during.txt')
+  })
+
+  it('highlights the card for a file drag and keeps it through a child', () => {
+    render(<Composer {...props()} />)
+    const form = screen.getByRole('form', { name: 'Composer' })
+    const card = form.firstElementChild as HTMLElement
+    fireEvent.dragOver(form, { dataTransfer: { files: [], types: ['Files'] } })
+    expect(card).toHaveClass(styles.dropping)
+    // Moving onto the editor inside the form is not leaving the drop zone.
+    fireEvent(form, new MouseEvent('dragleave', { bubbles: true, relatedTarget: box() }))
+    expect(card).toHaveClass(styles.dropping)
+    fireEvent(form, new MouseEvent('dragleave', { bubbles: true, relatedTarget: document.body }))
+    expect(card).not.toHaveClass(styles.dropping)
+    fireEvent.dragOver(form, { dataTransfer: { files: [], types: ['Files'] } })
+    fireEvent.drop(form, { dataTransfer: { files: [new File(['x'], 'done.txt')], types: ['Files'] } })
+    expect(card).not.toHaveClass(styles.dropping)
+  })
+
+  it('creates one blob URL per image and revokes it when the file leaves', async () => {
+    const urls = objectUrls()
+    const view = render(<Composer {...props()} />)
+    try {
+      await userEvent.upload(
+        screen.getByLabelText('Attach files'),
+        new File(['a'], 'first.png', { type: 'image/png' }),
+      )
+      await userEvent.upload(
+        screen.getByLabelText('Attach files'),
+        new File(['b'], 'second.png', { type: 'image/png' }),
+      )
+      expect(urls.create).toHaveBeenCalledTimes(2)
+      expect(screen.getAllByRole('img').map((image) => image.getAttribute('src'))).toEqual(urls.created)
+      await userEvent.click(screen.getByRole('button', { name: 'Remove first.png' }))
+      expect(urls.revoke).toHaveBeenCalledWith(urls.created[0])
+      expect(urls.revoke).not.toHaveBeenCalledWith(urls.created[1])
+      // The last thumbnail still on screen revokes its URL when the composer
+      // goes away.
+      view.unmount()
+      expect(urls.revoke).toHaveBeenCalledWith(urls.created[1])
+    } finally {
+      view.unmount()
+      urls.restore()
+    }
+  })
+
+  it('revokes the blob URL when a send clears the rail and when the session switches', async () => {
+    const urls = objectUrls()
+    const storage = memoryStorage()
+    const onSubmit = vi.fn(async () => true)
+    const view = render(<Composer {...props({ storage, onSubmit })} />)
+    try {
+      await userEvent.upload(screen.getByLabelText('Attach files'), new File(['a'], 'sent.png', { type: 'image/png' }))
+      typeText(box(), 'send it')
+      pressKey(box(), 'Enter')
+      await act(async () => undefined)
+      expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
+      expect(urls.revoke).toHaveBeenCalledWith(urls.created[0])
+      await userEvent.upload(screen.getByLabelText('Attach files'), new File(['b'], 'other.png', { type: 'image/png' }))
+      view.rerender(<Composer {...props({ storage, sessionId: 's2', onSubmit })} />)
+      expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
+      expect(urls.revoke).toHaveBeenCalledWith(urls.created[1])
+    } finally {
+      view.unmount()
+      urls.restore()
+    }
+  })
+
+  it('revokes only the blob URL a StrictMode remount no longer shows', async () => {
+    const urls = objectUrls()
+    const view = render(
+      <StrictMode>
+        <Composer {...props()} />
+      </StrictMode>,
+    )
+    try {
+      await userEvent.upload(screen.getByLabelText('Attach files'), new File(['a'], 'shot.png', { type: 'image/png' }))
+      const shown = screen.getByRole('img', { name: /shot\.png/ }).getAttribute('src')
+      // StrictMode's second effect run owns a fresh URL: the first one is
+      // revoked, and the one the remounted render shows is not.
+      expect(urls.create).toHaveBeenCalledTimes(2)
+      expect(urls.revoke).toHaveBeenCalledTimes(1)
+      expect(urls.revoke).toHaveBeenCalledWith(urls.created[0])
+      expect(shown).toBe(urls.created[1])
+    } finally {
+      view.unmount()
+      urls.restore()
+    }
   })
 })

@@ -288,6 +288,72 @@ describe('ComposerContainer', () => {
     await waitFor(() => expect(loadDraft(storage, null)).toEqual(emptyDraft))
   })
 
+  // P2: a first send creates the session, opens it and clears the ~new
+  // draft and the attachment rail only once the request went through.
+  it('creates the session and clears the ~new draft and files after the first send', async () => {
+    const storage = memoryStorage()
+    const { client, store, calls } = setup({
+      'POST /api/sessions': new Response(JSON.stringify({ id: 's9', title: 'New Session' }), { status: 201 }),
+    })
+    store.set({ selectedSessionId: null })
+    render(<Bound client={client} store={store} storage={storage} />)
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['x'], 'notes.txt', { type: 'text/plain' }))
+    typeText(box(), 'Start here')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s9'))
+    await waitFor(() => expect(loadDraft(storage, null)).toEqual(emptyDraft))
+    expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
+    const form = calls.find((call) => call.path === '/api/sessions/s9/prompt')?.body as FormData
+    expect((form.getAll('attachments')[0] as File).name).toBe('notes.txt')
+  })
+
+  it('keeps the new-session view, the draft and the files when the first send fails', async () => {
+    const storage = memoryStorage()
+    const { client, store, toasts } = setup({
+      'POST /api/sessions': new Response(JSON.stringify({ id: 's9', title: 'New Session' }), { status: 201 }),
+      'POST /api/sessions/s9/prompt': new Response(
+        JSON.stringify({ code: 'agent_starting', error: 'Crush is still starting' }),
+        { status: 503 },
+      ),
+    })
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId={null} client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['x'], 'notes.txt', { type: 'text/plain' }))
+    typeText(box(), 'keep the draft')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(toasts.get()).toHaveLength(1))
+    expect(store.get().selectedSessionId).toBe('s1')
+    expect(box()).toHaveTextContent('keep the draft')
+    expect(screen.getByRole('list', { name: 'Attachments' })).toHaveTextContent('notes.txt')
+  })
+
+  // The 32 MiB cap covers the whole multipart body, attachments included,
+  // so a combined overflow is a 400. It reaches the error toast, and the
+  // composer keeps the draft and the files to trim.
+  it('keeps the draft and the files when the form is over the request cap', async () => {
+    const { client, store, toasts } = setup({
+      'POST /api/sessions/s1/prompt': new Response(
+        JSON.stringify({ code: 'bad_form', error: 'prompt must be multipart form data under 32 MiB' }),
+        { status: 400 },
+      ),
+    })
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />
+      </ToastContext.Provider>,
+    )
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['x'], 'notes.txt', { type: 'text/plain' }))
+    typeText(box(), 'too much')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(toasts.get()).toHaveLength(1))
+    expect(toasts.get()[0]).toMatchObject({ tone: 'error', text: 'prompt must be multipart form data under 32 MiB' })
+    expect(box()).toHaveTextContent('too much')
+    expect(screen.getByRole('list', { name: 'Attachments' })).toHaveTextContent('notes.txt')
+  })
+
   it('reuses the session it created when a first send is retried', async () => {
     const storage = memoryStorage()
     const { client, store, calls } = setup({
@@ -1073,6 +1139,27 @@ describe('ComposerContainer', () => {
       { kind: 'command', id: 'note', label: '/note' },
       { kind: 'text', text: ' buy milk' },
       { kind: 'mention', path: 'a.go' },
+    ])
+  })
+
+  it('refuses an action that carries an attached file', async () => {
+    const { client, store, toasts, calls } = setup()
+    const storage = chipDraft('note', '/note', ' buy milk', 's1')
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['x'], 'notes.txt'))
+    pressKey(box(), 'Enter')
+    await waitFor(() =>
+      expect(toasts.get()).toMatchObject([{ tone: 'info', text: 'Actions do not take attachments.' }]),
+    )
+    expect(calls).toHaveLength(0)
+    expect(screen.getByRole('list', { name: 'Attachments' })).toHaveTextContent('notes.txt')
+    expect(readDraft(editorIn(box())).parts).toEqual([
+      { kind: 'command', id: 'note', label: '/note' },
+      { kind: 'text', text: ' buy milk' },
     ])
   })
 
