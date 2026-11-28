@@ -333,7 +333,12 @@ func (g *Gateway) handlePrompt(w http.ResponseWriter, r *http.Request) {
 func (g *Gateway) runDetached(sessionID, text string, atts ...message.Attachment) {
 	ctx := context.WithoutCancel(g.ctx)
 	go func() {
-		if err := g.ws.AgentRun(ctx, sessionID, text, atts...); err != nil {
+		err := g.ws.AgentRun(ctx, sessionID, text, atts...)
+		// A prompt for a busy session joins the queue and AgentRun
+		// returns at once; one that ran ends with the queue drained or
+		// grown. Either way the queue may have changed with no event.
+		g.refreshSessionQueue(sessionID)
+		if err != nil {
 			slog.Warn("Web prompt failed", "session_id", sessionID, "error", err)
 			g.hub.publishJSON(frameError, promptFailure(sessionID, err))
 		}
@@ -367,6 +372,7 @@ func (g *Gateway) handleClearQueue(w http.ResponseWriter, r *http.Request) {
 	// Clearing the queue changes the status without an event the pump
 	// sees, so the route refreshes it itself.
 	g.refreshSessionStatus(sid)
+	g.refreshSessionQueue(sid)
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -150,6 +150,14 @@ export const sessionStatusPayloadSchema = z
   .passthrough()
 export type SessionStatusPayload = z.infer<typeof sessionStatusPayloadSchema>
 
+// sessionQueueSchema is the payload of a session_queue frame: the prompts
+// waiting behind the session's running turn, in run order. It is a
+// per-session frame, so it reaches only tabs that follow the session.
+export const sessionQueueSchema = z
+  .object({ session_id: z.string(), queued: z.array(z.string()) })
+  .passthrough()
+export type SessionQueue = z.infer<typeof sessionQueueSchema>
+
 // eventEnvelope wraps the pubsub envelope every event-derived payload
 // carries. A session the workspace no longer has answers an empty entity,
 // which is why the snapshot's session field is optional.
@@ -170,6 +178,7 @@ export const payloadSchemas: Record<string, ZodTypeAny> = {
   bootstrap: bootstrapSchema,
   session_snapshot: sessionSnapshotSchema,
   session_status: sessionStatusPayloadSchema,
+  session_queue: sessionQueueSchema,
   session_follow: z.object({ session_id: z.string() }).passthrough(),
   input_mode_changed: z.object({ mode: z.enum(['plan', 'code']) }).passthrough(),
   plan_ready: z.object({ session_id: z.string() }).passthrough(),

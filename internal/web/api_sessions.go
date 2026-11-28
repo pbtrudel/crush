@@ -80,6 +80,7 @@ func (g *Gateway) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 	// event already removes the row. Forgetting the cached status keeps a
 	// later session that reuses the id from starting stale.
 	g.forgetSessionStatus(sid)
+	g.forgetSessionQueue(sid)
 	w.WriteHeader(http.StatusNoContent)
 }
 

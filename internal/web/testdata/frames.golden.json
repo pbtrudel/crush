@@ -436,6 +436,17 @@
       "session_id": "s1"
     }
   },
+  "session_queue": {
+    "seq": 1,
+    "type": "session_queue",
+    "session_id": "s1",
+    "payload": {
+      "session_id": "s1",
+      "queued": [
+        "and the tests"
+      ]
+    }
+  },
   "session_snapshot": {
     "seq": 1,
     "type": "session_snapshot",

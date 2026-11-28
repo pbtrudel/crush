@@ -32,6 +32,7 @@ const (
 	frameSecurePrompt  = "secure_prompt"
 	frameSignIn        = "signin"
 	frameSessionStatus = "session_status"
+	frameSessionQueue  = "session_queue"
 
 	frameSessionSnapshot = "session_snapshot"
 	clientSubscribe      = "subscribe"
