@@ -1,9 +1,14 @@
 import { messageParts } from '../chat/parts'
 import type { WireMessage } from '../store/app'
-import { emptyDraft, textDraft, type Draft } from './draft'
+import { emptyDraft, isDraftEmpty, textDraft, type Draft } from './draft'
 
 // maxRecall bounds the prompts ArrowUp walks through.
 export const maxRecall = 50
+
+// sameDraft compares two normalized drafts by what they contain.
+function sameDraft(a: Draft, b: Draft): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
 
 // recallList is the session's prompts, newest first: the text of each user
 // message, a prompt repeated back to back listed once.
@@ -31,6 +36,14 @@ export interface Recall {
   // walking reports a recalled prompt on screen: the arrows keep walking
   // until an edit or a reset ends the walk.
   walking(): boolean
+  // dropStash forgets the stashed draft when it is the draft a send
+  // delivered. A delivered prompt must not come back through the walk or
+  // through storage. It answers whether it dropped one.
+  dropStash(delivered: Draft): boolean
+  // takeStash answers the stashed draft when it is non-empty and is not
+  // the draft a send delivered, so the send of a recalled entry can put the
+  // person's own draft back. The stash is consumed either way.
+  takeStash(delivered: Draft): Draft | null
   reset(): void
 }
 
@@ -60,6 +73,21 @@ export function createRecall(list: () => readonly string[]): Recall {
       return index === -1 ? stash : textDraft(list()[index] ?? '')
     },
     walking: () => index >= 0,
+    dropStash: (delivered) => {
+      if (isDraftEmpty(stash) || !sameDraft(stash, delivered)) {
+        return false
+      }
+      stash = emptyDraft
+      return true
+    },
+    takeStash: (delivered) => {
+      const stashed = stash
+      if (isDraftEmpty(stashed)) {
+        return null
+      }
+      stash = emptyDraft
+      return sameDraft(stashed, delivered) ? null : stashed
+    },
     reset: () => {
       index = -1
       stash = emptyDraft

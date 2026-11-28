@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 
 import { emptyDraft, type Draft } from './draft'
 import { createDraftAutosave, type DraftAutosave } from './draftAutosave'
-import { loadDraft } from './drafts'
+import { loadDraft, saveDraft } from './drafts'
 import { $writeDraft, createComposerEditor, readDraft, registerComposerCore, writeDraft } from './editor/editor'
 import { recallTag } from './editor/recallKeys'
 
@@ -13,6 +13,9 @@ export interface ComposerEditor {
   draft: Draft
   clear(): void
   replace(draft: Draft): void
+  // forget drops the session's stored draft, including a debounced write
+  // that has not landed.
+  forget(): void
 }
 
 // useComposerEditor owns one editor for one session's composer. The
@@ -85,5 +88,17 @@ export function useComposerEditor(storage: Storage, sessionId: string | null): C
 
   const clear = useCallback(() => writeDraft(editor, emptyDraft), [editor])
   const replace = useCallback((next: Draft) => writeDraft(editor, next), [editor])
-  return { editor, draft, clear, replace }
+  const forget = useCallback(() => {
+    const save = autosave.current
+    if (save === null) {
+      saveDraft(storage, session.current, emptyDraft)
+      return
+    }
+    // A debounced write may still hold the delivered draft: replace it with
+    // the empty draft and land it now, so no timer or page-hide can put the
+    // delivered prompt back.
+    save.schedule(emptyDraft)
+    save.flush()
+  }, [storage])
+  return { editor, draft, clear, replace, forget }
 }

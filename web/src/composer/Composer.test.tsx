@@ -336,7 +336,7 @@ describe('Composer', () => {
     expect(loadDraft(storage, 's1')).toEqual(textDraft('long draft'))
   })
 
-  it('keeps the walk and the draft while a send of that draft resolves', async () => {
+  it('drops a delivered draft out of the walk when its send resolves mid-walk', async () => {
     let finish: (sent: boolean) => void = () => undefined
     const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => (finish = resolve)))
     const storage = memoryStorage()
@@ -347,15 +347,73 @@ describe('Composer', () => {
     pressKey(box(), 'ArrowUp')
     expect(readDraft(editorIn(box()))).toEqual(textDraft('third'))
     await act(async () => finish(true))
-    // The send delivered "mine", not the recalled prompt: the walk keeps
-    // the draft it stashed.
+    // The walk's stash is the prompt the send delivered: it must not come
+    // back through the arrows or through storage.
     expect(readDraft(editorIn(box()))).toEqual(textDraft('third'))
     act(() => {
       window.dispatchEvent(new Event('pagehide'))
     })
-    expect(loadDraft(storage, 's1')).toEqual(textDraft('mine'))
+    expect(loadDraft(storage, 's1')).toEqual(emptyDraft)
     act(() => editorIn(box()).update(() => $getRoot().selectEnd(), { discrete: true }))
     pressKey(box(), 'ArrowDown')
+    expect(readDraft(editorIn(box()))).toEqual(emptyDraft)
+  })
+
+  it('keeps a draft typed during the send in the walk', async () => {
+    let finish: (sent: boolean) => void = () => undefined
+    const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => (finish = resolve)))
+    const storage = memoryStorage()
+    render(<Composer {...props({ storage, history: ['third'], onSubmit })} />)
+    typeText(box(), 'mine')
+    pressKey(box(), 'Enter')
+    typeText(box(), ' more')
+    act(() => editorIn(box()).update(() => $getRoot().selectStart(), { discrete: true }))
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('third'))
+    await act(async () => finish(true))
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('third'))
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'))
+    })
+    expect(loadDraft(storage, 's1')).toEqual(textDraft('mine more'))
+    act(() => editorIn(box()).update(() => $getRoot().selectEnd(), { discrete: true }))
+    pressKey(box(), 'ArrowDown')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('mine more'))
+  })
+
+  it('puts the stashed draft back when a recalled prompt is sent', async () => {
+    const storage = memoryStorage()
+    render(<Composer {...props({ storage, history: ['third'] })} />)
+    typeText(box(), 'long draft')
+    act(() => editorIn(box()).update(() => $getRoot().selectStart(), { discrete: true }))
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('third'))
+    pressKey(box(), 'Enter')
+    await act(async () => undefined)
+    // Sending the recalled entry delivered "third", not the person's own
+    // draft: the draft comes back instead of being lost with the walk.
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('long draft'))
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'))
+    })
+    expect(loadDraft(storage, 's1')).toEqual(textDraft('long draft'))
+  })
+
+  it('leaves a modified arrow to the browser while walking', () => {
+    render(<Composer {...props({ history: ['third', 'second'] })} />)
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('third'))
+    pressKey(box(), 'ArrowUp', { shiftKey: true })
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('third'))
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('second'))
+  })
+
+  it('does not recall on a modified arrow at the start', () => {
+    render(<Composer {...props({ history: ['third'] })} />)
+    typeText(box(), 'mine')
+    act(() => editorIn(box()).update(() => $getRoot().selectStart(), { discrete: true }))
+    pressKey(box(), 'ArrowUp', { shiftKey: true })
     expect(readDraft(editorIn(box()))).toEqual(textDraft('mine'))
   })
 

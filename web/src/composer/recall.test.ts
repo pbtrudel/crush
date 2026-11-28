@@ -74,6 +74,32 @@ describe('createRecallSelector', () => {
   })
 })
 
+describe('createRecall stashes', () => {
+  it('drops only a stash that is the draft the send delivered', () => {
+    const recall = createRecall(() => ['third'])
+    recall.older(textDraft('mine'))
+    expect(recall.dropStash(textDraft('other'))).toBe(false)
+    expect(recall.newer()).toEqual(textDraft('mine'))
+    recall.older(textDraft('mine'))
+    expect(recall.dropStash(textDraft('mine'))).toBe(true)
+    expect(recall.newer()).toEqual(textDraft(''))
+  })
+
+  it('takes a stashed draft that differs from the delivered one', () => {
+    const recall = createRecall(() => ['third'])
+    recall.older(textDraft('long draft'))
+    expect(recall.takeStash(textDraft('third'))).toEqual(textDraft('long draft'))
+  })
+
+  it('takes nothing when the stash is empty or is the delivered draft', () => {
+    const empty = createRecall(() => ['third'])
+    expect(empty.takeStash(textDraft('third'))).toBeNull()
+    const delivered = createRecall(() => ['third'])
+    delivered.older(textDraft('third'))
+    expect(delivered.takeStash(textDraft('third'))).toBeNull()
+  })
+})
+
 describe('createRecall walking', () => {
   it('reports an active walk until it steps back to the draft or resets', () => {
     const recall = createRecall(() => ['only'])

@@ -67,7 +67,7 @@ export default function Composer({
   toolbar,
   above,
 }: ComposerProps) {
-  const { editor, draft, clear } = useComposerEditor(storage, sessionId)
+  const { editor, draft, clear, replace, forget } = useComposerEditor(storage, sessionId)
   // The walk reads the latest list through a ref, so a new list never
   // rebuilds it, and a streamed reply never touches it.
   const historyRef = useRef(history)
@@ -145,10 +145,26 @@ export default function Composer({
           // Clear only what the send delivered: text typed while it was in
           // flight stays where it is.
           if (sameDraft(readDraft(editor), submitted)) {
+            // A recalled entry was sent: put the person's own stashed draft
+            // back instead of letting the clear forget it.
+            const stashed = recall.takeStash(submitted)
             clear()
             // The sent prompt is gone from the editor, so undo must not be
             // able to bring it back.
             editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined)
+            if (stashed !== null) {
+              replace(stashed)
+              saveDraft(storage, target, stashed)
+            } else {
+              // The delivered draft is not the person's to keep: forget it
+              // now, so even a closed tab cannot bring it back.
+              forget()
+            }
+          } else if (recall.dropStash(submitted)) {
+            // The delivered prompt is the one the walk stashed, and the
+            // editor shows a recalled entry: forget it and the stored
+            // draft, so it cannot come back through the arrows or storage.
+            forget()
           }
           editor.focus()
           return

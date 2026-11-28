@@ -46,6 +46,12 @@ function $caretAt(edge: 'start' | 'end'): boolean {
   return edge === 'start' ? point.offset === 0 : point.offset === leaf.getTextContentSize()
 }
 
+// isPlainArrow reports an arrow key the walk may take. A modified arrow
+// selects text or makes a larger move, so it stays with the browser.
+function isPlainArrow(event: KeyboardEvent | null): event is KeyboardEvent {
+  return event !== null && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey
+}
+
 // registerRecallKeys binds ArrowUp at the start and ArrowDown at the end
 // to the recall walk. Once the walk is active the arrows keep walking
 // without the caret needing to reach an edge first; an edit ends the walk.
@@ -69,13 +75,22 @@ export function registerRecallKeys(editor: LexicalEditor, recall: Recall): () =>
   return mergeRegister(
     editor.registerCommand(
       KEY_ARROW_UP_COMMAND,
-      (event) =>
-        (recall.walking() || $caretAt('start')) ? step(event, recall.older($readDraft())) : false,
+      (event) => {
+        if (!isPlainArrow(event) || !(recall.walking() || $caretAt('start'))) {
+          return false
+        }
+        return step(event, recall.older($readDraft()))
+      },
       COMMAND_PRIORITY_HIGH,
     ),
     editor.registerCommand(
       KEY_ARROW_DOWN_COMMAND,
-      (event) => (recall.walking() || $caretAt('end') ? step(event, recall.newer()) : false),
+      (event) => {
+        if (!isPlainArrow(event) || !(recall.walking() || $caretAt('end'))) {
+          return false
+        }
+        return step(event, recall.newer())
+      },
       COMMAND_PRIORITY_HIGH,
     ),
     editor.registerUpdateListener(({ tags, dirtyLeaves, dirtyElements }) => {
