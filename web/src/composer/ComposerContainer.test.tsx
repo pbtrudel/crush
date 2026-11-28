@@ -1131,6 +1131,9 @@ describe('ComposerContainer', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.getByRole('region', { name: 'Side question' })).toBeInTheDocument()
     expect(pickerTrigger).toHaveFocus()
+    // With the picker shut, Escape on its button is the composer's again.
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('region', { name: 'Side question' })).toBeNull()
   })
 
   it('keeps the draft and its chip when a note is refused', async () => {

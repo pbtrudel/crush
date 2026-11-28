@@ -24,6 +24,7 @@ export function usePopover(): {
   toggle(): void
   close(): void
   dismiss(): void
+  onKeyDown(event: ReactKeyboardEvent<HTMLElement>): void
   triggerRef: RefObject<HTMLButtonElement>
   panelRef: RefObject<HTMLDivElement>
 } {
@@ -46,6 +47,25 @@ export function usePopover(): {
   }, [])
   const dismiss = useCallback(() => setOpen(false), [])
   const toggle = useCallback(() => setOpen((value) => !value), [])
+  // onKeyDown is the picker wrapper's key handler. Escape is taken only
+  // while the panel is open: on the closed button it is the composer's,
+  // where it dismisses a card above the editor as it would without a
+  // picker.
+  const onKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLElement>) => {
+      if (!open) {
+        return
+      }
+      // An Escape that closes an IME composition, or that a control inside
+      // the panel already took, is not the popover's.
+      if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) {
+        return
+      }
+      event.preventDefault()
+      close()
+    },
+    [close, open],
+  )
   useEffect(() => {
     if (!open) {
       return
@@ -72,7 +92,7 @@ export function usePopover(): {
       document.removeEventListener('pointerdown', onPointer)
     }
   }, [close, dismiss, open])
-  return { open, toggle, close, dismiss, triggerRef, panelRef }
+  return { open, toggle, close, dismiss, onKeyDown, triggerRef, panelRef }
 }
 
 // modelLabel names the model on the trigger. The effort is shown only while
@@ -279,23 +299,20 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
   )
 
   const onPickerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    popover.onKeyDown(event)
     if (arrowOnRadio(event.target, event.key)) {
       // The group moves and checks natively; only a click, Enter or Space
-      // chooses.
+      // chooses. The flag covers this keydown's own change only, so an
+      // arrow that moved nothing cannot swallow a later click.
       arrow.current = true
+      queueMicrotask(() => {
+        arrow.current = false
+      })
       return
     }
     if (event.key === 'Enter' || event.key === ' ') {
       arrow.current = false
-      return
     }
-    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) {
-      return
-    }
-    // The picker takes its own Escape, so the composer's card dismissal
-    // never sees it.
-    event.preventDefault()
-    popover.close()
   }
 
   const onPickerBlur = (event: ReactFocusEvent<HTMLDivElement>) => {

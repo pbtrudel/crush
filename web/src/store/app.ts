@@ -326,6 +326,9 @@ export function reduceBootstrap(state: AppState, payload: Bootstrap): AppState {
     sessions: rows,
     selectedSessionId,
     generation,
+    // A bootstrap re-reads the model from the gateway, so a select or
+    // reasoning answer captured before it describes the old one.
+    modelGeneration: state.modelGeneration + 1,
     ...(known ?? {}),
     sessionData: resetPages(state.sessionData, generation),
     // The session a bootstrap opens was on screen before it was selected, so

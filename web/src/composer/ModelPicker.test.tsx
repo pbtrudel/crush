@@ -424,6 +424,19 @@ describe('ModelPicker', () => {
     expect(calls.setReasoning).toHaveBeenCalledWith({ effort: 'high' })
   })
 
+  // An arrow that moves nothing (a one-model list) must not leave its flag
+  // set for the next, keyless change.
+  it('does not let an arrow that moved nothing swallow a later click', async () => {
+    const calls = api({ providers: vi.fn(async () => [choices[0]]) })
+    render(<ModelPicker generation={noFrames} model={model} api={calls} onModel={vi.fn()} />)
+    await userEvent.click(trigger())
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Model One' })).toHaveFocus())
+    await userEvent.keyboard('{ArrowDown}')
+    expect(calls.selectModel).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('radio', { name: 'high' }))
+    expect(calls.setReasoning).toHaveBeenCalledWith({ effort: 'high' })
+  })
+
   it('keeps providers that share a name apart by their id', async () => {
     const shared: ModelChoice[] = [
       { ...choices[0], provider: 'p1', provider_name: 'Shared' },
