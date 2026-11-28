@@ -1322,4 +1322,86 @@ describe('ComposerContainer', () => {
     await waitFor(() => expect(store.get().selectedSessionId).toBe('s1'))
     expect(await screen.findByRole('region', { name: 'Goal' })).toHaveTextContent('Goal set.')
   })
+
+  it('finishes a pick in the session it came from, never in the one on screen', async () => {
+    const storage = memoryStorage({
+      'crush.drafts': JSON.stringify({ s2: [{ kind: 'text', text: '/compact' }] }),
+    })
+    const { client, store, calls, gates } = gated(
+      { 'GET /api/commands': new Response(JSON.stringify({ commands: [] }), { status: 200 }) },
+      ['POST /api/sessions/s1/summarize'],
+    )
+    // s2 is live, so the bootstrap prune keeps its stored draft.
+    store.set({ sessions: [...store.get().sessions, { ...bootstrap.sessions[0], id: 's2', title: 'Two' }] })
+    render(<Bound client={client} store={store} storage={storage} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/compact')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(calls.filter((call) => call.path === '/api/sessions/s1/summarize')).toHaveLength(1))
+    act(() => store.selectSession('s2'))
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s2'))
+    await waitFor(() => expect(readDraft(editorIn(box()))).toEqual(textDraft('/compact')))
+    await act(async () => {
+      gates.get('POST /api/sessions/s1/summarize')?.release()
+    })
+    // The pick settles in s1: the s2 editor keeps its identical trigger.
+    await waitFor(() => expect(calls.filter((call) => call.path.endsWith('/prompt'))).toHaveLength(0))
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('/compact'))
+    cleanup()
+    expect(loadDraft(storage, 's1')).toEqual(emptyDraft)
+    expect(loadDraft(storage, 's2')).toEqual(textDraft('/compact'))
+  })
+
+  it("keeps another session's answer when Escape is pressed in this one", async () => {
+    const { client, store } = setup({
+      'POST /api/sessions/s1/ask': new Response(JSON.stringify({ answer: 'Recursive descent.' }), { status: 200 }),
+    })
+    const storage = chipDraft('ask', '/ask', ' How?', 's1')
+    render(<Bound client={client} store={store} storage={storage} />)
+    pressKey(box(), 'Enter')
+    expect(await screen.findByRole('region', { name: 'Side question' })).toBeInTheDocument()
+    act(() => store.selectSession('s2'))
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s2'))
+    expect(screen.queryByRole('region', { name: 'Side question' })).toBeNull()
+    // Escape in s2 must not take s1's card with it.
+    pressKey(box(), 'Escape')
+    act(() => store.selectSession('s1'))
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s1'))
+    expect(await screen.findByRole('region', { name: 'Side question' })).toHaveTextContent('Recursive descent.')
+    // In the session the card belongs to, Escape closes it.
+    pressKey(box(), 'Escape')
+    expect(screen.queryByRole('region', { name: 'Side question' })).toBeNull()
+  })
+
+  it('closes the side answer from its Close button and returns the focus to the editor', async () => {
+    const { client, store } = commandSetup([], {
+      'POST /api/sessions/s1/automation': new Response(JSON.stringify({ reply: 'Goal set.' }), { status: 200 }),
+      'POST /api/sessions/s1/ask': new Response(JSON.stringify({ answer: 'Recursive descent.' }), { status: 200 }),
+    })
+    const storage = chipDraft('goal', '/goal', ' ship it', 's1')
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    // A goal strip first, so another card stays open under the answer.
+    pressKey(box(), 'Enter')
+    expect(await screen.findByRole('region', { name: 'Goal' })).toBeInTheDocument()
+    typeText(box(), '/ask')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(box(), 'Enter')
+    await act(async () => undefined)
+    typeText(box(), ' How?')
+    pressKey(box(), 'Enter')
+    expect(await screen.findByRole('region', { name: 'Side question' })).toHaveTextContent('Recursive descent.')
+    expect(screen.getByRole('region', { name: 'Goal' })).toBeInTheDocument()
+    const close = screen.getByRole('button', { name: 'Close the side answer' })
+    close.focus()
+    pressKey(close, 'Escape')
+    expect(screen.queryByRole('region', { name: 'Side question' })).toBeNull()
+    expect(screen.getByRole('region', { name: 'Goal' })).toBeInTheDocument()
+    // The goal strip keeps the composer's card slot occupied, so the focus
+    // comes from the side answer itself and never falls to the body.
+    await waitFor(() => expect(box()).toHaveFocus())
+  })
 })

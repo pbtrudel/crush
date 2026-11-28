@@ -174,6 +174,7 @@ export default function Composer({
           )
           return replaced
         },
+        token: () => `${hit.trigger}${hit.query}`,
       })
     },
     [editor, close, dismiss, stateRef],

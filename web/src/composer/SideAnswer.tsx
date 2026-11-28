@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, type KeyboardEvent } from 'react'
 
 import Markdown from '../chat/markdown/Markdown'
 import styles from './Composer.module.css'
@@ -32,8 +32,20 @@ export default function SideAnswer({ question, answer, onClose }: SideAnswerProp
     }
   }, [onClose])
 
+  // Escape with the focus inside the card closes it through the same path
+  // as the button, focus restore included. The key is taken here so the
+  // composer's own Escape cannot unmount the card without giving the focus
+  // back, and the drawer and the toasts never see it.
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) {
+      return
+    }
+    event.preventDefault()
+    close()
+  }
+
   return (
-    <section className={styles.cardAbove} aria-label="Side question">
+    <section className={styles.cardAbove} aria-label="Side question" onKeyDown={onKeyDown}>
       <div className={styles.answerHead}>
         <p className={styles.answerQuestion}>{question}</p>
         <button type="button" className={styles.link} aria-label="Close the side answer" onClick={close}>

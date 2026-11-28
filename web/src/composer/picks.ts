@@ -35,6 +35,10 @@ export interface PickDeps {
   // says it went through; the trigger is removed only then, so a refused
   // action leaves the draft as the person wrote it.
   runAction(id: ActionId, text: string): Promise<boolean>
+  // settle removes a run's typed trigger from the draft it was picked in.
+  // The editor is the live one: a pick that finishes after a session
+  // switch settles in the pick's own session instead.
+  settle(editor: PickEditor, token: string): void
 }
 
 // runOrAsk runs a command at once, or asks for its arguments first. A
@@ -51,6 +55,9 @@ function runOrAsk(
   if (deps.runPending()) {
     return
   }
+  // The typed trigger, captured before any await: after a switch the editor
+  // shows another session's draft.
+  const token = editor.token()
   const go = async (values: Record<string, string>) => {
     // A form can be submitted while another run of the session still owns
     // it. Nothing is started, and the form comes back with what was typed
@@ -66,9 +73,9 @@ function runOrAsk(
       const sessionId = await deps.ensureSession()
       await run(sessionId, values)
       // The trigger leaves the draft only once the run went through, so a
-      // refused run leaves the person's draft as they wrote it. False says
-      // the span is gone already; the draft then stays untouched.
-      editor.replace(null)
+      // refused run leaves the person's draft as they wrote it. settle
+      // chooses the session the pick came from, not the one on screen.
+      deps.settle(editor, token)
       deps.opened(sessionId)
     } catch (cause) {
       deps.toasts.push('error', errorText(cause))
@@ -121,13 +128,14 @@ export function handlePick(pick: ComposerPick, editor: PickEditor, deps: PickDep
         editor.replace({ kind: 'command', id: spec.id, label: spec.label })
         return
       }
-      // The trigger stays in the draft until the action went through. A
-      // pick cannot tell whether its span is still there without editing,
-      // so it runs anyway and a stale span's false answer leaves the draft
-      // alone.
+      // The trigger stays in the draft until the action went through, and
+      // settle removes it in the session the pick came from. A pick cannot
+      // tell whether its span is still there without editing, so it runs
+      // anyway and a stale span's false answer leaves the draft alone.
+      const token = editor.token()
       void (async () => {
         if (await deps.runAction(spec.id, '')) {
-          editor.replace(null)
+          deps.settle(editor, token)
         }
       })()
       return

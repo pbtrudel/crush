@@ -8,8 +8,8 @@ import { ActionRefusal, actionSpecs, actionSource, refusal, runAction, type Acti
 import ArgsForm from './ArgsForm'
 import { createComposerApi } from './api'
 import Composer, { type Submission } from './Composer'
-import { draftMentions, draftSkills, draftText, leadingCommand } from './draft'
-import { pruneDrafts } from './drafts'
+import { draftMentions, draftSkills, draftText, leadingCommand, normalizeDraft, type Draft } from './draft'
+import { loadDraft, pruneDrafts, saveDraft } from './drafts'
 import GoalStrip from './GoalStrip'
 import { handlePick, skillFiles, type ArgsRequest } from './picks'
 import { createRecallSelector } from './recall'
@@ -32,6 +32,33 @@ function sessionTitle(store: Store<AppState>, sessionId: string | null): string 
   const title =
     sessionId === null ? undefined : store.get().sessions.find((row) => row.id === sessionId)?.title
   return title === undefined || title === '' ? 'a session' : title
+}
+
+// withoutToken takes one typed trigger out of a stored draft, leaving the
+// rest of it as it was, or answers null when the draft no longer holds that
+// exact text (someone edited or cleared it, and the trigger is not there to
+// remove twice).
+function withoutToken(draft: Draft, token: string): Draft | null {
+  if (token === '') {
+    return null
+  }
+  for (let index = 0; index < draft.parts.length; index += 1) {
+    const part = draft.parts[index]
+    if (part.kind !== 'text') {
+      continue
+    }
+    const at = part.text.indexOf(token)
+    if (at === -1) {
+      continue
+    }
+    const text = part.text.slice(0, at) + part.text.slice(at + token.length)
+    return normalizeDraft([
+      ...draft.parts.slice(0, index),
+      { kind: 'text', text },
+      ...draft.parts.slice(index + 1),
+    ])
+  }
+  return null
 }
 
 // ComposerContainer wires the composer to the gateway and the store. The
@@ -290,6 +317,25 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
     setArgsRequest(null)
   }, [sessionId])
 
+  // settle ends a run pick in the draft it came from. If the view is still
+  // the pick's session, the typed trigger leaves the editor. If it moved,
+  // the editor holds another session's draft and is never touched: the
+  // trigger is removed from the pick's own stored draft, only while that
+  // draft still holds exactly the token that was typed.
+  const settle = useCallback(
+    (editor: PickEditor, token: string) => {
+      if (view.current === sessionId) {
+        editor.replace(null)
+        return
+      }
+      const next = withoutToken(loadDraft(storage, sessionId), token)
+      if (next !== null) {
+        saveDraft(storage, sessionId, next)
+      }
+    },
+    [sessionId, storage],
+  )
+
   // onPick does what a / or @ menu entry asks for. A run that needs a
   // session starts in the one created for it, but the tab opens it only
   // after the run succeeded.
@@ -312,9 +358,10 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
         runStarted: () => markRun(target, true),
         runSettled: () => markRun(target, false),
         runAction: (id, text) => dispatch(id, text),
+        settle,
       })
     },
-    [api, dispatch, ensureOpenSession, markRun, openedAfterSuccess, sessionId, toasts],
+    [api, dispatch, ensureOpenSession, markRun, openedAfterSuccess, sessionId, settle, toasts],
   )
 
   const onStop = useCallback(() => {
@@ -372,7 +419,9 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
       onStop={onStop}
       onClearQueue={onClearQueue}
       above={above}
-      onEscape={() => setAnswer(null)}
+      onEscape={() =>
+        setAnswer((current) => (current !== null && current.session === sessionId ? null : current))
+      }
     />
   )
 }

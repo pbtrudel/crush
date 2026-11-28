@@ -44,6 +44,11 @@ export interface TriggerSource {
 // saw is gone, so a pick that ran after an edit leaves the draft alone.
 export interface PickEditor {
   replace(part: DraftPart | null): boolean
+  // token is the typed trigger the pick saw: the trigger character and the
+  // query at the caret, e.g. "/compact". A pick that settles after a
+  // session switch uses it to find the same trigger in the stored draft of
+  // the session it came from.
+  token(): string
 }
 
 // optionId names one menu option, for the textbox's
