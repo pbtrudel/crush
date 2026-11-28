@@ -18,7 +18,7 @@ import {
 import type { SessionStatus } from '../api/wire'
 import { useToasts } from '../app/toasts'
 import Attachments from './Attachments'
-import { addFiles, refusalText, type PendingFile } from './attachments'
+import { addFiles, namesOnly, refusalText, type PendingFile } from './attachments'
 import { draftText, emptyDraft, isDraftEmpty, leadingCommand, type Draft } from './draft'
 import { loadDraft, saveDraft } from './drafts'
 import { ContentEditable } from './editor/ContentEditable'
@@ -77,10 +77,12 @@ export interface ComposerProps {
   onSubmit(submission: Submission): Promise<boolean>
   onStop(): void
   onClearQueue(): void
-  // openedSession names the session this composer's first send just opened.
-  // A switch to it from the ~new view keeps the rail, so a file added while
-  // the send was in flight rides into the session it was sent to.
-  openedSession?: string | null
+  // wasOpenedByMe answers whether this composer's first send or run opened
+  // the session, from the container's live state. The rail switch and the
+  // send's success read it, so they never depend on a state update having
+  // committed beside the selection: the container sets a ref before the
+  // store's sync-lane selection commits, and this answer is already true.
+  wasOpenedByMe?(id: string): boolean
   // toolbar holds the pickers (Tasks 14 to 16); above holds the cards
   // that sit over the editor (Tasks 11, 12 and 16).
   toolbar?: ReactNode
@@ -153,7 +155,7 @@ export default function Composer({
   onSubmit,
   onStop,
   onClearQueue,
-  openedSession,
+  wasOpenedByMe,
   toolbar,
   above,
   onEscape,
@@ -192,17 +194,17 @@ export default function Composer({
   )
   const attachRef = useRef(attach)
   attachRef.current = attach
-  // openedSessionNow carries the container's latest answer to a send whose
-  // success lands after a render: the switch to the session it created can
-  // happen before the promise resolves.
-  const openedSessionNow = useRef(openedSession)
-  openedSessionNow.current = openedSession
+  // wasOpenedByMeNow carries the container's live answer into the rail
+  // effect and the send's success: a state value read there could lag the
+  // sync-lane selection by a commit.
+  const wasOpenedByMeNow = useRef(wasOpenedByMe)
+  wasOpenedByMeNow.current = wasOpenedByMe
 
   // The rail belongs to the session its files were picked in: a switch
   // starts the next session's rail empty, so no file of one session can
   // ride out with another session's prompt. The one exception is the switch
-  // a first send caused: the session it just opened inherits the rail, and
-  // the files added while that send was in flight stay in it. The
+  // a first send or run caused: the session it just opened inherits the
+  // rail, and the files added while that send was in flight stay in it. The
   // thumbnails revoke their blob URLs as they leave.
   const railSession = useRef(sessionId)
   useEffect(() => {
@@ -211,11 +213,12 @@ export default function Composer({
       return
     }
     railSession.current = sessionId
-    const carried = previous === null && sessionId !== null && sessionId === openedSession
+    const carried =
+      previous === null && sessionId !== null && wasOpenedByMeNow.current?.(sessionId) === true
     if (!carried && filesRef.current.length > 0) {
       writeFiles([])
     }
-  }, [openedSession, sessionId, writeFiles])
+  }, [sessionId, writeFiles])
 
   // A paste that carries only files attaches them. A clipboard that carries
   // text beside the file (a copied image often comes with a URL or some alt
@@ -231,12 +234,16 @@ export default function Composer({
           if (list === undefined || list === null || list.length === 0) {
             return false
           }
+          const pasted = [...list]
           const text = typeof clipboard?.getData === 'function' ? clipboard.getData('text/plain') : ''
-          if (text.trim() !== '') {
+          // Finder and Explorer put the selected files' names in the text
+          // beside the files: that paste is the files, with no text. Any
+          // other text is a text paste, and the plain-text binding takes it.
+          if (text.trim() !== '' && !namesOnly(text, pasted)) {
             return false
           }
           event.preventDefault()
-          attachRef.current([...list])
+          attachRef.current(pasted)
           return true
         },
         COMMAND_PRIORITY_CRITICAL,
@@ -450,9 +457,9 @@ export default function Composer({
         // A first send's switch to the session it created is still the same
         // rail: the files the send delivered leave it, and those added
         // while it was in flight stay for the session they were meant for.
-        const created = currentSession.current !== null && currentSession.current === openedSessionNow.current
-        const sameRail =
-          mounted.current && (home || (target === null && created))
+        const created =
+          currentSession.current !== null && wasOpenedByMeNow.current?.(currentSession.current) === true
+        const sameRail = mounted.current && (home || (target === null && created))
         if (sameRail && sentFiles.length > 0) {
           // Clear only the files the send delivered: one added while it was
           // in flight stays in the rail, as text typed in flight stays in

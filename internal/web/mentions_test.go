@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -340,6 +341,41 @@ func TestPromptRefusesTooManyMentionBytes(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &envelope))
 	require.Equal(t, "mentions_too_large", envelope.Code)
 	require.NotContains(t, fake.CallLog(), "AgentRun:s1:read them")
+}
+
+// TestPromptCountsUploadsAgainstTheFormCap pins the route total: the bytes
+// a prompt uploads reach mentionAttachments, so the uploads and the files
+// its mentions add share one maxPromptBytes budget. Ten 3 MiB mentions plus
+// a 2 MiB upload land exactly on the cap and the run starts; one more byte
+// of mentioned file refuses the prompt.
+func TestPromptCountsUploadsAgainstTheFormCap(t *testing.T) {
+	t.Parallel()
+	const chunk = 3 << 20
+	root := t.TempDir()
+	mentions := mentionChunks(t, root, 10, chunk) // 30 MiB
+	writeFile(t, filepath.Join(root, "one.bin"), "x")
+	g, fake := startTestAt(t, root)
+	upload := make([]byte, 2<<20)
+
+	exactly := postPromptAttachment(t, g, "s1", "read these", "upload.bin", upload, mentions...)
+	exactly.Body.Close()
+	require.Equal(t, http.StatusAccepted, exactly.StatusCode)
+	require.Eventually(t, func() bool {
+		return slices.Contains(fake.CallLog(), "AgentRun:s1:read these")
+	}, 2*time.Second, 10*time.Millisecond, "the run on the cap must start")
+
+	over := append(append([]string{}, mentions...), "one.bin")
+	rsp := postPromptAttachment(t, g, "s1", "read over", "upload.bin", upload, over...)
+	body, err := io.ReadAll(rsp.Body)
+	rsp.Body.Close()
+	require.NoError(t, err)
+	require.Equal(t, http.StatusBadRequest, rsp.StatusCode)
+	var envelope struct {
+		Code string `json:"code"`
+	}
+	require.NoError(t, json.Unmarshal(body, &envelope))
+	require.Equal(t, "mentions_too_large", envelope.Code)
+	require.NotContains(t, fake.CallLog(), "AgentRun:s1:read over")
 }
 
 // TestPromptRefusesTooManyMentions pins the count cap at the route.

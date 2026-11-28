@@ -70,6 +70,24 @@ export function refusalText(refusal: Refusal): string {
   return `${refusal.name} was not attached: at most 20 files go with one prompt.`
 }
 
+// namesOnly says the clipboard text is just the names of the files on it,
+// as Finder and Explorer write a copied selection: the paste is the files,
+// not a line of their names.
+export function namesOnly(text: string, files: readonly File[]): boolean {
+  if (files.length === 0) {
+    return false
+  }
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+  if (lines.length !== files.length) {
+    return false
+  }
+  const names = files.map((file) => file.name).sort()
+  return lines.sort().every((line, index) => line === names[index])
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) {
     return `${bytes} B`

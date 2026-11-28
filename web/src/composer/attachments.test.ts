@@ -6,6 +6,7 @@ import {
   maxAttachmentBytes,
   maxAttachmentFileBytes,
   maxAttachments,
+  namesOnly,
   refusalText,
 } from './attachments'
 
@@ -64,6 +65,20 @@ describe('addFiles', () => {
   it('keeps the total cap at 31 MB', () => {
     expect(maxAttachmentBytes).toBe(31 * 1024 * 1024)
     expect(maxAttachments).toBe(20)
+  })
+})
+
+describe('namesOnly', () => {
+  it('reads a list of the files names as a file paste', () => {
+    const shot = file('shot.png')
+    const notes = file('notes.txt')
+    expect(namesOnly('shot.png\nnotes.txt', [shot, notes])).toBe(true)
+    expect(namesOnly('notes.txt\r\nshot.png\r\n', [shot, notes])).toBe(true)
+    expect(namesOnly('shot.png', [shot, notes])).toBe(false)
+    expect(namesOnly('shot.png\nnotes.txt\nreadme.md', [shot, notes])).toBe(false)
+    expect(namesOnly('shot.png\nother.txt', [shot, notes])).toBe(false)
+    expect(namesOnly('', [shot])).toBe(false)
+    expect(namesOnly('shot.png', [])).toBe(false)
   })
 })
 

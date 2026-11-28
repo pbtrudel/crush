@@ -320,9 +320,24 @@ describe('ComposerContainer', () => {
     pressKey(box(), 'Enter')
     await waitFor(() => expect(calls.some((call) => call.path === '/api/sessions/s9/prompt')).toBe(true))
     await userEvent.upload(screen.getByLabelText('Attach files'), new File(['b'], 'later.txt'))
-    await act(async () => {
-      gates.get('POST /api/sessions/s9/prompt')?.release()
-    })
+    // A real browser runs this continuation outside any event, and React
+    // reads window.event to give an update its lane. jsdom can leave a
+    // stale event there, which would put a state update in the same lane
+    // as the store's sync-lane selection and hide the two-commit race this
+    // test exists for. Pin window.event away for the release.
+    const originalEvent = Object.getOwnPropertyDescriptor(window, 'event')
+    Object.defineProperty(window, 'event', { configurable: true, get: () => undefined })
+    try {
+      await act(async () => {
+        gates.get('POST /api/sessions/s9/prompt')?.release()
+      })
+    } finally {
+      if (originalEvent === undefined) {
+        delete (window as { event?: unknown }).event
+      } else {
+        Object.defineProperty(window, 'event', originalEvent)
+      }
+    }
     await waitFor(() => expect(store.get().selectedSessionId).toBe('s9'))
     const rail = await screen.findByRole('list', { name: 'Attachments' })
     expect(rail).toHaveTextContent('later.txt')
@@ -757,6 +772,26 @@ describe('ComposerContainer', () => {
     const run = calls.find((call) => call.path === '/api/commands/run')
     expect(JSON.parse(String(run?.body)).session_id).toBe('s9')
     await waitFor(() => expect(loadDraft(storage, null)).toEqual(emptyDraft))
+  })
+
+  // The rail is the composer's, not the prompt's: a command or MCP run from
+  // the ~new view opens the session it created, and the files waiting in
+  // the ~new rail are still waiting there for it.
+  it('carries the rail into a session a first command run creates', async () => {
+    const storage = memoryStorage()
+    const { client, store } = commandSetup([helloCommand], {
+      'POST /api/sessions': new Response(JSON.stringify({ id: 's9', title: 'New Session' }), { status: 201 }),
+    })
+    store.set({ selectedSessionId: null })
+    render(<Bound client={client} store={store} storage={storage} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['x'], 'notes.txt'))
+    typeText(box(), '/hello')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s9'))
+    expect(screen.getByRole('list', { name: 'Attachments' })).toHaveTextContent('notes.txt')
   })
 
   it('keeps the new-session view and the draft when the first run fails', async () => {
@@ -1739,7 +1774,7 @@ describe('ComposerContainer', () => {
       'POST /api/sessions/s1/prompt': new Response(
         JSON.stringify({
           code: 'mentions_too_large',
-          error: 'the mentioned files are over the 32 MiB request cap',
+          error: 'attachments and mentioned files together are over the 32 MiB request cap',
         }),
         { status: 400 },
       ),
@@ -1753,7 +1788,7 @@ describe('ComposerContainer', () => {
     pressKey(textbox, 'Enter')
     await waitFor(() =>
       expect(toasts.get()).toMatchObject([
-        { tone: 'error', text: 'the mentioned files are over the 32 MiB request cap' },
+        { tone: 'error', text: 'attachments and mentioned files together are over the 32 MiB request cap' },
       ]),
     )
     expect(readDraft(editorIn(textbox))).toEqual({

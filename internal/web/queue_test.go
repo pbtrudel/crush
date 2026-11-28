@@ -35,6 +35,30 @@ func postPrompt(t *testing.T, g *Gateway, sessionID, text string, mentions ...st
 	return doReq(t, authedClient(t, g), req)
 }
 
+// postPromptAttachment sends one prompt with an uploaded file and any @
+// mentions, the way the composer does when a rail file rides with it. The
+// caller closes the body.
+func postPromptAttachment(t *testing.T, g *Gateway, sessionID, text, name string, data []byte, mentions ...string) *http.Response {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	require.NoError(t, mw.WriteField("prompt", text))
+	fw, err := mw.CreateFormFile("attachments", name)
+	require.NoError(t, err)
+	_, err = fw.Write(data)
+	require.NoError(t, err)
+	for _, m := range mentions {
+		require.NoError(t, mw.WriteField("mentions", m))
+	}
+	require.NoError(t, mw.Close())
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+		g.URL()+"/api/sessions/"+sessionID+"/prompt", &buf)
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Origin", g.URL())
+	return doReq(t, authedClient(t, g), req)
+}
+
 // nextQueueFrame reads frames until a session_queue frame arrives.
 func nextQueueFrame(t *testing.T, c *websocket.Conn) testFrame {
 	t.Helper()

@@ -1333,7 +1333,9 @@ describe('Composer', () => {
     pressKey(box(), 'Enter')
     await userEvent.upload(screen.getByLabelText('Attach files'), new File(['b'], 'later.txt'))
     await act(async () => finish(true))
-    view.rerender(<Composer {...props({ storage, sessionId: 's9', openedSession: 's9', onSubmit })} />)
+    view.rerender(
+      <Composer {...props({ storage, sessionId: 's9', wasOpenedByMe: (id) => id === 's9', onSubmit })} />,
+    )
     const rail = screen.getByRole('list', { name: 'Attachments' })
     expect(rail).toHaveTextContent('later.txt')
     expect(rail).not.toHaveTextContent('sent.txt')
@@ -1343,7 +1345,7 @@ describe('Composer', () => {
     const storage = memoryStorage()
     const view = render(<Composer {...props({ storage, sessionId: null })} />)
     await userEvent.upload(screen.getByLabelText('Attach files'), new File(['a'], 'one.txt'))
-    view.rerender(<Composer {...props({ storage, sessionId: 's2', openedSession: 's9' })} />)
+    view.rerender(<Composer {...props({ storage, sessionId: 's2', wasOpenedByMe: (id) => id === 's9' })} />)
     expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
   })
 
@@ -1401,6 +1403,23 @@ describe('Composer', () => {
     }
     await act(async () => undefined)
     expect(screen.getByRole('list', { name: 'Attachments' })).toHaveTextContent('only.png')
+    expect(readDraft(editorIn(box()))).toEqual(emptyDraft)
+  })
+
+  it('attaches the files when the paste text is only their names', async () => {
+    render(<Composer {...props()} />)
+    const shot = new File(['png'], 'shot.png', { type: 'image/png' })
+    const notes = new File(['txt'], 'notes.txt', { type: 'text/plain' })
+    const clipboard = fakeClipboard({ 'text/plain': 'shot.png\nnotes.txt\n' }, [shot, notes])
+    try {
+      expect(editorIn(box()).dispatchCommand(PASTE_COMMAND, clipboard.event)).toBe(true)
+    } finally {
+      clipboard.restore()
+    }
+    await act(async () => undefined)
+    const rail = screen.getByRole('list', { name: 'Attachments' })
+    expect(rail).toHaveTextContent('shot.png')
+    expect(rail).toHaveTextContent('notes.txt')
     expect(readDraft(editorIn(box()))).toEqual(emptyDraft)
   })
 
