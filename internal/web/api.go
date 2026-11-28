@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -321,7 +322,22 @@ func (g *Gateway) handlePrompt(w http.ResponseWriter, r *http.Request) {
 			Content:  data,
 		})
 	}
-	g.runDetached(sid, prompt, atts...)
+	mentioned, err := mentionAttachments(g.ws.WorkingDir(), r.MultipartForm.Value["mentions"])
+	switch {
+	case errors.Is(err, errBadMention):
+		writeError(w, http.StatusBadRequest, "bad_mention", "a mention must name a file inside the working directory")
+		return
+	case errors.Is(err, errTooManyMentions):
+		writeError(w, http.StatusBadRequest, "too_many_mentions", fmt.Sprintf("at most %d files can be mentioned", maxMentions))
+		return
+	case errors.Is(err, errMentionsTooLarge):
+		writeError(w, http.StatusBadRequest, "mentions_too_large", fmt.Sprintf("the mentioned files are over the %d MiB request cap", maxPromptBytes>>20))
+		return
+	case err != nil:
+		writeInternal(w, "read_mentions", err)
+		return
+	}
+	g.runDetached(sid, prompt, append(atts, mentioned...)...)
 	writeJSON(w, http.StatusAccepted, map[string]bool{"accepted": true})
 }
 
