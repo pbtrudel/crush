@@ -8,7 +8,7 @@ import { ApiClient } from '../api/http'
 import type { Bootstrap, ParsedFrame, WireMessage } from '../api/wire'
 import { memoryStorage } from '../app/storage'
 import Toaster from '../app/Toaster'
-import { ToastContext, createToasts } from '../app/toasts'
+import { ToastContext, createToasts, forwardGlobalErrors } from '../app/toasts'
 import { createAppStore } from '../store/app'
 import { useStore } from '../store/store'
 import ComposerContainer from './ComposerContainer'
@@ -1133,6 +1133,230 @@ describe('ComposerContainer', () => {
     expect(pickerTrigger).toHaveFocus()
     // With the picker shut, Escape on its button is the composer's again.
     await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('region', { name: 'Side question' })).toBeNull()
+  })
+
+  it('shows the handoff for the open session only, and hands off', async () => {
+    const { client, store, calls } = setup()
+    store.applyFrame({ seq: 3, type: 'plan_ready', payload: { session_id: 's1' } })
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Start coding' }))
+    expect(calls.at(-1)).toMatchObject({ method: 'POST', path: '/api/plan/handoff' })
+    expect(JSON.parse(String(calls.at(-1)?.body))).toEqual({ session_id: 's1', action: 'code' })
+    act(() => store.applyFrame({ seq: 4, type: 'plan_ready', payload: { session_id: 's2' } }))
+    expect(screen.queryByRole('region', { name: 'Plan ready' })).toBeNull()
+  })
+
+  it('switches the permission mode and asks for plan mode', async () => {
+    const { client, store, calls } = setup()
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Permissions: Ask' }))
+    await userEvent.click(screen.getByRole('radio', { name: /Auto-approve/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Plan mode' }))
+    expect(calls.map((call) => [call.path, JSON.parse(String(call.body))])).toEqual([
+      ['/api/permissions/mode', { mode: 'yolo' }],
+      ['/api/input-mode', { mode: 'plan' }],
+    ])
+  })
+
+  // Auto-approve is the handoff's own action: the gateway sets yolo on the
+  // terminal, and the tab changes no mode of its own.
+  it('hands off with auto-approve without changing a mode itself', async () => {
+    const { client, store, calls } = setup()
+    store.applyFrame({ seq: 3, type: 'plan_ready', payload: { session_id: 's1' } })
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Start coding with auto-approve' }))
+    expect(calls.map((call) => [call.path, JSON.parse(String(call.body))])).toEqual([
+      ['/api/plan/handoff', { session_id: 's1', action: 'code_yolo' }],
+    ])
+    expect(store.get().permissionMode).toBe('normal')
+  })
+
+  it('hands off once while the first handoff is in flight, and keeps the card on a failure', async () => {
+    const { client, store, calls, toasts, gates } = gated(
+      {
+        'POST /api/plan/handoff': new Response(
+          JSON.stringify({ code: 'plan_not_ready', error: 'no ready plan to hand off' }),
+          { status: 409 },
+        ),
+      },
+      ['POST /api/plan/handoff'],
+    )
+    store.applyFrame({ seq: 3, type: 'plan_ready', payload: { session_id: 's1' } })
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />
+      </ToastContext.Provider>,
+    )
+    const start = screen.getByRole('button', { name: 'Start coding' })
+    await userEvent.dblClick(start)
+    expect(calls.filter((call) => call.path === '/api/plan/handoff')).toHaveLength(1)
+    expect(start).toHaveAttribute('aria-disabled', 'true')
+    await act(async () => {
+      gates.get('POST /api/plan/handoff')?.release()
+    })
+    await waitFor(() => expect(toasts.get()).toMatchObject([{ tone: 'error', text: 'no ready plan to hand off' }]))
+    expect(screen.getByRole('region', { name: 'Plan ready' })).toBeInTheDocument()
+    await waitFor(() => expect(start).not.toHaveAttribute('aria-disabled'))
+  })
+
+  // Keep planning hides the card for the plan it named, not for the tab:
+  // the next plan_ready, after the terminal clears the one kept, shows it.
+  it('hides the handoff for the kept plan only and shows the next one', async () => {
+    const { client, store, calls } = setup()
+    store.applyFrame({ seq: 3, type: 'plan_ready', payload: { session_id: 's1' } })
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Keep planning' }))
+    expect(screen.queryByRole('region', { name: 'Plan ready' })).toBeNull()
+    expect(calls).toHaveLength(0)
+    // A frame about anything else is not a new plan.
+    act(() =>
+      store.applyFrame({
+        seq: 4,
+        type: 'permission_mode_changed',
+        payload: { type: 'updated', payload: { mode: 'yolo' } },
+      }),
+    )
+    expect(screen.queryByRole('region', { name: 'Plan ready' })).toBeNull()
+    // The terminal clears the kept plan, then reports a new one.
+    act(() => store.applyFrame({ seq: 5, type: 'plan_ready', payload: { session_id: '' } }))
+    act(() => store.applyFrame({ seq: 6, type: 'plan_ready', payload: { session_id: 's1' } }))
+    expect(screen.getByRole('region', { name: 'Plan ready' })).toBeInTheDocument()
+  })
+
+  // The plan is global and the hide is tied to it, not to the view: leaving
+  // the session and coming back to the same kept plan shows no card.
+  it('keeps a kept plan hidden across a session switch and back', async () => {
+    const { client, store } = setup()
+    store.applyFrame({ seq: 3, type: 'plan_ready', payload: { session_id: 's1' } })
+    render(<Bound client={client} store={store} storage={memoryStorage()} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Keep planning' }))
+    expect(screen.queryByRole('region', { name: 'Plan ready' })).toBeNull()
+    act(() => store.selectSession('s2'))
+    expect(screen.queryByRole('region', { name: 'Plan ready' })).toBeNull()
+    act(() => store.selectSession('s1'))
+    expect(screen.queryByRole('region', { name: 'Plan ready' })).toBeNull()
+  })
+
+  // The mode is the terminal's: a press asks, a frame moves the chip.
+  it('moves the Plan chip only when the terminal reports the mode', async () => {
+    const { client, store, calls } = setup()
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    const chip = screen.getByRole('button', { name: 'Plan mode' })
+    expect(chip).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(chip)
+    expect(calls.map((call) => [call.path, JSON.parse(String(call.body))])).toEqual([
+      ['/api/input-mode', { mode: 'plan' }],
+    ])
+    expect(chip).toHaveAttribute('aria-pressed', 'false')
+    act(() => store.applyFrame({ seq: 3, type: 'input_mode_changed', payload: { mode: 'plan' } }))
+    expect(chip).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('marks the Plan chip aria-disabled while its toggle is in flight and sends once', async () => {
+    const { client, store, calls, gates } = gated({}, ['POST /api/input-mode'])
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    const chip = screen.getByRole('button', { name: 'Plan mode' })
+    await userEvent.dblClick(chip)
+    expect(calls.filter((call) => call.path === '/api/input-mode')).toHaveLength(1)
+    expect(chip).toHaveAttribute('aria-disabled', 'true')
+    await act(async () => {
+      gates.get('POST /api/input-mode')?.release()
+    })
+    await waitFor(() => expect(chip).not.toHaveAttribute('aria-disabled'))
+  })
+
+  it('follows the permission mode the terminal reports', () => {
+    const { client, store } = setup()
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    expect(screen.getByRole('button', { name: 'Permissions: Ask' })).toBeInTheDocument()
+    act(() =>
+      store.applyFrame({
+        seq: 3,
+        type: 'permission_mode_changed',
+        payload: { type: 'updated', payload: { mode: 'yolo' } },
+      }),
+    )
+    expect(screen.getByRole('button', { name: 'Permissions: Auto-approve' })).toBeInTheDocument()
+    act(() =>
+      store.applyFrame({
+        seq: 4,
+        type: 'permission_mode_changed',
+        payload: { type: 'updated', payload: { mode: 'sysadmin' } },
+      }),
+    )
+    expect(screen.getByRole('button', { name: 'Permissions: Sysadmin' })).toBeInTheDocument()
+  })
+
+  // A toggle the terminal refuses comes back as a global web_error, which
+  // the shell forwards as a toast; the chip stays where the terminal is.
+  it('leaves a refused Plan toggle to the global error toast', async () => {
+    const { client, store, toasts } = setup()
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />
+      </ToastContext.Provider>,
+    )
+    const chip = screen.getByRole('button', { name: 'Plan mode' })
+    await userEvent.click(chip)
+    expect(chip).toHaveAttribute('aria-pressed', 'false')
+    act(() =>
+      store.applyFrame({
+        seq: 3,
+        type: 'web_error',
+        payload: {
+          session_id: '',
+          code: 'agent_busy',
+          error: 'Agent is busy, please wait before switching input mode...',
+        },
+      }),
+    )
+    const stop = forwardGlobalErrors(store, toasts)
+    expect(toasts.get()).toMatchObject([
+      { tone: 'error', text: 'Agent is busy, please wait before switching input mode...' },
+    ])
+    stop()
+    expect(chip).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  // The permission picker's own Escape is local, like the model picker's:
+  // the composer's card dismissal never sees it, and the next Escape does.
+  it('keeps the side answer open when Escape closes the permission picker', async () => {
+    const { client, store } = setup({
+      'POST /api/sessions/s1/ask': new Response(JSON.stringify({ answer: 'Recursive descent.' }), { status: 200 }),
+    })
+    const storage = chipDraft('ask', '/ask', ' How?', 's1')
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />)
+    pressKey(box(), 'Enter')
+    expect(await screen.findByRole('region', { name: 'Side question' })).toBeInTheDocument()
+    const trigger = screen.getByRole('button', { name: 'Permissions: Ask' })
+    await userEvent.click(trigger)
+    await screen.findByRole('dialog', { name: 'Permissions' })
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('region', { name: 'Side question' })).toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+    // With the picker shut, Escape on its button is the composer's again.
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('region', { name: 'Side question' })).toBeNull()
+  })
+
+  // The cards above the editor stack in render order, and Escape acts on
+  // one of them: the plan handoff first, then the side answer.
+  it('lets one Escape target act at a time, the topmost card first', async () => {
+    const { client, store } = setup({
+      'POST /api/sessions/s1/ask': new Response(JSON.stringify({ answer: 'Recursive descent.' }), { status: 200 }),
+    })
+    store.applyFrame({ seq: 3, type: 'plan_ready', payload: { session_id: 's1' } })
+    const storage = chipDraft('ask', '/ask', ' How?', 's1')
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />)
+    pressKey(box(), 'Enter')
+    expect(await screen.findByRole('region', { name: 'Side question' })).toBeInTheDocument()
+    expect(screen.getAllByRole('region')[0]).toHaveAccessibleName('Plan ready')
+    pressKey(box(), 'Escape')
+    expect(screen.queryByRole('region', { name: 'Plan ready' })).toBeNull()
+    expect(screen.getByRole('region', { name: 'Side question' })).toBeInTheDocument()
+    pressKey(box(), 'Escape')
     expect(screen.queryByRole('region', { name: 'Side question' })).toBeNull()
   })
 

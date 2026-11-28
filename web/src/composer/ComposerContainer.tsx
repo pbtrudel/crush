@@ -7,12 +7,15 @@ import type { AppState, AppStore } from '../store/app'
 import { useStore, type Store } from '../store/store'
 import { ActionRefusal, actionSpecs, actionSource, refusal, runAction, type ActionResult } from './actions'
 import ArgsForm from './ArgsForm'
-import { createComposerApi } from './api'
+import { createComposerApi, type PermissionMode } from './api'
 import Composer, { type Submission } from './Composer'
 import { draftMentions, draftSkills, draftText, leadingCommand, normalizeDraft, type Draft } from './draft'
 import { loadDraft, pruneDrafts, saveDraft } from './drafts'
 import GoalStrip from './GoalStrip'
 import ModelPicker from './ModelPicker'
+import PermissionPicker from './PermissionPicker'
+import PlanHandoff from './PlanHandoff'
+import PlanModeChip from './PlanModeChip'
 import { handlePick, skillFiles, type ArgsRequest } from './picks'
 import { createRecallSelector } from './recall'
 import SideAnswer from './SideAnswer'
@@ -77,6 +80,9 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
   )
   const agentReady = useStore(store, (state) => state.bootstrap?.model.agent_ready ?? false)
   const model = useStore(store, (state) => state.bootstrap?.model ?? null)
+  const permissionMode = useStore(store, (state) => state.permissionMode)
+  const inputMode = useStore(store, (state) => state.inputMode)
+  const planReadySessionId = useStore(store, (state) => state.planReadySessionId)
   const sessions = useStore(store, (state) => state.sessions)
   // The recall list is the session's user messages, memoised on the
   // prompts alone: a streamed assistant delta makes a new message array
@@ -203,6 +209,28 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
   // another session's answer and no effect has to clear them.
   const [answer, setAnswer] = useState<{ session: string; question: string; answer: string } | null>(null)
   const [goal, setGoal] = useState<{ session: string; reply: string } | null>(null)
+
+  // planReady is the terminal's pending handoff for the session on screen.
+  // The card shows only there: another session's plan waits its turn.
+  const planReady = sessionId !== null && planReadySessionId === sessionId
+  // hiddenPlan is the plan the person kept planning. It hides the card
+  // while the terminal still reports that same plan; the terminal clears
+  // the plan when it is confirmed or superseded, and the next plan_ready
+  // shows the card again. A frame about anything else is not a new plan.
+  const [hiddenPlan, setHiddenPlan] = useState<string | null>(null)
+  useEffect(() => {
+    if (hiddenPlan !== null && hiddenPlan !== planReadySessionId) {
+      setHiddenPlan(null)
+    }
+  }, [hiddenPlan, planReadySessionId])
+  const showPlan = planReady && hiddenPlan !== planReadySessionId
+  // keepPlanning hides the card the way the TUI's Escape collapses it: the
+  // plan stays pending in the terminal, and a new one shows the card again.
+  const keepPlanning = useCallback(() => {
+    if (planReady && planReadySessionId !== '') {
+      setHiddenPlan(planReadySessionId)
+    }
+  }, [planReady, planReadySessionId])
 
   // showResult puts an action's result where it belongs. A toast is always
   // shown, named after its session when the view moved during the run; a
@@ -428,14 +456,50 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
   const onModel = useCallback((info: ModelInfo) => store.applyModel(info), [store])
   const modelGeneration = useCallback(() => store.get().modelGeneration, [store])
 
+  // report runs a permission, input-mode or handoff request. Those routes
+  // carry no mode of their own: the frames are the truth, so nothing is
+  // written here but the failure toast. The promise goes back to the
+  // control so it can hold a second press while the request is in flight.
+  const report = useCallback(
+    (request: Promise<unknown>) =>
+      request.catch((cause: unknown) => {
+        toasts.push('error', errorText(cause))
+      }),
+    [toasts],
+  )
+  const setPermission = useCallback(
+    (mode: PermissionMode) => report(api.setPermissionMode(mode)),
+    [api, report],
+  )
+  // The plan chip never flips on its own: a refused toggle arrives as the
+  // terminal's global web_error toast, and input_mode_changed moves it.
+  const togglePlan = useCallback(
+    (next: 'plan' | 'code') => report(api.setInputMode(next)),
+    [api, report],
+  )
+  const handoffPlan = useCallback(
+    (action: 'code' | 'code_yolo') => {
+      if (sessionId === null) {
+        return
+      }
+      return report(api.handoffPlan(sessionId, action))
+    },
+    [api, report, sessionId],
+  )
+
   // Only the cards of the session on screen render. above is null when
   // none is open, so the composer can tell a card closing from an empty set
-  // and give the focus back to the editor exactly then.
+  // and give the focus back to the editor exactly then. The cards stack in
+  // this order, the plan handoff topmost; Escape acts on one at a time: a
+  // card with the focus takes the key itself (the handoff keeps planning,
+  // the form cancels, the answer closes), and from the editor the handoff
+  // goes first, then the answer.
   const shownAnswer = answer !== null && answer.session === sessionId ? answer : null
   const shownGoal = goal !== null && goal.session === sessionId ? goal : null
   const above =
-    argsRequest === null && shownAnswer === null && shownGoal === null ? null : (
+    argsRequest === null && shownAnswer === null && shownGoal === null && !showPlan ? null : (
       <>
+        {showPlan ? <PlanHandoff onHandoff={handoffPlan} onKeepPlanning={keepPlanning} /> : null}
         {argsRequest !== null ? <ArgsForm request={argsRequest} onDone={closeArgs} /> : null}
         {shownAnswer !== null ? (
           <SideAnswer
@@ -472,14 +536,22 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
       onClearQueue={onClearQueue}
       wasOpenedByMe={(id) => openedByMe.current === id}
       toolbar={
-        model !== null ? (
-          <ModelPicker generation={modelGeneration} model={model} api={api} onModel={onModel} />
-        ) : null
+        <>
+          {model !== null ? (
+            <ModelPicker generation={modelGeneration} model={model} api={api} onModel={onModel} />
+          ) : null}
+          <PermissionPicker mode={permissionMode} onChange={setPermission} />
+          <PlanModeChip mode={inputMode} onToggle={togglePlan} />
+        </>
       }
       above={above}
-      onEscape={() =>
+      onEscape={() => {
+        if (showPlan) {
+          keepPlanning()
+          return
+        }
         setAnswer((current) => (current !== null && current.session === sessionId ? null : current))
-      }
+      }}
     />
   )
 }

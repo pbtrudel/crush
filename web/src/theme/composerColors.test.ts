@@ -271,6 +271,47 @@ describe('composer card colours', () => {
   })
 })
 
+describe('plan handoff colours', () => {
+  // The handoff is the argument form's card over the editor: an opaque
+  // panel with the primary ink, the Send pair for Start coding, the Stop
+  // pair for auto-approve and the underlined link for Keep planning. The
+  // sheet's light block declares the properties; a dark block may override
+  // them, so the dark view is the light block under the dark one.
+  const local = vars(composerCss, 'light')
+  const localDark = new Map([...local, ...vars(composerCss, 'dark')])
+  const pairs: [string, string][] = [
+    ['field-fg', 'card-above'],
+    ['send-fg', 'send-bg'],
+    ['var(--dsw-alias-label-primary)', 'card-above'],
+  ]
+
+  it('keeps the handoff text and buttons at 4.5:1 in the light theme', () => {
+    expect(below(light, local, pairs)).toEqual([])
+  })
+
+  it('keeps them at 4.5:1 in the dark theme', () => {
+    expect(below(dark, localDark, pairs)).toEqual([])
+  })
+
+  // The card must not let the editor under it read through, and each
+  // button must use a pinned ink rather than the browser's default.
+  it('pins the card to the opaque panel and its buttons to its inks', () => {
+    expect(local.get('card-above')).toBe('var(--dsw-alias-bg-layer-1)')
+    expect(localDark.get('card-above')).toBe('var(--dsw-alias-bg-layer-1)')
+    const sheetText = composerCss.replace(/\/\*[\s\S]*?\*\//g, '')
+    const card = /\.cardAbove\s*\{([^}]*)\}/.exec(sheetText)
+    expect(card?.[1]).toContain('background: var(--card-above)')
+    // The first .stop match is the shared .send, .stop rule; the pin is the
+    // standalone one that gives the button its ink.
+    const stop = [...sheetText.matchAll(/\.stop\s*\{([^}]*)\}/g)]
+      .map((match) => match[1])
+      .find((body) => body.includes('color:'))
+    expect(stop).toContain('color: var(--dsw-alias-label-primary)')
+    const link = /\.link\s*\{([^}]*)\}/.exec(sheetText)
+    expect(link?.[1]).toContain('color: inherit')
+  })
+})
+
 describe('attachment colours', () => {
   // The sheet's light block declares the properties; a dark block may
   // override them, so the dark view is the light block under the dark one.

@@ -147,7 +147,7 @@ function byProvider(choices: ModelChoice[]): ProviderGroup[] {
 
 // keyCommit answers whether a key chooses the focused control. Arrow keys
 // move a radio group without choosing; Enter and Space choose.
-function keyCommit(event: ReactKeyboardEvent<HTMLInputElement>): boolean {
+export function keyCommit(event: ReactKeyboardEvent<HTMLInputElement>): boolean {
   if (event.key !== 'Enter' && event.key !== ' ') {
     return false
   }
@@ -166,6 +166,66 @@ function arrowOnRadio(target: EventTarget | null, key: string): boolean {
   return target instanceof HTMLInputElement && target.type === 'radio' && isArrowKey(key)
 }
 
+// RadioArrows is one radio group's arrow preview. A native group moves and
+// checks with the arrows, but only a click, Enter or Space chooses; the
+// preview draws the arrow's radio checked until a commit clears it or a
+// value from the gateway retires it.
+//
+// The armed flag lasts from an arrow keydown until its keyup, the order
+// Chromium uses (keydown, change, keyup); a repeat keydown arms it again,
+// and an arrow that moved nothing cannot swallow a later keyless change.
+export interface RadioArrows {
+  // preview is the value the arrows moved to, or null when the checked
+  // value is the one the gateway reports.
+  preview: string | null
+  // onKeyDown arms the flag for an arrow on this group's radio.
+  onKeyDown(event: ReactKeyboardEvent<HTMLElement>): void
+  // onKeyUp clears it, with the key that armed it.
+  onKeyUp(event: ReactKeyboardEvent<HTMLElement>): void
+  // takes reads and clears the flag for the change that follows the key.
+  takes(): boolean
+  // previewAt records the value the arrows drew checked.
+  previewAt(value: string): void
+  // reset retires the preview without choosing.
+  reset(): void
+  // forget clears an armed flag when the focus or the pointer left.
+  forget(): void
+}
+
+export function useRadioArrows(group: string): RadioArrows {
+  const armed = useRef(false)
+  const [preview, setPreview] = useState<string | null>(null)
+  const onKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLElement>) => {
+      const target = event.target
+      if (target instanceof HTMLInputElement && target.name === group && arrowOnRadio(target, event.key)) {
+        armed.current = true
+        return
+      }
+      if (event.key === 'Enter' || event.key === ' ') {
+        armed.current = false
+      }
+    },
+    [group],
+  )
+  const onKeyUp = useCallback((event: ReactKeyboardEvent<HTMLElement>) => {
+    if (isArrowKey(event.key)) {
+      armed.current = false
+    }
+  }, [])
+  const takes = useCallback(() => {
+    const moved = armed.current
+    armed.current = false
+    return moved
+  }, [])
+  const previewAt = useCallback((value: string) => setPreview(value), [])
+  const reset = useCallback(() => setPreview(null), [])
+  const forget = useCallback(() => {
+    armed.current = false
+  }, [])
+  return { preview, onKeyDown, onKeyUp, takes, previewAt, reset, forget }
+}
+
 export default function ModelPicker({ model, api, generation, onModel }: ModelPickerProps) {
   const popover = usePopover()
   const toasts = useToasts()
@@ -176,14 +236,10 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
   // pendingRef is the guard a second change reads before the render that
   // marks the controls aria-disabled has committed.
   const pendingRef = useRef(false)
-  // arrow is set by an arrow key on a radio and read by the change that
-  // follows: the group moves, the model does not change.
-  const arrow = useRef(false)
-  // previewModel and previewEffort are the radios the arrows moved to. They
-  // are shown checked, as a native group does, until a click, Enter or
-  // Space commits them or a new model arrives from the gateway.
-  const [previewModel, setPreviewModel] = useState<string | null>(null)
-  const [previewEffort, setPreviewEffort] = useState<string | null>(null)
+  // The arrows move one group without choosing it. Each group keeps its
+  // own armed flag and preview: an arrow on a model is not the effort's.
+  const modelArrows = useRadioArrows(`${panelId}-model`)
+  const effortArrows = useRadioArrows(`${panelId}-effort`)
   // openRef answers whether the panel is still open when a late answer
   // lands, without making the answer handler depend on a render.
   const openRef = useRef(popover.open)
@@ -200,9 +256,9 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
   // A model the gateway names (a frame or a route answer), or a fresh open,
   // retires an arrow preview: the checked radio follows the model again.
   useEffect(() => {
-    setPreviewModel(null)
-    setPreviewEffort(null)
-  }, [model.id, model.provider, model.reasoning_effort, popover.open])
+    modelArrows.reset()
+    effortArrows.reset()
+  }, [effortArrows.reset, model.id, model.provider, model.reasoning_effort, modelArrows.reset, popover.open])
 
   // The choices are read each time the panel opens, never cached: a sign-in
   // in the terminal can add a provider between two opens. Closing the panel
@@ -301,23 +357,15 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
 
   const onPickerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     popover.onKeyDown(event)
-    if (arrowOnRadio(event.target, event.key)) {
-      // The group moves and checks natively; only a click, Enter or Space
-      // chooses. Chromium runs its microtask checkpoint before the native
-      // change and releases the key after it, so the flag lasts until the
-      // keyup; a repeat keydown sets it again.
-      arrow.current = true
-      return
-    }
-    if (event.key === 'Enter' || event.key === ' ') {
-      arrow.current = false
-    }
+    // The group moves and checks natively; only a click, Enter or Space
+    // chooses.
+    modelArrows.onKeyDown(event)
+    effortArrows.onKeyDown(event)
   }
 
   const onPickerKeyUp = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (isArrowKey(event.key)) {
-      arrow.current = false
-    }
+    modelArrows.onKeyUp(event)
+    effortArrows.onKeyUp(event)
   }
 
   const onPickerBlur = (event: ReactFocusEvent<HTMLDivElement>) => {
@@ -328,7 +376,8 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
     if (!(next instanceof Node) || event.currentTarget.contains(next)) {
       return
     }
-    arrow.current = false
+    modelArrows.forget()
+    effortArrows.forget()
     // A focus that leaves for a real target ends the popover without asking
     // for the focus back. A null target (the focused element went away) and
     // a press on the page are the pointer handler's to close.
@@ -342,7 +391,8 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
       onKeyUp={onPickerKeyUp}
       onBlur={onPickerBlur}
       onPointerDown={() => {
-        arrow.current = false
+        modelArrows.forget()
+        effortArrows.forget()
       }}
     >
       <button
@@ -381,25 +431,24 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
                     type="radio"
                     name={`${panelId}-model`}
                     checked={
-                      previewModel !== null
-                        ? previewModel === `${choice.provider}/${choice.id}`
+                      modelArrows.preview !== null
+                        ? modelArrows.preview === `${choice.provider}/${choice.id}`
                         : choice.provider === model.provider && choice.id === model.id
                     }
                     aria-disabled={pending || undefined}
                     onChange={() => {
-                      if (arrow.current) {
-                        arrow.current = false
-                        setPreviewModel(`${choice.provider}/${choice.id}`)
+                      if (modelArrows.takes()) {
+                        modelArrows.previewAt(`${choice.provider}/${choice.id}`)
                         return
                       }
-                      setPreviewModel(null)
+                      modelArrows.reset()
                       apply(() => api.selectModel(choice.provider, choice.id), true)
                     }}
                     onClick={() => {
                       // A click chooses a radio the arrows already moved:
                       // the group is checked, so no change event follows.
-                      if (previewModel === `${choice.provider}/${choice.id}`) {
-                        setPreviewModel(null)
+                      if (modelArrows.preview === `${choice.provider}/${choice.id}`) {
+                        modelArrows.reset()
                         apply(() => api.selectModel(choice.provider, choice.id), true)
                       }
                     }}
@@ -409,10 +458,10 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
                       }
                       // Choosing what is already the model changes nothing.
                       if (choice.provider === model.provider && choice.id === model.id) {
-                        setPreviewModel(null)
+                        modelArrows.reset()
                         return
                       }
-                      setPreviewModel(null)
+                      modelArrows.reset()
                       apply(() => api.selectModel(choice.provider, choice.id), true)
                     }}
                   />
@@ -429,22 +478,23 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
                   <input
                     type="radio"
                     name={`${panelId}-effort`}
-                    checked={previewEffort !== null ? previewEffort === level : level === model.reasoning_effort}
+                    checked={
+                      effortArrows.preview !== null ? effortArrows.preview === level : level === model.reasoning_effort
+                    }
                     aria-disabled={pending || undefined}
                     onChange={() => {
-                      if (arrow.current) {
-                        arrow.current = false
-                        setPreviewEffort(level)
+                      if (effortArrows.takes()) {
+                        effortArrows.previewAt(level)
                         return
                       }
-                      setPreviewEffort(null)
+                      effortArrows.reset()
                       apply(() => api.setReasoning({ effort: level }), false)
                     }}
                     onClick={() => {
                       // A click chooses a radio the arrows already moved:
                       // the group is checked, so no change event follows.
-                      if (previewEffort === level) {
-                        setPreviewEffort(null)
+                      if (effortArrows.preview === level) {
+                        effortArrows.reset()
                         apply(() => api.setReasoning({ effort: level }), false)
                       }
                     }}
@@ -454,10 +504,10 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
                       }
                       // Choosing what is already the effort changes nothing.
                       if (level === model.reasoning_effort) {
-                        setPreviewEffort(null)
+                        effortArrows.reset()
                         return
                       }
-                      setPreviewEffort(null)
+                      effortArrows.reset()
                       apply(() => api.setReasoning({ effort: level }), false)
                     }}
                   />
