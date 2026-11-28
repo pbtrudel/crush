@@ -84,13 +84,13 @@ function objectUrls() {
 // fakeClipboard builds a ClipboardEvent the plain-text binding can read:
 // Lexical matches the event by its constructor's name, and jsdom has no
 // ClipboardEvent to construct.
-function fakeClipboard(data: Record<string, string>) {
+function fakeClipboard(data: Record<string, string>, files: File[] = []) {
   const original = (globalThis as { ClipboardEvent?: unknown }).ClipboardEvent
   const FakeClipboardEvent = class ClipboardEvent {
-    readonly clipboardData: { getData(type: string): string }
+    readonly clipboardData: { files: File[]; getData(type: string): string }
 
     constructor() {
-      this.clipboardData = { getData: (type: string) => data[type] ?? '' }
+      this.clipboardData = { files, getData: (type: string) => data[type] ?? '' }
     }
 
     preventDefault() {}
@@ -1323,6 +1323,30 @@ describe('Composer', () => {
     expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
   })
 
+  it('carries a file added in flight into the session a first send opened', async () => {
+    let finish: (sent: boolean) => void = () => undefined
+    const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => (finish = resolve)))
+    const storage = memoryStorage()
+    const view = render(<Composer {...props({ storage, sessionId: null, onSubmit })} />)
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['a'], 'sent.txt'))
+    typeText(box(), 'start here')
+    pressKey(box(), 'Enter')
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['b'], 'later.txt'))
+    await act(async () => finish(true))
+    view.rerender(<Composer {...props({ storage, sessionId: 's9', openedSession: 's9', onSubmit })} />)
+    const rail = screen.getByRole('list', { name: 'Attachments' })
+    expect(rail).toHaveTextContent('later.txt')
+    expect(rail).not.toHaveTextContent('sent.txt')
+  })
+
+  it('clears the rail when the session shown is not the one a first send opened', async () => {
+    const storage = memoryStorage()
+    const view = render(<Composer {...props({ storage, sessionId: null })} />)
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['a'], 'one.txt'))
+    view.rerender(<Composer {...props({ storage, sessionId: 's2', openedSession: 's9' })} />)
+    expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
+  })
+
   it('attaches a dropped file and a pasted one', () => {
     render(<Composer {...props()} />)
     const dropped = new File(['a'], 'dropped.go')
@@ -1354,6 +1378,32 @@ describe('Composer', () => {
     expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
   })
 
+  it('pastes the text when a clipboard carries text beside a file', async () => {
+    render(<Composer {...props()} />)
+    const clipboard = fakeClipboard({ 'text/plain': 'a\tb' }, [new File(['png'], 'shot.png', { type: 'image/png' })])
+    try {
+      expect(editorIn(box()).dispatchCommand(PASTE_COMMAND, clipboard.event)).toBe(true)
+    } finally {
+      clipboard.restore()
+    }
+    await act(async () => undefined)
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('a\tb'))
+    expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
+  })
+
+  it('attaches a paste that carries only files', async () => {
+    render(<Composer {...props()} />)
+    const clipboard = fakeClipboard({}, [new File(['png'], 'only.png', { type: 'image/png' })])
+    try {
+      expect(editorIn(box()).dispatchCommand(PASTE_COMMAND, clipboard.event)).toBe(true)
+    } finally {
+      clipboard.restore()
+    }
+    await act(async () => undefined)
+    expect(screen.getByRole('list', { name: 'Attachments' })).toHaveTextContent('only.png')
+    expect(readDraft(editorIn(box()))).toEqual(emptyDraft)
+  })
+
   it('pastes rich HTML as plain text and attaches nothing', async () => {
     render(<Composer {...props()} />)
     const clipboard = fakeClipboard({
@@ -1378,10 +1428,27 @@ describe('Composer', () => {
         <Composer {...props()} />
       </ToastContext.Provider>,
     )
-    const huge = new File([new Uint8Array(32 * 1024 * 1024)], 'huge.bin')
+    const huge = new File([new Uint8Array(6 * 1024 * 1024)], 'huge.bin')
     await userEvent.upload(screen.getByLabelText('Attach files'), huge)
-    expect(toasts.get()[0]).toMatchObject({ tone: 'info', text: 'huge.bin is over the 31 MB attachment limit.' })
+    expect(toasts.get()[0]).toMatchObject({ tone: 'info', text: 'huge.bin is over the 5 MB file limit.' })
     expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
+  })
+
+  it('says which file would take the attachments over the total', async () => {
+    const toasts = createToasts()
+    render(
+      <ToastContext.Provider value={toasts}>
+        <Composer {...props()} />
+      </ToastContext.Provider>,
+    )
+    const parts = Array.from({ length: 6 }, (_, i) => new File([new Uint8Array(5 * 1024 * 1024)], `part-${i}.bin`))
+    await userEvent.upload(screen.getByLabelText('Attach files'), parts)
+    await userEvent.upload(
+      screen.getByLabelText('Attach files'),
+      new File([new Uint8Array(Math.ceil(1.5 * 1024 * 1024))], 'extra.bin'),
+    )
+    expect(toasts.get()[0]).toMatchObject({ tone: 'info', text: 'extra.bin would take the attachments over 31 MB.' })
+    expect(screen.getByRole('list', { name: 'Attachments' })).not.toHaveTextContent('extra.bin')
   })
 
   it('still attaches files while a run is pending, since only the send is guarded', async () => {
@@ -1390,20 +1457,79 @@ describe('Composer', () => {
     expect(screen.getByRole('list', { name: 'Attachments' })).toHaveTextContent('during.txt')
   })
 
-  it('highlights the card for a file drag and keeps it through a child', () => {
+  it('counts dragenter and dragleave so a child crossing keeps the highlight', () => {
     render(<Composer {...props()} />)
     const form = screen.getByRole('form', { name: 'Composer' })
     const card = form.firstElementChild as HTMLElement
-    fireEvent.dragOver(form, { dataTransfer: { files: [], types: ['Files'] } })
+    const drag = { dataTransfer: { files: [], types: ['Files'] } }
+    // Entering the form, then the card inside it, is two enters; leaving
+    // the card for the editor is only one of the two leaves.
+    fireEvent.dragEnter(form, drag)
+    fireEvent.dragEnter(card, drag)
     expect(card).toHaveClass(styles.dropping)
-    // Moving onto the editor inside the form is not leaving the drop zone.
-    fireEvent(form, new MouseEvent('dragleave', { bubbles: true, relatedTarget: box() }))
+    fireEvent.dragLeave(card, drag)
     expect(card).toHaveClass(styles.dropping)
-    fireEvent(form, new MouseEvent('dragleave', { bubbles: true, relatedTarget: document.body }))
+    fireEvent.dragLeave(form, drag)
     expect(card).not.toHaveClass(styles.dropping)
-    fireEvent.dragOver(form, { dataTransfer: { files: [], types: ['Files'] } })
-    fireEvent.drop(form, { dataTransfer: { files: [new File(['x'], 'done.txt')], types: ['Files'] } })
+    // A drop resets the count even when no leave followed.
+    fireEvent.dragEnter(form, drag)
+    fireEvent.drop(form, drag)
     expect(card).not.toHaveClass(styles.dropping)
+    // So does a cancelled drag.
+    fireEvent.dragEnter(form, drag)
+    fireEvent.dragEnd(form, drag)
+    expect(card).not.toHaveClass(styles.dropping)
+  })
+
+  it('refuses a dropped folder and attaches the files beside it', () => {
+    const toasts = createToasts()
+    render(
+      <ToastContext.Provider value={toasts}>
+        <Composer {...props()} />
+      </ToastContext.Provider>,
+    )
+    const folder = new File([], 'docs')
+    const dropped = new File(['a'], 'keep.go')
+    const item = (file: File, directory: boolean) => ({
+      kind: 'file',
+      getAsFile: () => file,
+      webkitGetAsEntry: () => ({ isDirectory: directory, name: file.name }),
+    })
+    fireEvent.drop(screen.getByRole('form', { name: 'Composer' }), {
+      dataTransfer: { items: [item(folder, true), item(dropped, false)], files: [folder, dropped], types: ['Files'] },
+    })
+    expect(toasts.get()).toMatchObject([{ tone: 'info', text: 'docs is a folder.' }])
+    const rail = screen.getByRole('list', { name: 'Attachments' })
+    expect(rail).toHaveTextContent('keep.go')
+    expect(rail).not.toHaveTextContent('docs')
+  })
+
+  it('keeps a near-miss file drop from navigating away', () => {
+    const view = render(
+      <StrictMode>
+        <Composer {...props()} />
+      </StrictMode>,
+    )
+    const drag = (type: string, types: string[]) => {
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'dataTransfer', { value: { files: [], types } })
+      return event
+    }
+    const over = drag('dragover', ['Files'])
+    fireEvent(document.body, over)
+    expect(over.defaultPrevented).toBe(true)
+    const drop = drag('drop', ['Files'])
+    fireEvent(document.body, drop)
+    expect(drop.defaultPrevented).toBe(true)
+    const text = drag('dragover', ['text/plain'])
+    fireEvent(document.body, text)
+    expect(text.defaultPrevented).toBe(false)
+    // StrictMode's second mount must still own exactly one listener: the
+    // first cleanup removed the first one and unmount removes the last.
+    view.unmount()
+    const after = drag('dragover', ['Files'])
+    fireEvent(document.body, after)
+    expect(after.defaultPrevented).toBe(false)
   })
 
   it('creates one blob URL per image and revokes it when the file leaves', async () => {

@@ -311,6 +311,7 @@ func (g *Gateway) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var atts []message.Attachment
+	uploaded := 0
 	for _, fh := range r.MultipartForm.File["attachments"] {
 		f, err := fh.Open()
 		if err != nil {
@@ -328,8 +329,9 @@ func (g *Gateway) handlePrompt(w http.ResponseWriter, r *http.Request) {
 			MimeType: attachmentMime(data),
 			Content:  data,
 		})
+		uploaded += len(data)
 	}
-	mentioned, skipped, err := mentionAttachments(g.ws.WorkingDir(), r.MultipartForm.Value["mentions"])
+	mentioned, skipped, err := mentionAttachments(g.ws.WorkingDir(), r.MultipartForm.Value["mentions"], uploaded)
 	switch {
 	case errors.Is(err, errBadMention):
 		writeError(w, http.StatusBadRequest, "bad_mention", "a mention must name a file inside the working directory")
@@ -338,7 +340,7 @@ func (g *Gateway) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "too_many_mentions", fmt.Sprintf("at most %d files can be mentioned", maxMentions))
 		return
 	case errors.Is(err, errMentionsTooLarge):
-		writeError(w, http.StatusBadRequest, "mentions_too_large", fmt.Sprintf("the mentioned files are over the %d MiB request cap", maxPromptBytes>>20))
+		writeError(w, http.StatusBadRequest, "mentions_too_large", fmt.Sprintf("attachments and mentioned files together are over the %d MiB request cap", maxPromptBytes>>20))
 		return
 	case err != nil:
 		writeInternal(w, "read_mentions", err)

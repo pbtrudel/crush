@@ -38,8 +38,9 @@ var (
 	errBadMention = errors.New("web: mention outside the working directory")
 	// errTooManyMentions reports more than maxMentions mentions.
 	errTooManyMentions = errors.New("web: too many mentions")
-	// errMentionsTooLarge reports mentions whose files add up to more
-	// than maxPromptBytes, the multipart body cap.
+	// errMentionsTooLarge reports mentions whose files, added to the
+	// bytes the prompt already carries as uploads, add up to more than
+	// maxPromptBytes, the multipart body cap.
 	errMentionsTooLarge = errors.New("web: mentioned files exceed the form cap")
 )
 
@@ -56,15 +57,18 @@ type mentionSkip struct {
 // path relative to root. A path that leaves root, directly or through a
 // symlink, refuses the whole prompt; a missing file, a directory, a
 // special file or a file over maxMentionBytes is skipped and named in the
-// answer. Duplicates attach once, in the order first named. Files that
-// add up to more than maxPromptBytes, the multipart body cap, refuse the
-// prompt rather than send part of them.
+// answer. Duplicates attach once, in the order first named. uploaded is
+// the number of bytes the prompt already carries as attachments; the
+// files, together with uploaded, may not add up to more than
+// maxPromptBytes, the multipart body cap, so one prompt cannot hold an
+// unbounded payload in the gateway. The mention files are refused rather
+// than sent over it.
 //
 // The files are opened through an os.Root, so a path swapped for a
 // symlink after the check cannot lead the read outside the working
 // directory: the resolve below only decides between a refusal and a
 // skip.
-func mentionAttachments(root string, mentions []string) ([]message.Attachment, []mentionSkip, error) {
+func mentionAttachments(root string, mentions []string, uploaded int) ([]message.Attachment, []mentionSkip, error) {
 	if len(mentions) > maxMentions {
 		return nil, nil, errTooManyMentions
 	}
@@ -81,7 +85,7 @@ func mentionAttachments(root string, mentions []string) ([]message.Attachment, [
 	}
 	defer dir.Close()
 	seen := make(map[string]struct{}, len(mentions))
-	total := 0
+	total := uploaded
 	var out []message.Attachment
 	var skipped []mentionSkip
 	for _, mention := range mentions {

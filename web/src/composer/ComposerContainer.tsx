@@ -92,8 +92,17 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
   // view follows the selection; a success compares against it, so a send or
   // run made from the new-session view never opens its session while the
   // person is reading another one.
+  // openedSession is the session a first send just opened. The composer
+  // keeps its rail across that one switch, so a file added while the send
+  // was in flight rides into the session it was meant for. Any other
+  // selection ends it: the rail belongs to the session on screen again.
+  const [openedSession, setOpenedSession] = useState<string | null>(null)
   const view = useRef(sessionId)
   view.current = sessionId
+
+  useEffect(() => {
+    setOpenedSession((current) => (current !== null && current !== sessionId ? null : current))
+  }, [sessionId])
 
   // A session the person opened ends the reuse: the next new-session send
   // starts a session of its own.
@@ -161,6 +170,7 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
       created.current = null
       createdListed.current = false
       if (sessionId === null && view.current === null) {
+        setOpenedSession(id)
         store.selectSession(id)
       }
     },
@@ -447,6 +457,7 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
       onSubmit={onSubmit}
       onStop={onStop}
       onClearQueue={onClearQueue}
+      openedSession={openedSession}
       above={above}
       onEscape={() =>
         setAnswer((current) => (current !== null && current.session === sessionId ? null : current))

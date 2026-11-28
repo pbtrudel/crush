@@ -75,7 +75,7 @@ func TestMentionAttachmentsReadsFilesInsideTheRoot(t *testing.T) {
 		"docs",           // A directory is skipped.
 		"missing.go",     // A missing file is skipped.
 		"internal\\x.go", // A backslash is a name character on Unix: missing, skipped.
-	})
+	}, 0)
 	require.NoError(t, err)
 	require.Len(t, atts, 2)
 	require.Equal(t, "parser.go", atts[0].FileName)
@@ -101,7 +101,7 @@ func TestMentionAttachmentsAttachesAnInsideSymlink(t *testing.T) {
 	require.NoError(t, os.Symlink("real", filepath.Join(root, "linkdir")))
 	require.NoError(t, os.Symlink("real/file.txt", filepath.Join(root, "link.txt")))
 
-	atts, skipped, err := mentionAttachments(root, []string{"link.txt", "linkdir/file.txt"})
+	atts, skipped, err := mentionAttachments(root, []string{"link.txt", "linkdir/file.txt"}, 0)
 	require.NoError(t, err)
 	require.Empty(t, skipped)
 	require.Len(t, atts, 2)
@@ -118,7 +118,7 @@ func TestMentionAttachmentsSkipsAFileOverTheCap(t *testing.T) {
 	root := t.TempDir()
 	big := make([]byte, maxMentionBytes+1)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "big.bin"), big, 0o644))
-	atts, skipped, err := mentionAttachments(root, []string{"big.bin"})
+	atts, skipped, err := mentionAttachments(root, []string{"big.bin"}, 0)
 	require.NoError(t, err)
 	require.Empty(t, atts)
 	require.Equal(t, []mentionSkip{{Path: "big.bin", Reason: mentionTooLarge}}, skipped)
@@ -133,8 +133,31 @@ func TestMentionAttachmentsRefusesMoreThanTheFormCap(t *testing.T) {
 	const chunk = 3 << 20
 	root := t.TempDir()
 	mentions := mentionChunks(t, root, int(maxPromptBytes/chunk)+1, chunk)
-	_, _, err := mentionAttachments(root, mentions)
+	_, _, err := mentionAttachments(root, mentions, 0)
 	require.ErrorIs(t, err, errMentionsTooLarge)
+}
+
+// TestMentionAttachmentsCountsTheUploads pins the combined budget: the
+// bytes a prompt already carries as attachments count toward the same
+// maxPromptBytes cap as the files its mentions add, so the two together
+// cannot take the run past the request cap.
+func TestMentionAttachmentsCountsTheUploads(t *testing.T) {
+	t.Parallel()
+	const chunk = 3 << 20
+	root := t.TempDir()
+	mentions := mentionChunks(t, root, 1, chunk)
+
+	// The uploads leave one byte less than the mention needs: the pair is
+	// refused, not sent over the cap.
+	_, _, err := mentionAttachments(root, mentions, maxPromptBytes-chunk+1)
+	require.ErrorIs(t, err, errMentionsTooLarge)
+
+	// With the whole chunk left, the same mention fits.
+	atts, skipped, err := mentionAttachments(root, mentions, maxPromptBytes-chunk)
+	require.NoError(t, err)
+	require.Empty(t, skipped)
+	require.Len(t, atts, 1)
+	require.Equal(t, "chunk-0.bin", atts[0].FileName)
 }
 
 // TestReadMentionDataRefusesAFileThatGrewPastTheLimit pins the bounded
@@ -183,7 +206,7 @@ func TestMentionAttachmentsRefusesEscapes(t *testing.T) {
 		"a\x00b",
 		"",
 	} {
-		_, _, err := mentionAttachments(root, []string{m})
+		_, _, err := mentionAttachments(root, []string{m}, 0)
 		require.ErrorIs(t, err, errBadMention, "mention %q", m)
 	}
 }
@@ -194,7 +217,7 @@ func TestMentionAttachmentsCapsTheCount(t *testing.T) {
 	for i := range mentions {
 		mentions[i] = "f" + strconv.Itoa(i) + ".go"
 	}
-	_, _, err := mentionAttachments(t.TempDir(), mentions)
+	_, _, err := mentionAttachments(t.TempDir(), mentions, 0)
 	require.ErrorIs(t, err, errTooManyMentions)
 }
 

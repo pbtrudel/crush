@@ -77,6 +77,10 @@ export interface ComposerProps {
   onSubmit(submission: Submission): Promise<boolean>
   onStop(): void
   onClearQueue(): void
+  // openedSession names the session this composer's first send just opened.
+  // A switch to it from the ~new view keeps the rail, so a file added while
+  // the send was in flight rides into the session it was sent to.
+  openedSession?: string | null
   // toolbar holds the pickers (Tasks 14 to 16); above holds the cards
   // that sit over the editor (Tasks 11, 12 and 16).
   toolbar?: ReactNode
@@ -107,6 +111,34 @@ function sameDraft(a: Draft, b: Draft): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
+// droppedFiles splits one drop into the files to attach and the folders to
+// refuse. A browser lists a dropped folder as a directory-backed item, and
+// attaching the folder entry itself would send an empty file named after
+// it. A synthetic drop without items falls back to its file list.
+function droppedFiles(dataTransfer: DataTransfer): { files: File[]; folders: string[] } {
+  const items = dataTransfer.items === undefined ? [] : Array.from(dataTransfer.items)
+  if (items.length === 0) {
+    return { files: [...dataTransfer.files], folders: [] }
+  }
+  const files: File[] = []
+  const folders: string[] = []
+  for (const item of items) {
+    if (item.kind !== 'file') {
+      continue
+    }
+    const entry = item.webkitGetAsEntry?.()
+    if (entry?.isDirectory === true) {
+      folders.push(item.getAsFile()?.name ?? entry.name)
+      continue
+    }
+    const file = item.getAsFile()
+    if (file !== null) {
+      files.push(file)
+    }
+  }
+  return { files, folders }
+}
+
 export default function Composer({
   sessionId,
   status,
@@ -121,6 +153,7 @@ export default function Composer({
   onSubmit,
   onStop,
   onClearQueue,
+  openedSession,
   toolbar,
   above,
   onEscape,
@@ -132,6 +165,11 @@ export default function Composer({
   const [files, setFiles] = useState<PendingFile[]>([])
   const filesRef = useRef<PendingFile[]>([])
   const [dropping, setDropping] = useState(false)
+  // dragDepth counts the dragenter/dragleave pairs a file drag fires over
+  // the card, children included. Safari sends no usable relatedTarget on
+  // dragleave, so the depth is what tells a child crossing (never below 1)
+  // from a real exit (back to 0).
+  const dragDepth = useRef(0)
   const fileInput = useRef<HTMLInputElement>(null)
   const nextFileId = useRef(0)
 
@@ -154,27 +192,47 @@ export default function Composer({
   )
   const attachRef = useRef(attach)
   attachRef.current = attach
+  // openedSessionNow carries the container's latest answer to a send whose
+  // success lands after a render: the switch to the session it created can
+  // happen before the promise resolves.
+  const openedSessionNow = useRef(openedSession)
+  openedSessionNow.current = openedSession
 
   // The rail belongs to the session its files were picked in: a switch
   // starts the next session's rail empty, so no file of one session can
-  // ride out with another session's prompt. The thumbnails revoke their
-  // blob URLs as they leave.
+  // ride out with another session's prompt. The one exception is the switch
+  // a first send caused: the session it just opened inherits the rail, and
+  // the files added while that send was in flight stay in it. The
+  // thumbnails revoke their blob URLs as they leave.
+  const railSession = useRef(sessionId)
   useEffect(() => {
-    if (filesRef.current.length > 0) {
+    const previous = railSession.current
+    if (previous === sessionId) {
+      return
+    }
+    railSession.current = sessionId
+    const carried = previous === null && sessionId !== null && sessionId === openedSession
+    if (!carried && filesRef.current.length > 0) {
       writeFiles([])
     }
-  }, [sessionId, writeFiles])
+  }, [openedSession, sessionId, writeFiles])
 
-  // A paste that carries files attaches them; a text paste falls through
-  // to the plain-text binding, which runs at the editor priority below this
-  // one and returns true.
+  // A paste that carries only files attaches them. A clipboard that carries
+  // text beside the file (a copied image often comes with a URL or some alt
+  // text) is a text paste: the plain-text binding below pastes its text and
+  // no file is attached. It runs at the editor priority, below this one.
   useEffect(
     () =>
       editor.registerCommand(
         PASTE_COMMAND,
         (event) => {
-          const list = (event as ClipboardEvent).clipboardData?.files
+          const clipboard = (event as ClipboardEvent).clipboardData
+          const list = clipboard?.files
           if (list === undefined || list === null || list.length === 0) {
+            return false
+          }
+          const text = typeof clipboard?.getData === 'function' ? clipboard.getData('text/plain') : ''
+          if (text.trim() !== '') {
             return false
           }
           event.preventDefault()
@@ -185,6 +243,39 @@ export default function Composer({
       ),
     [editor],
   )
+
+  // A file drag that ends anywhere resets the highlight, and one that ends
+  // outside the composer would otherwise let the browser open the dropped
+  // file in the tab: the window guard prevents both defaults, so a near
+  // miss does nothing at all. The listeners live and die with this effect,
+  // so StrictMode's second mount leaves exactly one set.
+  useEffect(() => {
+    const guard = (event: globalThis.DragEvent) => {
+      if (!event.dataTransfer?.types.includes('Files')) {
+        return
+      }
+      if (event.type === 'drop') {
+        dragDepth.current = 0
+        setDropping(false)
+        if (event.defaultPrevented) {
+          return
+        }
+      }
+      event.preventDefault()
+    }
+    const end = () => {
+      dragDepth.current = 0
+      setDropping(false)
+    }
+    window.addEventListener('dragover', guard)
+    window.addEventListener('drop', guard)
+    window.addEventListener('dragend', end)
+    return () => {
+      window.removeEventListener('dragover', guard)
+      window.removeEventListener('drop', guard)
+      window.removeEventListener('dragend', end)
+    }
+  }, [])
 
   // The hook returns a new object on every render; only these members are
   // stable, and the registration effects below may depend on them alone.
@@ -355,14 +446,21 @@ export default function Composer({
         if (!sent) {
           return
         }
-        if (mounted.current && currentSession.current === target) {
+        const home = currentSession.current === target
+        // A first send's switch to the session it created is still the same
+        // rail: the files the send delivered leave it, and those added
+        // while it was in flight stay for the session they were meant for.
+        const created = currentSession.current !== null && currentSession.current === openedSessionNow.current
+        const sameRail =
+          mounted.current && (home || (target === null && created))
+        if (sameRail && sentFiles.length > 0) {
           // Clear only the files the send delivered: one added while it was
           // in flight stays in the rail, as text typed in flight stays in
           // the editor.
-          if (sentFiles.length > 0) {
-            const sentIds = new Set(sentFiles.map((entry) => entry.id))
-            writeFiles(filesRef.current.filter((entry) => !sentIds.has(entry.id)))
-          }
+          const sentIds = new Set(sentFiles.map((entry) => entry.id))
+          writeFiles(filesRef.current.filter((entry) => !sentIds.has(entry.id)))
+        }
+        if (mounted.current && home) {
           // Clear only what the send delivered: text typed while it was in
           // flight stays where it is.
           if (sameDraft(readDraft(editor), submitted)) {
@@ -418,27 +516,46 @@ export default function Composer({
   }
 
   // The form is the drop zone: a file dragged anywhere over the card
-  // highlights it. The highlight leaves only when the pointer leaves the
-  // form, not when it moves onto a child or between two of them.
+  // highlights it. The depth pairs entering and leaving each element, so
+  // moving onto a child never clears the highlight; only a drag that really
+  // leaves the composer does.
+  const onDragEnter = (event: DragEvent<HTMLFormElement>) => {
+    if (!event.dataTransfer.types.includes('Files')) {
+      return
+    }
+    event.preventDefault()
+    dragDepth.current += 1
+    setDropping(true)
+  }
   const onDragOver = (event: DragEvent<HTMLFormElement>) => {
     if (event.dataTransfer.types.includes('Files')) {
       event.preventDefault()
       setDropping(true)
     }
   }
-  const onDragLeave = (event: DragEvent<HTMLFormElement>) => {
-    const next = event.relatedTarget
-    if (next instanceof Node && event.currentTarget.contains(next)) {
-      return
+  const onDragLeave = () => {
+    dragDepth.current = Math.max(0, dragDepth.current - 1)
+    if (dragDepth.current === 0) {
+      setDropping(false)
     }
+  }
+  const endDrag = () => {
+    dragDepth.current = 0
     setDropping(false)
   }
   const onDrop = (event: DragEvent<HTMLFormElement>) => {
-    if (event.dataTransfer.files.length > 0) {
-      event.preventDefault()
-      attach([...event.dataTransfer.files])
+    endDrag()
+    const dropped = droppedFiles(event.dataTransfer)
+    if (dropped.files.length === 0 && dropped.folders.length === 0) {
+      return
     }
-    setDropping(false)
+    event.preventDefault()
+    for (const folder of dropped.folders) {
+      toasts.push('info', `${folder} is a folder.`)
+    }
+    if (dropped.files.length > 0) {
+      attach(dropped.files)
+    }
   }
 
   // Escape reaches this handler only from a descendant of the composer, so
@@ -472,8 +589,10 @@ export default function Composer({
         aria-label="Composer"
         aria-busy={busy}
         onSubmit={onFormSubmit}
+        onDragEnter={onDragEnter}
         onDragOver={onDragOver}
         onDragLeave={onDragLeave}
+        onDragEnd={endDrag}
         onDrop={onDrop}
       >
         <div className={clsx(styles.card, dropping && styles.dropping)}>

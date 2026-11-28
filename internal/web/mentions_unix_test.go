@@ -27,7 +27,7 @@ func TestMentionAttachmentsSkipsAFIFOWithoutBlocking(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		atts, skipped, err := mentionAttachments(root, []string{"pipe"})
+		atts, skipped, err := mentionAttachments(root, []string{"pipe"}, 0)
 		done <- result{atts: atts, skipped: skipped, err: err}
 	}()
 	select {

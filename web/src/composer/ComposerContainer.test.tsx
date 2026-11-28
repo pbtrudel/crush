@@ -307,6 +307,28 @@ describe('ComposerContainer', () => {
     expect((form.getAll('attachments')[0] as File).name).toBe('notes.txt')
   })
 
+  it('keeps a file added while a first send is in flight in the session it opens', async () => {
+    const storage = memoryStorage()
+    const { client, store, calls, gates } = gated(
+      { 'POST /api/sessions': new Response(JSON.stringify({ id: 's9', title: 'New Session' }), { status: 201 }) },
+      ['POST /api/sessions/s9/prompt'],
+    )
+    store.set({ selectedSessionId: null })
+    render(<Bound client={client} store={store} storage={storage} />)
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['a'], 'sent.txt'))
+    typeText(box(), 'start here')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(calls.some((call) => call.path === '/api/sessions/s9/prompt')).toBe(true))
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['b'], 'later.txt'))
+    await act(async () => {
+      gates.get('POST /api/sessions/s9/prompt')?.release()
+    })
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s9'))
+    const rail = await screen.findByRole('list', { name: 'Attachments' })
+    expect(rail).toHaveTextContent('later.txt')
+    expect(rail).not.toHaveTextContent('sent.txt')
+  })
+
   it('keeps the new-session view, the draft and the files when the first send fails', async () => {
     const storage = memoryStorage()
     const { client, store, toasts } = setup({

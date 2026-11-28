@@ -125,6 +125,20 @@ describe('composer toolbar colours', () => {
     expect(contrast(lightInk, lightSurface)).toBeGreaterThanOrEqual(4.5)
     expect(contrast(darkInk, darkSurface)).toBeGreaterThanOrEqual(4.5)
   })
+
+  // The focused card draws the brand border with a pseudo-class, so a bare
+  // .dropping rule would lose to it while the editor has the focus the drop
+  // is about to leave. The drop state is the compound .card.dropping and
+  // comes after the focused rule.
+  it('lets the drop state outrank the focused card', () => {
+    const sheetText = composerCss.replace(/\/\*[\s\S]*?\*\//g, '')
+    const focused = sheetText.indexOf('.card:focus-within')
+    const dropping = sheetText.indexOf('.card.dropping')
+    expect(focused).toBeGreaterThanOrEqual(0)
+    expect(dropping).toBeGreaterThan(focused)
+    const rule = /\.card\.dropping\s*\{([^}]*)\}/.exec(sheetText)
+    expect(rule?.[1]).toContain('border-color: var(--drop-border)')
+  })
 })
 
 describe('trigger menu colours', () => {

@@ -2,6 +2,10 @@
 // request cap with room for the text and the multipart overhead.
 export const maxAttachmentBytes = 31 * 1024 * 1024
 
+// maxAttachmentFileBytes is the largest single file, matching the TUI's
+// MaxAttachmentSize (5 MB).
+export const maxAttachmentFileBytes = 5 * 1024 * 1024
+
 // maxAttachments bounds one prompt's files.
 export const maxAttachments = 20
 
@@ -13,7 +17,7 @@ export interface PendingFile {
 // Refusal names a file that did not fit, and which cap it hit.
 export interface Refusal {
   name: string
-  reason: 'size' | 'count'
+  reason: 'file-size' | 'total-size' | 'count'
 }
 
 function sameFile(a: File, b: File): boolean {
@@ -22,7 +26,9 @@ function sameFile(a: File, b: File): boolean {
 
 // addFiles appends the incoming files that fit, in order, and names the
 // ones it refused. A file already attached is skipped silently: dropping
-// the same screenshot twice attaches it once.
+// the same screenshot twice attaches it once. The count cap is checked
+// first, then the file's own cap, then the total: a file that is too big by
+// itself says so, and one that only fails on top of the others says that.
 export function addFiles(
   current: readonly PendingFile[],
   incoming: readonly File[],
@@ -39,8 +45,12 @@ export function addFiles(
       refused.push({ name: file.name, reason: 'count' })
       continue
     }
+    if (file.size > maxAttachmentFileBytes) {
+      refused.push({ name: file.name, reason: 'file-size' })
+      continue
+    }
     if (total + file.size > maxAttachmentBytes) {
-      refused.push({ name: file.name, reason: 'size' })
+      refused.push({ name: file.name, reason: 'total-size' })
       continue
     }
     next.push({ id: makeId(), file })
@@ -51,9 +61,13 @@ export function addFiles(
 
 // refusalText is the toast for a refused file.
 export function refusalText(refusal: Refusal): string {
-  return refusal.reason === 'size'
-    ? `${refusal.name} is over the 31 MB attachment limit.`
-    : `${refusal.name} was not attached: at most 20 files go with one prompt.`
+  if (refusal.reason === 'file-size') {
+    return `${refusal.name} is over the 5 MB file limit.`
+  }
+  if (refusal.reason === 'total-size') {
+    return `${refusal.name} would take the attachments over 31 MB.`
+  }
+  return `${refusal.name} was not attached: at most 20 files go with one prompt.`
 }
 
 export function formatBytes(bytes: number): string {

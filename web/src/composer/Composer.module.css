@@ -61,8 +61,10 @@
 }
 
 /* A file dragged over the composer: the state is the class alone, so no
- * inline style ever reaches the card. */
-.dropping {
+ * inline style ever reaches the card. The compound selector outranks the
+ * focused card's brand border, so the pinned drop colour shows while the
+ * editor has the focus the drop is about to leave. */
+.card.dropping {
   border-style: dashed;
   border-color: var(--drop-border);
 }
