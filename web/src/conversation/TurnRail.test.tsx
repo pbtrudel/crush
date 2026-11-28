@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import TurnRail from './TurnRail'
+import railCss from './TurnRail.module.css?raw'
 
 const marks = [
   { row: 0, turn: 1, preview: 'Port the parser' },
@@ -28,5 +29,11 @@ describe('TurnRail', () => {
   it('draws nothing for a single turn', () => {
     const { container } = render(<TurnRail marks={marks.slice(0, 1)} active={1} onJump={vi.fn()} />)
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it('gives each mark a 24px target and a focus ring apart from the active line', () => {
+    expect(railCss).toMatch(/\.mark\s*\{[^}]*height:\s*24px/)
+    expect(railCss).toMatch(/\.mark:focus-visible\s*\{[^}]*outline:\s*2px solid/)
+    expect(railCss).not.toMatch(/\.mark:focus-visible\s*\{[^}]*outline:\s*none/)
   })
 })

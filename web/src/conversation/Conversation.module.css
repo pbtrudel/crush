@@ -56,6 +56,13 @@
   padding: 4px 12px;
 }
 
+/* The rail sits 12px from the edge of the body and is 28px wide; the rows
+   beside it keep a 4px gap past that, so a mark never covers a line or
+   takes a click meant for the message. */
+.rowPadded {
+  padding-left: 44px;
+}
+
 .edge {
   display: flex;
   flex-direction: column;

@@ -134,6 +134,38 @@ describe('MessageView', () => {
     expect(screen.queryByRole('note')).toBeNull()
   })
 
+  it('tells the log when the reader opens a sub-agent report', async () => {
+    const onReaderExpand = vi.fn()
+    render(
+      <ToolEnvironmentProvider onReaderExpand={onReaderExpand}>
+        <MessageView
+          message={message([
+            { type: 'sub_agent_report', data: { label: 'agent', output: 'The parser has two files.' } },
+          ])}
+          results={noResults}
+          turnActive={false}
+        />
+      </ToolEnvironmentProvider>,
+    )
+    await userEvent.click(screen.getByText('agent'))
+    expect(onReaderExpand).toHaveBeenCalledOnce()
+  })
+
+  it('tells the log when the reader opens the error details', async () => {
+    const onReaderExpand = vi.fn()
+    render(
+      <ToolEnvironmentProvider onReaderExpand={onReaderExpand}>
+        <MessageView
+          message={message([text('Partial'), finish('error', { details: 'stack trace' })])}
+          results={noResults}
+          turnActive={false}
+        />
+      </ToolEnvironmentProvider>,
+    )
+    await userEvent.click(screen.getByText('Details'))
+    expect(onReaderExpand).toHaveBeenCalledOnce()
+  })
+
   it('copies the text of a finished reply', async () => {
     const writeText = vi.fn(async () => undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })

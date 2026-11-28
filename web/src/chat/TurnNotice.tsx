@@ -1,5 +1,7 @@
 import { clsx } from 'clsx'
+import { useContext } from 'react'
 
+import { ToolEnvironmentContext } from '../tools/environment'
 import type { FinishPart } from './parts'
 import styles from './MessageView.module.css'
 
@@ -19,6 +21,7 @@ export function noticeFor(finish: FinishPart | null): string | null {
 // TurnNotice ends a turn that did not end normally, with the provider's
 // own message when it gave one.
 export default function TurnNotice({ finish }: { finish: FinishPart | null }) {
+  const { readerExpand } = useContext(ToolEnvironmentContext)
   const text = noticeFor(finish)
   if (finish === null || text === null) {
     return null
@@ -28,7 +31,7 @@ export default function TurnNotice({ finish }: { finish: FinishPart | null }) {
       {finish.message === '' ? text : `${text} ${finish.message}`}
       {finish.details !== '' ? (
         <details className={styles.noticeDetails}>
-          <summary>Details</summary>
+          <summary onClick={readerExpand}>Details</summary>
           <pre>{finish.details}</pre>
         </details>
       ) : null}

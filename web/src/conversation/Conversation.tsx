@@ -1,4 +1,5 @@
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual'
+import { clsx } from 'clsx'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { SessionStatus } from '../api/wire'
@@ -209,22 +210,56 @@ function Log({
 
   // A reader expansion unpins the log before its content grows, so the
   // observer and the layout effect leave the view where the reader is.
+  // A short log, or a growth that still fits the view, is at its end all
+  // the same: the next frame re-pins it, so the button does not strand
+  // the reader away from the live edge.
   useEffect(() => {
     if (followHold === undefined) {
       return
     }
-    return followHold.subscribe(() => {
+    let frame: number | undefined
+    const unsubscribe = followHold.subscribe(() => {
       pinned.current = false
       setAway(true)
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame)
+      }
+      frame = requestAnimationFrame(() => {
+        frame = undefined
+        const element = log.current
+        if (element === null || !isAtEnd(element)) {
+          return
+        }
+        pinned.current = true
+        setAway(false)
+        element.scrollTop = element.scrollHeight
+      })
     })
+    return () => {
+      unsubscribe()
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame)
+      }
+    }
   }, [followHold])
 
   const marks = useMemo(() => turnMarks(drawn), [drawn])
+  // The rail needs a gutter of its own, so the rows make room for it
+  // whenever it draws.
+  const railed = marks.length >= 2
   const [activeTurn, setActiveTurn] = useState<number | null>(null)
+  // jumped is the turn the reader picked on the rail. A jump the browser
+  // caps at the end cannot move the view, so the picked mark stays current
+  // until the reader scrolls somewhere else.
+  const jumped = useRef<number | null>(null)
+  const jumpTop = useRef<number | null>(null)
   // activeFor answers the turn whose row starts at or above the top of the
   // view. Row 0 is the history edge, so a mark's row is one further down.
   const activeFor = useCallback(
     (scrollTop: number) => {
+      if (jumped.current !== null) {
+        return jumped.current
+      }
       let current: number | null = null
       for (const mark of marks) {
         const start = virtualizer.measurementsCache[mark.row + 1]?.start
@@ -245,9 +280,13 @@ function Log({
       if (element === null || start === undefined) {
         return
       }
+      jumped.current = mark.turn
       pinned.current = false
       setAway(true)
       element.scrollTop = start
+      // The browser may cap the jump at the end; comparing against what it
+      // actually applied tells the jump's own scroll from the reader's.
+      jumpTop.current = element.scrollTop
       setActiveTurn(mark.turn)
     },
     [virtualizer],
@@ -259,6 +298,11 @@ function Log({
       return
     }
     const atEnd = isAtEnd(element)
+    // A scroll that leaves the jumped position is the reader's; the jump's
+    // own scroll event lands on the top it set and keeps its mark.
+    if (jumped.current !== null && element.scrollTop !== jumpTop.current) {
+      jumped.current = null
+    }
     pinned.current = atEnd
     setAway(!atEnd)
     setActiveTurn(activeFor(element.scrollTop))
@@ -294,6 +338,8 @@ function Log({
     // The button goes away once the view is back at the end; take the
     // focus first, so it lands on the log instead of the body.
     element.focus({ preventScroll: true })
+    jumped.current = null
+    jumpTop.current = null
     pinned.current = true
     setAway(false)
     element.scrollTop = element.scrollHeight
@@ -332,7 +378,7 @@ function Log({
                   ref={virtualizer.measureElement}
                   data-index={item.index}
                   data-key={item.key}
-                  className={styles.row}
+                  className={clsx(styles.row, railed && styles.rowPadded)}
                   style={{ transform: `translateY(${item.start}px)` }}
                 >
                   {message === undefined ? (

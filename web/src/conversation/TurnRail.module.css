@@ -5,7 +5,9 @@
  * web/THIRD_PARTY_NOTICES.md). Changed: the marks are a static list
  * instead of a virtualized absolute ladder, the measured preview card is
  * replaced by the button's title, and the unloaded and busy mark states
- * are gone with the outline they belonged to.
+ * are gone with the outline they belonged to. The targets are 24 px
+ * tall for a pointer, and the focus ring draws inside the rail, apart
+ * from the active mark.
  */
 .rail {
   position: absolute;
@@ -38,7 +40,7 @@
   position: relative;
   display: block;
   width: 100%;
-  height: 10px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: 8px;
@@ -71,7 +73,8 @@
 }
 
 .mark:focus-visible {
-  outline: none;
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
 }
 
 .mark:focus-visible::before {

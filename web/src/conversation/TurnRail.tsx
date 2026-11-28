@@ -1,4 +1,5 @@
 import { clsx } from 'clsx'
+import { memo } from 'react'
 
 import type { TurnMark } from './turns'
 import styles from './TurnRail.module.css'
@@ -13,7 +14,7 @@ export interface TurnRailProps {
 // button named by its turn and prompt, so the rail is a keyboard way
 // through a long session too; the prompt's first line is its title, so a
 // pointer hover shows it without a positioned popover.
-export default function TurnRail({ marks, active, onJump }: TurnRailProps) {
+function TurnRail({ marks, active, onJump }: TurnRailProps) {
   if (marks.length < 2) {
     return null
   }
@@ -36,3 +37,7 @@ export default function TurnRail({ marks, active, onJump }: TurnRailProps) {
     </nav>
   )
 }
+
+// The marks change only when the loaded log does, and the jump callback is
+// stable; a streamed token re-renders the log, not the rail.
+export default memo(TurnRail)

@@ -214,6 +214,36 @@ test('shows every tool view, a nested subagent call and an interrupted call', as
   await expect(log(page).getByRole('note').filter({ hasText: 'Canceled.' })).toBeVisible()
 })
 
+test('keeps a last-message tool row still when opened, and jumps from the rail', async ({
+  page,
+  chatApp,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto(chatApp.launchUrl)
+  await openSession(page, 'Render the chat')
+
+  // The last message is the canceled turn: its bash row sits at the log's
+  // end, where the reader opens it.
+  const lastBash = log(page).locator('[data-testid="tool-call"][data-tool="bash"]').last()
+  const header = lastBash.getByRole('button').first()
+  await expect(header).toBeVisible()
+  const before = await header.boundingBox()
+  await header.click()
+  // Its body mounts below the header, and the view stays where it was.
+  await expect(lastBash).toContainText('sleep 600')
+  await expect(page.getByRole('button', { name: 'Back to bottom' })).toBeVisible()
+  const after = await header.boundingBox()
+  expect(
+    Math.abs((after?.y ?? 0) - (before?.y ?? 0)),
+    'the log followed the reader expansion',
+  ).toBeLessThan(2)
+
+  // The rail reaches every loaded turn: the first one is far above the end.
+  const rail = page.getByRole('navigation', { name: 'Turns' })
+  await rail.getByRole('button', { name: 'Turn 1: Show me everything' }).click()
+  await expect(log(page).getByText('Show me everything', { exact: true })).toBeInViewport()
+})
+
 test('keeps subagent sessions out of the sidebar', async ({ page, chatApp }) => {
   await page.goto(chatApp.launchUrl)
   const sessions = page.getByRole('navigation', { name: 'Sessions' })

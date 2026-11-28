@@ -8,6 +8,7 @@ import type { WireMessage } from '../store/app'
 import { scrollState, stubLayout } from '../test/layout'
 import { ToolEnvironmentProvider } from '../tools/environment'
 import Conversation, { type ConversationProps } from './Conversation'
+import conversationStyles from './Conversation.module.css'
 import { createFollowHold } from './followHold'
 
 function entry(id: string, value: string, role = 'assistant'): WireMessage {
@@ -582,5 +583,91 @@ describe('Conversation', () => {
     // row starts one estimated row down.
     expect(log.scrollTop).toBeLessThan(4400)
     expect(screen.getByRole('button', { name: 'Back to bottom' })).toBeInTheDocument()
+  })
+
+  it('pads every row beside the rail once two turns are loaded', () => {
+    const many = [
+      entry('u1', 'first ask', 'user'),
+      entry('a1', 'one'),
+      entry('u2', 'second ask', 'user'),
+      entry('a2', 'two'),
+    ]
+    const rows = (): HTMLElement[] => [
+      ...screen.getByTestId('conversation-log').querySelectorAll<HTMLElement>('[data-index]'),
+    ]
+    const { unmount } = render(<Conversation {...props({ messages: many })} />)
+    expect(rows().length).toBeGreaterThan(0)
+    expect(rows().every((row) => row.classList.contains(conversationStyles.rowPadded))).toBe(true)
+
+    unmount()
+    render(<Conversation {...props({ messages })} />)
+    expect(rows().length).toBeGreaterThan(0)
+    expect(rows().some((row) => row.classList.contains(conversationStyles.rowPadded))).toBe(false)
+  })
+
+  it('re-pins when an opened row still leaves the log at its end', async () => {
+    vi.useFakeTimers()
+    const hold = createFollowHold()
+    const withCall: WireMessage = {
+      ...entry('m2', 'running it'),
+      parts: [
+        { type: 'text', data: { text: 'running it' } },
+        { type: 'tool_call', data: { id: 'tc-1', name: 'bash', input: '{"command":"ls"}', finished: true } },
+      ],
+    }
+    render(
+      <ToolEnvironmentProvider onReaderExpand={hold.hold}>
+        <Conversation {...props({ messages: [messages[0], withCall], followHold: hold })} />
+      </ToolEnvironmentProvider>,
+    )
+    const log = screen.getByTestId('conversation-log')
+    // A short log: the opened row grows, but the view is still at its end.
+    scrollState(log, { scrollTop: 0, scrollHeight: 500, clientHeight: 600 })
+    fireEvent.scroll(log)
+    fireEvent.click(screen.getByRole('button', { name: /Bash/ }))
+    expect(screen.getByRole('button', { name: 'Back to bottom' })).toBeInTheDocument()
+    act(() => {
+      vi.advanceTimersToNextFrame()
+    })
+    expect(screen.queryByRole('button', { name: 'Back to bottom' })).toBeNull()
+
+    // Pinned again: the next growth of the reply is followed to its end.
+    ;(log as { scrollHeight: number }).scrollHeight = 900
+    const text = screen.getByText('running it')
+    await act(async () => {
+      text.textContent = 'running it, and more'
+      await Promise.resolve()
+    })
+    expect(log.scrollTop).toBe(900)
+  })
+
+  it('keeps the picked turn current when the browser caps the jump at the end', async () => {
+    const many = [
+      entry('u1', 'first ask', 'user'),
+      entry('a1', 'one'),
+      entry('u2', 'second ask', 'user'),
+      entry('a2', 'two'),
+    ]
+    render(<Conversation {...props({ messages: many })} />)
+    const log = screen.getByTestId('conversation-log')
+    // The log cannot scroll: the browser keeps its top at the end.
+    let top = 0
+    Object.defineProperty(log, 'scrollTop', {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = Math.min(value, 0)
+      },
+    })
+    Object.defineProperty(log, 'scrollHeight', { configurable: true, writable: true, value: 300 })
+    Object.defineProperty(log, 'clientHeight', { configurable: true, value: 600 })
+    fireEvent.scroll(log)
+    await userEvent.click(screen.getByRole('button', { name: 'Turn 1: first ask' }))
+    // The browser sends the jump's own scroll event after capping the top.
+    fireEvent.scroll(log)
+    expect(screen.getByRole('button', { name: 'Turn 1: first ask' })).toHaveAttribute(
+      'aria-current',
+      'true',
+    )
   })
 })
