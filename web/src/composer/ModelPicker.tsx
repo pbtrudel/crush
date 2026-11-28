@@ -155,14 +155,15 @@ function keyCommit(event: ReactKeyboardEvent<HTMLInputElement>): boolean {
   return true
 }
 
+// isArrowKey names the four keys a native radio group walks with.
+function isArrowKey(key: string): boolean {
+  return key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight'
+}
+
 // arrowOnRadio reports an arrow key aimed at a radio, the one navigation a
 // native radio group makes without choosing.
 function arrowOnRadio(target: EventTarget | null, key: string): boolean {
-  return (
-    target instanceof HTMLInputElement &&
-    target.type === 'radio' &&
-    (key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight')
-  )
+  return target instanceof HTMLInputElement && target.type === 'radio' && isArrowKey(key)
 }
 
 export default function ModelPicker({ model, api, generation, onModel }: ModelPickerProps) {
@@ -302,12 +303,10 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
     popover.onKeyDown(event)
     if (arrowOnRadio(event.target, event.key)) {
       // The group moves and checks natively; only a click, Enter or Space
-      // chooses. The flag covers this keydown's own change only, so an
-      // arrow that moved nothing cannot swallow a later click.
+      // chooses. Chromium runs its microtask checkpoint before the native
+      // change and releases the key after it, so the flag lasts until the
+      // keyup; a repeat keydown sets it again.
       arrow.current = true
-      queueMicrotask(() => {
-        arrow.current = false
-      })
       return
     }
     if (event.key === 'Enter' || event.key === ' ') {
@@ -315,11 +314,21 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
     }
   }
 
+  const onPickerKeyUp = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (isArrowKey(event.key)) {
+      arrow.current = false
+    }
+  }
+
   const onPickerBlur = (event: ReactFocusEvent<HTMLDivElement>) => {
     const next = event.relatedTarget
+    // An arrow moving inside the group blurs one radio for another before
+    // its change arrives; only a focus that leaves the picker retires the
+    // flag.
     if (!(next instanceof Node) || event.currentTarget.contains(next)) {
       return
     }
+    arrow.current = false
     // A focus that leaves for a real target ends the popover without asking
     // for the focus back. A null target (the focused element went away) and
     // a press on the page are the pointer handler's to close.
@@ -330,6 +339,7 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
     <div
       className={styles.picker}
       onKeyDown={onPickerKeyDown}
+      onKeyUp={onPickerKeyUp}
       onBlur={onPickerBlur}
       onPointerDown={() => {
         arrow.current = false

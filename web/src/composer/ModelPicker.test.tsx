@@ -437,6 +437,24 @@ describe('ModelPicker', () => {
     expect(calls.setReasoning).toHaveBeenCalledWith({ effort: 'high' })
   })
 
+  // Chromium runs its microtask checkpoint before the keydown's default
+  // action dispatches the radio change, and the keyup comes after it.
+  it('ignores the radio change Chromium dispatches before the arrow keyup', async () => {
+    const calls = api()
+    render(<ModelPicker generation={noFrames} model={model} api={calls} onModel={vi.fn()} />)
+    await userEvent.click(trigger())
+    const one = await screen.findByRole('radio', { name: 'Model One' })
+    const two = screen.getByRole('radio', { name: 'Model Two' })
+    expect(one).toHaveFocus()
+    fireEvent.keyDown(one, { key: 'ArrowDown' })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    fireEvent.click(two)
+    fireEvent.keyUp(two, { key: 'ArrowDown' })
+    expect(calls.selectModel).not.toHaveBeenCalled()
+  })
+
   it('keeps providers that share a name apart by their id', async () => {
     const shared: ModelChoice[] = [
       { ...choices[0], provider: 'p1', provider_name: 'Shared' },

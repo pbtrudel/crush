@@ -55,11 +55,11 @@ export interface AppState {
   // session's lifetime: an entry deleted and opened again gets a value no
   // ticket handed out before the delete can name.
   generation: number
-  // modelGeneration counts the model_changed frames the tab has applied,
-  // and only those: a select or reasoning route captures it when its
-  // request starts and drops its answer if a later frame has written a
-  // newer model meanwhile. A route answer is the change itself, so
-  // applyModel never bumps it.
+  // modelGeneration counts the model writes the gateway pushed: every
+  // model_changed frame and every bootstrap, which re-reads the model. A
+  // select or reasoning route captures it when its request starts and drops
+  // its answer if one of those writes landed meanwhile. A route answer is
+  // the change itself, so applyModel never bumps it.
   modelGeneration: number
   // watchedChildren are the subagent sessions an open tool row follows.
   // They are subscribed after the live sessions and never get a row.
