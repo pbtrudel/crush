@@ -54,6 +54,14 @@ if (typeof Element.prototype.scrollTo !== 'function') {
   } as Element['scrollTo']
 }
 
+// jsdom gives a Range no geometry, and Lexical measures the caret it
+// restores after an undo or a recall to scroll it into view. A zero rect
+// makes that a no-op.
+if (typeof Range.prototype.getBoundingClientRect !== 'function') {
+  Range.prototype.getBoundingClientRect = () =>
+    ({ x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }) as DOMRect
+}
+
 beforeEach(() => {
   resetMediaQueries()
 })

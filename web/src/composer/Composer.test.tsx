@@ -1,10 +1,12 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { $getSelection, $isRangeSelection } from 'lexical'
+import { $getRoot, $getSelection, $isRangeSelection, UNDO_COMMAND } from 'lexical'
+import { StrictMode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { memoryStorage } from '../app/storage'
 import { emptyDraft, textDraft } from './draft'
+import { extrasMarker } from './editor/extras'
 import { readDraft } from './editor/editor'
 import { loadDraft, saveDraft } from './drafts'
 import Composer, { type ComposerProps } from './Composer'
@@ -201,5 +203,110 @@ describe('Composer', () => {
     expect(queue).toHaveTextContent('then the docs')
     await userEvent.click(screen.getByRole('button', { name: 'Clear queue' }))
     expect(onClearQueue).toHaveBeenCalled()
+  })
+
+  it('recalls the previous prompts with ArrowUp at the start', () => {
+    render(<Composer {...props({ history: ['third', 'second'] })} />)
+    typeText(box(), 'mine')
+    // The caret is at the end; ArrowUp there is a normal caret move.
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('mine'))
+    act(() => editorIn(box()).update(() => $getRoot().selectStart(), { discrete: true }))
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('third'))
+    act(() => editorIn(box()).update(() => $getRoot().selectEnd(), { discrete: true }))
+    pressKey(box(), 'ArrowDown')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('mine'))
+  })
+
+  it('makes a recalled prompt the draft once it is edited', () => {
+    render(<Composer {...props({ history: ['third', 'second'] })} />)
+    pressKey(box(), 'ArrowUp')
+    typeText(box(), ' again')
+    act(() => editorIn(box()).update(() => $getRoot().selectEnd(), { discrete: true }))
+    pressKey(box(), 'ArrowDown')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('third again'))
+  })
+
+  it('loads the undo history lazily, and undo then works', async () => {
+    render(<Composer {...props()} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), 'oops')
+    await act(async () => {
+      editorIn(box()).dispatchCommand(UNDO_COMMAND, undefined)
+    })
+    expect(readDraft(editorIn(box())).parts).toEqual([])
+  })
+
+  it('keeps the undo history across renders and a streamed delta', async () => {
+    const storage = memoryStorage()
+    const onSubmit = vi.fn(async () => true)
+    const view = render(<Composer {...props({ storage, history: ['one'] })} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), 'first')
+    // A streamed delta re-renders the composer with a new history array and
+    // a new status; the history chunk must stay registered once.
+    view.rerender(<Composer {...props({ storage, history: ['one'], status: 'running', onSubmit })} />)
+    view.rerender(<Composer {...props({ storage, history: ['newest', 'one'], status: 'idle', onSubmit })} />)
+    await act(async () => {
+      editorIn(box()).dispatchCommand(UNDO_COMMAND, undefined)
+    })
+    expect(readDraft(editorIn(box())).parts).toEqual([])
+  })
+
+  it('registers the undo history once under StrictMode', async () => {
+    render(
+      <StrictMode>
+        <Composer {...props()} />
+      </StrictMode>,
+    )
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), 'oops')
+    await act(async () => {
+      editorIn(box()).dispatchCommand(UNDO_COMMAND, undefined)
+    })
+    expect(readDraft(editorIn(box())).parts).toEqual([])
+  })
+
+  it('starts the recall walk over in another session', () => {
+    const storage = memoryStorage()
+    const view = render(<Composer {...props({ storage, sessionId: 's1', history: ['from one'] })} />)
+    typeText(box(), 'mine')
+    act(() => editorIn(box()).update(() => $getRoot().selectStart(), { discrete: true }))
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('from one'))
+    view.rerender(<Composer {...props({ storage, sessionId: 's2', history: ['from two'] })} />)
+    act(() => editorIn(box()).update(() => $getRoot().selectStart(), { discrete: true }))
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('from two'))
+    // Walking forward lands on the new session's own empty draft, never the
+    // one stashed in the session left behind.
+    act(() => editorIn(box()).update(() => $getRoot().selectEnd(), { discrete: true }))
+    pressKey(box(), 'ArrowDown')
+    expect(readDraft(editorIn(box())).parts).toEqual([])
+  })
+
+  it('undoes the first edit made after a session switch', async () => {
+    const storage = memoryStorage()
+    const view = render(<Composer {...props({ storage, sessionId: 's1' })} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    view.rerender(<Composer {...props({ storage, sessionId: 's2' })} />)
+    typeText(box(), 'second session edit')
+    await act(async () => {
+      editorIn(box()).dispatchCommand(UNDO_COMMAND, undefined)
+    })
+    expect(readDraft(editorIn(box())).parts).toEqual([])
+  })
+
+  it('does not undo into another session', async () => {
+    const storage = memoryStorage()
+    const view = render(<Composer {...props({ storage, sessionId: 's1' })} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), 'from one')
+    view.rerender(<Composer {...props({ storage, sessionId: 's2' })} />)
+    await act(async () => {
+      editorIn(box()).dispatchCommand(UNDO_COMMAND, undefined)
+    })
+    expect(readDraft(editorIn(box())).parts).toEqual([])
   })
 })

@@ -8,6 +8,7 @@ import { createComposerApi } from './api'
 import Composer, { type Submission } from './Composer'
 import { draftMentions, draftText } from './draft'
 import { pruneDrafts } from './drafts'
+import { createRecallSelector } from './recall'
 
 export interface ComposerContainerProps {
   sessionId: string | null
@@ -31,6 +32,13 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
   )
   const agentReady = useStore(store, (state) => state.bootstrap?.model.agent_ready ?? false)
   const sessions = useStore(store, (state) => state.sessions)
+  // The recall list is the session's user messages, memoised on the
+  // prompts alone: a streamed assistant delta makes a new message array
+  // but not a new list, so the composer does not re-render for it.
+  const selectHistory = useMemo(() => createRecallSelector(), [])
+  const history = useStore(store, (state) =>
+    selectHistory(sessionId === null ? undefined : state.sessionData[sessionId]?.messages),
+  )
   // created is the session a first send had to make. A retry after a
   // refused prompt sends to that same session instead of leaving an empty
   // one behind for every attempt; a success clears it.
@@ -142,6 +150,7 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
       queued={queued}
       agentReady={agentReady}
       storage={storage}
+      history={history}
       onSubmit={onSubmit}
       onStop={onStop}
       onClearQueue={onClearQueue}

@@ -40,6 +40,7 @@ if (total > budgetBytes) {
 const lazyMarkers = [
   { name: 'Shiki', text: 'ShikiError' },
   { name: 'KaTeX', text: 'KaTeX parse error' },
+  { name: 'Composer extras', text: 'crush-lazy:composer-extras' },
 ]
 const assets = readdirSync(join(dist, 'assets')).filter((name) => name.endsWith('.js'))
 const firstPaint = new Set(sources.map((source) => source.replace(/^\//, '')))

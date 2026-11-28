@@ -1,16 +1,20 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { $getRoot } from 'lexical'
+import { Profiler } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ApiClient } from '../api/http'
-import type { Bootstrap, ParsedFrame } from '../api/wire'
+import type { Bootstrap, ParsedFrame, WireMessage } from '../api/wire'
 import { memoryStorage } from '../app/storage'
 import { ToastContext, createToasts } from '../app/toasts'
 import { createAppStore } from '../store/app'
 import { useStore } from '../store/store'
 import ComposerContainer from './ComposerContainer'
 import { emptyDraft, textDraft } from './draft'
+import { extrasMarker } from './editor/extras'
+import { readDraft } from './editor/editor'
 import { loadDraft, saveDraft } from './drafts'
-import { pressKey, typeText } from './testing'
+import { editorIn, pressKey, typeText } from './testing'
 
 const bootstrap = {
   version: 't',
@@ -94,6 +98,47 @@ function deletedFrame(id: string): ParsedFrame {
 
 function box(): HTMLElement {
   return screen.getByRole('textbox', { name: 'Message' })
+}
+
+function wireMessage(role: 'user' | 'assistant', id: string, text: string, sessionId = 's1'): WireMessage {
+  return {
+    id,
+    role,
+    session_id: sessionId,
+    parts: [{ type: 'text', data: { text } }],
+    created_at: 1,
+    updated_at: 1,
+  }
+}
+
+// snapshotFrame opens a session's page, which is what lets message frames
+// reach it.
+function snapshotFrame(sessionId: string, messages: WireMessage[]): ParsedFrame {
+  return {
+    seq: 1,
+    type: 'session_snapshot',
+    sessionId,
+    payload: {
+      session_id: sessionId,
+      session: {
+        id: sessionId,
+        parent_session_id: '',
+        title: sessionId,
+        message_count: messages.length,
+        updated_at: 1,
+        status: 'idle',
+      },
+      messages,
+      has_more: false,
+      files: [],
+      busy: false,
+      queued: [],
+    },
+  }
+}
+
+function messageFrame(type: 'created' | 'updated', message: WireMessage): ParsedFrame {
+  return { seq: 2, type: 'message', sessionId: message.session_id, payload: { type, payload: message } }
 }
 
 // Bound follows the store's selection the way the shell does: the composer
@@ -390,5 +435,70 @@ describe('ComposerContainer', () => {
       'POST /api/sessions/s1/cancel',
       'DELETE /api/sessions/s1/queue',
     ])
+  })
+
+  it('recalls the prompts of the session the log holds', () => {
+    const { client, store } = setup()
+    store.applyFrame(
+      snapshotFrame('s1', [
+        wireMessage('user', 'm1', 'first prompt'),
+        wireMessage('assistant', 'm2', 'a reply'),
+        wireMessage('user', 'm3', 'second prompt'),
+      ]),
+    )
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    typeText(box(), 'a draft')
+    act(() => editorIn(box()).update(() => $getRoot().selectStart(), { discrete: true }))
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('second prompt'))
+    act(() => editorIn(box()).update(() => $getRoot().selectStart(), { discrete: true }))
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('first prompt'))
+    act(() => editorIn(box()).update(() => $getRoot().selectEnd(), { discrete: true }))
+    pressKey(box(), 'ArrowDown')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('second prompt'))
+    pressKey(box(), 'ArrowDown')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('a draft'))
+  })
+
+  it('does not re-render the composer for a streamed assistant delta', async () => {
+    const { client, store } = setup()
+    const prompt = wireMessage('user', 'm1', 'first prompt')
+    const reply = wireMessage('assistant', 'm2', 'a rep')
+    store.applyFrame(snapshotFrame('s1', [prompt, reply]))
+    const commits: string[] = []
+    render(
+      <Profiler id="composer" onRender={() => commits.push('commit')}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />
+      </Profiler>,
+    )
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    commits.length = 0
+    // A token lands on the assistant message: a new message object and a new
+    // messages array, but the user's prompts did not change.
+    act(() => {
+      store.applyFrame(messageFrame('updated', wireMessage('assistant', 'm2', 'a reply')))
+    })
+    expect(commits).toEqual([])
+  })
+
+  it('switches the recall list with the session', () => {
+    const { client, store } = setup()
+    store.applyFrame(snapshotFrame('s1', [wireMessage('user', 'm1', 'from one')]))
+    store.applyFrame(snapshotFrame('s2', [wireMessage('user', 'm2', 'from two', 's2')]))
+    const view = render(
+      <ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />,
+    )
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('from one'))
+    view.rerender(
+      <ComposerContainer sessionId="s2" client={client} store={store} storage={memoryStorage()} />,
+    )
+    act(() => editorIn(box()).update(() => $getRoot().selectStart(), { discrete: true }))
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('from two'))
+    act(() => editorIn(box()).update(() => $getRoot().selectEnd(), { discrete: true }))
+    pressKey(box(), 'ArrowDown')
+    expect(readDraft(editorIn(box())).parts).toEqual([])
   })
 })

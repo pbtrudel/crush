@@ -1,4 +1,5 @@
 import { clsx } from 'clsx'
+import { CLEAR_HISTORY_COMMAND } from 'lexical'
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 
 import type { SessionStatus } from '../api/wire'
@@ -8,9 +9,15 @@ import { ContentEditable } from './editor/ContentEditable'
 import editorStyles from './editor/Editor.module.css'
 import { readDraft } from './editor/editor'
 import { registerSubmitKeys } from './editor/keymap'
+import { registerRecallKeys } from './editor/recallKeys'
 import QueueStrip from './QueueStrip'
+import { createRecall } from './recall'
 import { useComposerEditor } from './useComposerEditor'
 import styles from './Composer.module.css'
+
+// noHistory is the empty recall list, one value so an empty list keeps its
+// identity between renders.
+const noHistory: readonly string[] = []
 
 // Submission is one send: the draft, and the files attached to it.
 export interface Submission {
@@ -24,6 +31,9 @@ export interface ComposerProps {
   queued: string[]
   agentReady: boolean
   storage: Storage
+  // history is the session's prompts, newest first, for the arrow keys to
+  // walk.
+  history?: readonly string[]
   onSubmit(submission: Submission): Promise<boolean>
   onStop(): void
   onClearQueue(): void
@@ -50,6 +60,7 @@ export default function Composer({
   queued,
   agentReady,
   storage,
+  history = noHistory,
   onSubmit,
   onStop,
   onClearQueue,
@@ -57,6 +68,39 @@ export default function Composer({
   above,
 }: ComposerProps) {
   const { editor, draft, clear } = useComposerEditor(storage, sessionId)
+  // The walk reads the latest list through a ref, so a new list never
+  // rebuilds it, and a streamed reply never touches it.
+  const historyRef = useRef(history)
+  historyRef.current = history
+  const [recall] = useState(() => createRecall(() => historyRef.current))
+  useEffect(() => registerRecallKeys(editor, recall), [editor, recall])
+
+  // The composer stays mounted while the session changes, so the walk and
+  // the editor's undo history start again with the next session's prompts:
+  // no recalled prompt, and no undo step, may cross a switch.
+  useEffect(() => {
+    recall.reset()
+    editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined)
+  }, [editor, recall, sessionId])
+
+  // The undo history is a lazy chunk. Each effect run owns its import, so
+  // StrictMode's first run, cleaned up before the chunk arrives, registers
+  // nothing. Only the editor decides when it runs: a keystroke or a
+  // streamed delta must never rebuild the history.
+  useEffect(() => {
+    let live = true
+    let unregister: (() => void) | null = null
+    void import('./editor/extras').then(({ registerExtras }) => {
+      if (live) {
+        unregister = registerExtras(editor)
+      }
+    })
+    return () => {
+      live = false
+      unregister?.()
+    }
+  }, [editor])
+
   // A send is pending per target session, so a prompt waiting in one
   // session never blocks the next one.
   const [sending, setSending] = useState<ReadonlySet<string | null>>(() => new Set())
@@ -97,6 +141,7 @@ export default function Composer({
         if (!sent) {
           return
         }
+        recall.reset()
         if (mounted.current && currentSession.current === target) {
           // Clear only what the send delivered: text typed while it was in
           // flight stays where it is.
