@@ -55,6 +55,12 @@ export interface AppState {
   // session's lifetime: an entry deleted and opened again gets a value no
   // ticket handed out before the delete can name.
   generation: number
+  // modelGeneration counts the model_changed frames the tab has applied,
+  // and only those: a select or reasoning route captures it when its
+  // request starts and drops its answer if a later frame has written a
+  // newer model meanwhile. A route answer is the change itself, so
+  // applyModel never bumps it.
+  modelGeneration: number
   // watchedChildren are the subagent sessions an open tool row follows.
   // They are subscribed after the live sessions and never get a row.
   watchedChildren: string[]
@@ -139,6 +145,7 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
     selectedSessionId: null,
     sessionData: {},
     generation: 0,
+    modelGeneration: 0,
     watchedChildren: [],
     knownChildren: [],
     refusedChildren: [],
@@ -478,7 +485,11 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
       if (state.bootstrap === null) {
         return state
       }
-      return { ...state, bootstrap: { ...state.bootstrap, model: frame.payload as ModelInfo } }
+      return {
+        ...state,
+        modelGeneration: state.modelGeneration + 1,
+        bootstrap: { ...state.bootstrap, model: frame.payload as ModelInfo },
+      }
     }
     case 'agent_runs': {
       // The run registry names the session of every subagent that started.

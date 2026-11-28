@@ -1106,6 +1106,33 @@ describe('ComposerContainer', () => {
     expect(screen.queryByRole('region', { name: 'Side question' })).toBeNull()
   })
 
+  // The picker's own Escape is local: the composer's card dismissal never
+  // sees it.
+  it('keeps the side answer open when Escape closes the model picker', async () => {
+    const { client, store } = setup({
+      'POST /api/sessions/s1/ask': new Response(JSON.stringify({ answer: 'Recursive descent.' }), { status: 200 }),
+      'GET /api/providers': new Response(
+        JSON.stringify({
+          choices: [
+            { provider: 'p', provider_name: 'Provider', id: 'm', name: 'M', context_window: 1, can_reason: false },
+          ],
+        }),
+        { status: 200 },
+      ),
+    })
+    const storage = chipDraft('ask', '/ask', ' How?', 's1')
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />)
+    pressKey(box(), 'Enter')
+    expect(await screen.findByRole('region', { name: 'Side question' })).toBeInTheDocument()
+    const pickerTrigger = screen.getByRole('button', { name: 'Model: M' })
+    await userEvent.click(pickerTrigger)
+    await screen.findByRole('dialog', { name: 'Model' })
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('region', { name: 'Side question' })).toBeInTheDocument()
+    expect(pickerTrigger).toHaveFocus()
+  })
+
   it('keeps the draft and its chip when a note is refused', async () => {
     const { client, store, toasts, calls } = setup({
       'POST /api/sessions/s1/notes': new Response(

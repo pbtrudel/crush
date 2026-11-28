@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FocusEvent as ReactFocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+} from 'react'
 
 import type { ModelInfo } from '../api/wire'
 import { errorText, useToasts } from '../app/toasts'
@@ -6,13 +15,15 @@ import type { ComposerApi, ModelChoice } from './api'
 import styles from './Picker.module.css'
 
 // usePopover is the open state of a toolbar popover: Escape and a press
-// outside close it, and closing hands the focus back to its button. The
-// listeners live in one effect, so StrictMode's second run replaces them
-// and a close or an unmount removes the only live pair.
+// outside close it, and closing hands the focus back to its button when the
+// focus was in the popover. The listeners live in one effect, so StrictMode's
+// second run replaces them and a close or an unmount removes the only live
+// pair.
 export function usePopover(): {
   open: boolean
   toggle(): void
   close(): void
+  dismiss(): void
   triggerRef: RefObject<HTMLButtonElement>
   panelRef: RefObject<HTMLDivElement>
 } {
@@ -20,9 +31,20 @@ export function usePopover(): {
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const close = useCallback(() => {
+    const active = document.activeElement
+    const panel = panelRef.current
+    const trigger = triggerRef.current
+    // A close the person asked for hands the focus back to the trigger; a
+    // close that follows the focus already leaving does not steal it from
+    // wherever the person went.
+    const refocus =
+      active === null || active === document.body || active === trigger || (panel !== null && panel.contains(active))
     setOpen(false)
-    triggerRef.current?.focus()
+    if (refocus) {
+      trigger?.focus()
+    }
   }, [])
+  const dismiss = useCallback(() => setOpen(false), [])
   const toggle = useCallback(() => setOpen((value) => !value), [])
   useEffect(() => {
     if (!open) {
@@ -40,7 +62,7 @@ export function usePopover(): {
     const onPointer = (event: PointerEvent) => {
       const target = event.target as Node
       if (!panelRef.current?.contains(target) && !triggerRef.current?.contains(target)) {
-        setOpen(false)
+        dismiss()
       }
     }
     document.addEventListener('keydown', onKey)
@@ -49,8 +71,8 @@ export function usePopover(): {
       document.removeEventListener('keydown', onKey)
       document.removeEventListener('pointerdown', onPointer)
     }
-  }, [open, close])
-  return { open, toggle, close, triggerRef, panelRef }
+  }, [close, dismiss, open])
+  return { open, toggle, close, dismiss, triggerRef, panelRef }
 }
 
 // modelLabel names the model on the trigger. The effort is shown only while
@@ -70,20 +92,60 @@ export function modelLabel(model: ModelInfo): string {
 export interface ModelPickerProps {
   model: ModelInfo
   api: Pick<ComposerApi, 'providers' | 'selectModel' | 'setReasoning'>
+  // generation answers the store's model counter. It is read when a change
+  // starts and again when its answer lands: a model_changed frame since
+  // then has already written a newer model, so the answer is dropped.
+  generation(): number
   onModel(info: ModelInfo): void
 }
 
-// byProvider groups the choices in the gateway's order.
-function byProvider(choices: ModelChoice[]): [string, ModelChoice[]][] {
-  const groups = new Map<string, ModelChoice[]>()
-  for (const choice of choices) {
-    const name = choice.provider_name !== '' ? choice.provider_name : choice.provider
-    groups.set(name, [...(groups.get(name) ?? []), choice])
-  }
-  return [...groups.entries()]
+interface ProviderGroup {
+  provider: string
+  name: string
+  choices: ModelChoice[]
 }
 
-export default function ModelPicker({ model, api, onModel }: ModelPickerProps) {
+// byProvider groups the choices in the gateway's order, by provider id: two
+// providers can share a display name, and their models keep their own
+// legends.
+function byProvider(choices: ModelChoice[]): ProviderGroup[] {
+  const groups = new Map<string, ProviderGroup>()
+  for (const choice of choices) {
+    const group = groups.get(choice.provider)
+    if (group !== undefined) {
+      group.choices.push(choice)
+      continue
+    }
+    groups.set(choice.provider, {
+      provider: choice.provider,
+      name: choice.provider_name !== '' ? choice.provider_name : choice.provider,
+      choices: [choice],
+    })
+  }
+  return [...groups.values()]
+}
+
+// keyCommit answers whether a key chooses the focused control. Arrow keys
+// move a radio group without choosing; Enter and Space choose.
+function keyCommit(event: ReactKeyboardEvent<HTMLInputElement>): boolean {
+  if (event.key !== 'Enter' && event.key !== ' ') {
+    return false
+  }
+  event.preventDefault()
+  return true
+}
+
+// arrowOnRadio reports an arrow key aimed at a radio, the one navigation a
+// native radio group makes without choosing.
+function arrowOnRadio(target: EventTarget | null, key: string): boolean {
+  return (
+    target instanceof HTMLInputElement &&
+    target.type === 'radio' &&
+    (key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight')
+  )
+}
+
+export default function ModelPicker({ model, api, generation, onModel }: ModelPickerProps) {
   const popover = usePopover()
   const toasts = useToasts()
   const panelId = useId()
@@ -91,8 +153,20 @@ export default function ModelPicker({ model, api, onModel }: ModelPickerProps) {
   const [failed, setFailed] = useState(false)
   const [pending, setPending] = useState(false)
   // pendingRef is the guard a second change reads before the render that
-  // disables the controls has committed.
+  // marks the controls aria-disabled has committed.
   const pendingRef = useRef(false)
+  // arrow is set by an arrow key on a radio and read by the change that
+  // follows: the group moves, the model does not change.
+  const arrow = useRef(false)
+  // previewModel and previewEffort are the radios the arrows moved to. They
+  // are shown checked, as a native group does, until a click, Enter or
+  // Space commits them or a new model arrives from the gateway.
+  const [previewModel, setPreviewModel] = useState<string | null>(null)
+  const [previewEffort, setPreviewEffort] = useState<string | null>(null)
+  // openRef answers whether the panel is still open when a late answer
+  // lands, without making the answer handler depend on a render.
+  const openRef = useRef(popover.open)
+  openRef.current = popover.open
   // mounted keeps a route answer from writing into a picker that went away.
   const mounted = useRef(true)
   useEffect(() => {
@@ -101,6 +175,13 @@ export default function ModelPicker({ model, api, onModel }: ModelPickerProps) {
       mounted.current = false
     }
   }, [])
+
+  // A model the gateway names (a frame or a route answer), or a fresh open,
+  // retires an arrow preview: the checked radio follows the model again.
+  useEffect(() => {
+    setPreviewModel(null)
+    setPreviewEffort(null)
+  }, [model.id, model.provider, model.reasoning_effort, popover.open])
 
   // The choices are read each time the panel opens, never cached: a sign-in
   // in the terminal can add a provider between two opens. Closing the panel
@@ -163,23 +244,27 @@ export default function ModelPicker({ model, api, onModel }: ModelPickerProps) {
   }, [])
 
   // apply sends one change. The request is built only once the guard is
-  // clear: a second press that slipped past the disabled controls must not
+  // clear: a second press that slipped past the marked controls must not
   // reach the gateway. While the change is in flight every control is
-  // disabled; a refusal is toasted in the gateway's words and leaves the
-  // model as it was. A switch closes the panel only once its answer arrived.
+  // aria-disabled; a refusal is toasted in the gateway's words and leaves
+  // the model as it was. An answer a model frame overtook is dropped, and a
+  // switch closes the panel only while it is still open.
   const apply = useCallback(
     (request: () => Promise<ModelInfo>, closeAfter: boolean) => {
       if (pendingRef.current) {
         return
       }
+      const started = generation()
       settle(true)
       request()
         .then((info) => {
           if (!mounted.current) {
             return
           }
-          onModel(info)
-          if (closeAfter) {
+          if (generation() === started) {
+            onModel(info)
+          }
+          if (closeAfter && openRef.current) {
             popover.close()
           }
         })
@@ -190,11 +275,49 @@ export default function ModelPicker({ model, api, onModel }: ModelPickerProps) {
         })
         .finally(() => settle(false))
     },
-    [onModel, popover.close, settle, toasts],
+    [generation, onModel, popover.close, settle, toasts],
   )
 
+  const onPickerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (arrowOnRadio(event.target, event.key)) {
+      // The group moves and checks natively; only a click, Enter or Space
+      // chooses.
+      arrow.current = true
+      return
+    }
+    if (event.key === 'Enter' || event.key === ' ') {
+      arrow.current = false
+      return
+    }
+    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) {
+      return
+    }
+    // The picker takes its own Escape, so the composer's card dismissal
+    // never sees it.
+    event.preventDefault()
+    popover.close()
+  }
+
+  const onPickerBlur = (event: ReactFocusEvent<HTMLDivElement>) => {
+    const next = event.relatedTarget
+    if (!(next instanceof Node) || event.currentTarget.contains(next)) {
+      return
+    }
+    // A focus that leaves for a real target ends the popover without asking
+    // for the focus back. A null target (the focused element went away) and
+    // a press on the page are the pointer handler's to close.
+    popover.dismiss()
+  }
+
   return (
-    <div className={styles.picker}>
+    <div
+      className={styles.picker}
+      onKeyDown={onPickerKeyDown}
+      onBlur={onPickerBlur}
+      onPointerDown={() => {
+        arrow.current = false
+      }}
+    >
       <button
         ref={popover.triggerRef}
         type="button"
@@ -216,30 +339,55 @@ export default function ModelPicker({ model, api, onModel }: ModelPickerProps) {
           aria-busy={pending}
           tabIndex={-1}
           className={styles.panel}
-          onKeyDown={(event) => {
-            // Enter on a radio inside the composer's form would submit it;
-            // a picker changes on the control's own change event only.
-            if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
-              event.preventDefault()
-            }
-          }}
         >
           {choices === null && !failed ? <p className={styles.note}>Loading models…</p> : null}
           {failed ? <p className={styles.note}>The models could not be listed.</p> : null}
           {choices !== null && choices.length === 0 ? (
             <p className={styles.note}>No configured provider offers a model.</p>
           ) : null}
-          {byProvider(choices ?? []).map(([provider, list]) => (
-            <fieldset key={provider} className={styles.group}>
-              <legend className={styles.legend}>{provider}</legend>
-              {list.map((choice) => (
+          {byProvider(choices ?? []).map((group) => (
+            <fieldset key={group.provider} className={styles.group}>
+              <legend className={styles.legend}>{group.name}</legend>
+              {group.choices.map((choice) => (
                 <label key={`${choice.provider}/${choice.id}`} className={styles.option}>
                   <input
                     type="radio"
                     name={`${panelId}-model`}
-                    checked={choice.provider === model.provider && choice.id === model.id}
-                    disabled={pending}
-                    onChange={() => apply(() => api.selectModel(choice.provider, choice.id), true)}
+                    checked={
+                      previewModel !== null
+                        ? previewModel === `${choice.provider}/${choice.id}`
+                        : choice.provider === model.provider && choice.id === model.id
+                    }
+                    aria-disabled={pending || undefined}
+                    onChange={() => {
+                      if (arrow.current) {
+                        arrow.current = false
+                        setPreviewModel(`${choice.provider}/${choice.id}`)
+                        return
+                      }
+                      setPreviewModel(null)
+                      apply(() => api.selectModel(choice.provider, choice.id), true)
+                    }}
+                    onClick={() => {
+                      // A click chooses a radio the arrows already moved:
+                      // the group is checked, so no change event follows.
+                      if (previewModel === `${choice.provider}/${choice.id}`) {
+                        setPreviewModel(null)
+                        apply(() => api.selectModel(choice.provider, choice.id), true)
+                      }
+                    }}
+                    onKeyDown={(event) => {
+                      if (!keyCommit(event)) {
+                        return
+                      }
+                      // Choosing what is already the model changes nothing.
+                      if (choice.provider === model.provider && choice.id === model.id) {
+                        setPreviewModel(null)
+                        return
+                      }
+                      setPreviewModel(null)
+                      apply(() => api.selectModel(choice.provider, choice.id), true)
+                    }}
                   />
                   {choice.name !== '' ? choice.name : choice.id}
                 </label>
@@ -254,9 +402,37 @@ export default function ModelPicker({ model, api, onModel }: ModelPickerProps) {
                   <input
                     type="radio"
                     name={`${panelId}-effort`}
-                    checked={level === model.reasoning_effort}
-                    disabled={pending}
-                    onChange={() => apply(() => api.setReasoning({ effort: level }), false)}
+                    checked={previewEffort !== null ? previewEffort === level : level === model.reasoning_effort}
+                    aria-disabled={pending || undefined}
+                    onChange={() => {
+                      if (arrow.current) {
+                        arrow.current = false
+                        setPreviewEffort(level)
+                        return
+                      }
+                      setPreviewEffort(null)
+                      apply(() => api.setReasoning({ effort: level }), false)
+                    }}
+                    onClick={() => {
+                      // A click chooses a radio the arrows already moved:
+                      // the group is checked, so no change event follows.
+                      if (previewEffort === level) {
+                        setPreviewEffort(null)
+                        apply(() => api.setReasoning({ effort: level }), false)
+                      }
+                    }}
+                    onKeyDown={(event) => {
+                      if (!keyCommit(event)) {
+                        return
+                      }
+                      // Choosing what is already the effort changes nothing.
+                      if (level === model.reasoning_effort) {
+                        setPreviewEffort(null)
+                        return
+                      }
+                      setPreviewEffort(null)
+                      apply(() => api.setReasoning({ effort: level }), false)
+                    }}
                   />
                   {level}
                 </label>
@@ -267,10 +443,16 @@ export default function ModelPicker({ model, api, onModel }: ModelPickerProps) {
               <input
                 type="checkbox"
                 checked={model.think}
-                disabled={pending}
+                aria-disabled={pending || undefined}
                 onChange={(event) => {
                   const think = event.target.checked
                   apply(() => api.setReasoning({ think }), false)
+                }}
+                onKeyDown={(event) => {
+                  if (keyCommit(event)) {
+                    const think = !model.think
+                    apply(() => api.setReasoning({ think }), false)
+                  }
                 }}
               />
               Think before answering

@@ -1227,6 +1227,22 @@ describe('model_changed frames', () => {
     })
     expect(store.get().bootstrap?.model.context_window).toBe(400000)
   })
+
+  // The picker captures the generation when a change starts and compares
+  // it when the answer lands: a frame in between is a newer model.
+  it('bump the model generation for every frame, and only frames', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrapPayload([top]))
+    const before = store.get().modelGeneration
+    const payload = { id: 'm2', name: 'Bigger', provider: 'p', context_window: 400000, agent_ready: true }
+    store.applyFrame({ seq: 4, type: 'model_changed', payload })
+    expect(store.get().modelGeneration).toBe(before + 1)
+    store.applyFrame({ seq: 5, type: 'model_changed', payload })
+    expect(store.get().modelGeneration).toBe(before + 2)
+    // A route answer is the change itself, not a frame that overtakes one.
+    store.applyModel({ ...bootstrap.model, id: 'm3', name: 'Third' })
+    expect(store.get().modelGeneration).toBe(before + 2)
+  })
 })
 
 describe('composer state', () => {

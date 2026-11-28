@@ -378,4 +378,13 @@ describe('picker colours', () => {
     expect(localDark.get('picker-note-fg')).toBe(local.get('picker-note-fg'))
     expect(pickerCss.replace(/\/\*[\s\S]*?\*\//g, '')).not.toContain('--dsw-specific-menu')
   })
+
+  // The panel opens up from the picker it is anchored to; the caps keep it
+  // inside the centre column and the viewport, and below the composer on a
+  // short window.
+  it('caps the panel to the viewport and the centre column', () => {
+    const sheet = pickerCss.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(sheet).toContain('max-width: min(320px, calc(100vw - 32px));')
+    expect(sheet).toContain('max-height: min(360px, 50dvh);')
+  })
 })

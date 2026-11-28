@@ -48,8 +48,12 @@
   color: var(--picker-pressed-fg);
 }
 
+/* The picker is the anchor: the panel opens up and to the right from it,
+ * inside the centre column, and the caps keep it in the viewport and off
+ * the composer on a short window. */
 .panel {
   position: absolute;
+  right: auto;
   bottom: calc(100% + 6px);
   left: 0;
   z-index: 100;
@@ -58,8 +62,8 @@
   flex-direction: column;
   gap: 6px;
   min-width: 240px;
-  max-width: 320px;
-  max-height: 360px;
+  max-width: min(320px, calc(100vw - 32px));
+  max-height: min(360px, 50dvh);
   overflow-y: auto;
   padding: 8px;
   border: 1px solid var(--dsw-alias-border-l1);
@@ -106,7 +110,7 @@
   background: var(--picker-checked-bg);
 }
 
-.option:has(input:disabled) {
+.option:has(input[aria-disabled='true']) {
   cursor: default;
 }
 

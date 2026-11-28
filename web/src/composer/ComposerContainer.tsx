@@ -423,8 +423,10 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
 
   // The picker applies the route's answer at once, so the trigger never
   // waits for the model_changed frame; the frame writes the same model
-  // when it lands, in either order.
+  // when it lands, in either order. The generation it reads at answer time
+  // lets it drop an answer a later frame has overtaken.
   const onModel = useCallback((info: ModelInfo) => store.applyModel(info), [store])
+  const modelGeneration = useCallback(() => store.get().modelGeneration, [store])
 
   // Only the cards of the session on screen render. above is null when
   // none is open, so the composer can tell a card closing from an empty set
@@ -469,7 +471,11 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
       onStop={onStop}
       onClearQueue={onClearQueue}
       wasOpenedByMe={(id) => openedByMe.current === id}
-      toolbar={model !== null ? <ModelPicker model={model} api={api} onModel={onModel} /> : null}
+      toolbar={
+        model !== null ? (
+          <ModelPicker generation={modelGeneration} model={model} api={api} onModel={onModel} />
+        ) : null
+      }
       above={above}
       onEscape={() =>
         setAnswer((current) => (current !== null && current.session === sessionId ? null : current))
