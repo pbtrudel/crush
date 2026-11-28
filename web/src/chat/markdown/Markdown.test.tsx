@@ -158,7 +158,9 @@ describe('Markdown', () => {
     expect(container.querySelector('pre')?.textContent).toBe('z'.repeat(maxMarkdownSource))
   })
 
-  it('does not flip a streamed reply to plain text when it crosses the cap', () => {
+  // Crossing the cap turns the paragraph after the last break before it
+  // plain; the head above that break keeps its Markdown.
+  it('keeps the head of a streamed reply as Markdown when it crosses the cap', () => {
     const head = '## Streaming\n\n' + 'Some prose.\n\n'.repeat(5)
     const { container, rerender } = render(<Markdown source={head + 'a'.repeat(maxMarkdownSource - head.length - 10)} />)
     expect(container.querySelector('h3')).not.toBeNull()

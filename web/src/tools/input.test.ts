@@ -1,5 +1,7 @@
+import { renderHook } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
+import type { ToolCallPart } from '../chat/parts'
 import {
   arrayField,
   boolField,
@@ -10,6 +12,7 @@ import {
   streamingInput,
   streamingInputHead,
   stringField,
+  useToolInput,
 } from './input'
 
 describe('parseInput', () => {
@@ -81,5 +84,26 @@ describe('streamingInput', () => {
     expect(streamingInput('')).toBeNull()
     expect(streamingInput('{')).toBeNull()
     expect(streamingInput('not json')).toBeNull()
+  })
+})
+
+describe('useToolInput', () => {
+  // The memo keys on the first 4 KiB: once that stops changing, a delta
+  // reuses the parsed head instead of scanning it again. A rescan would
+  // answer a new object.
+  it('does not rescan once the head stops changing', () => {
+    const prefix = '{"file_path":"a.go","content":"'
+    const head = prefix + 'x'.repeat(streamingInputHead - prefix.length)
+    const call = (input: string): ToolCallPart => ({ id: 'tc-1', name: 'write', input, finished: false })
+    const { result, rerender } = renderHook(({ input }: { input: string }) => useToolInput(call(input)), {
+      initialProps: { input: head + 'y' },
+    })
+    const parsed = result.current
+    expect(parsed).toEqual({ file_path: 'a.go', content: 'x'.repeat(streamingInputHead - prefix.length) })
+    rerender({ input: head + 'y'.repeat(400) })
+    expect(result.current).toBe(parsed)
+    // A delta inside the head is a new read.
+    rerender({ input: `${head.slice(0, -1)}z${'y'.repeat(400)}` })
+    expect(result.current).not.toBe(parsed)
   })
 })

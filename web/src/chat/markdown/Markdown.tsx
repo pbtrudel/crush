@@ -35,8 +35,8 @@ interface RenderContext {
 // source can only ever be text.
 function Markdown({ source }: MarkdownProps) {
   // A source past the cap keeps its head as Markdown and shows only the
-  // rest as text, so a streamed reply crossing the cap does not change
-  // what is already on screen.
+  // rest as text. Crossing the cap turns the paragraph after the last
+  // break before it plain; everything above that break stays as it was.
   const { head, tail } = useMemo(() => splitAtCap(source, maxMarkdownSource), [source])
   const tree = useMemo(() => (head === '' ? null : parseBounded(head)), [head])
   const definitions = useMemo(() => (tree === null ? null : collectDefinitions(tree)), [tree])
@@ -64,9 +64,12 @@ interface MarkdownTreeProps {
 // MarkdownTree walks the parsed tree. It is a component of its own so the
 // boundary above it can catch a renderer that throws: a walk run here is
 // inside the boundary's subtree, unlike one run in Markdown's own render.
-function MarkdownTree({ tree, definitions }: MarkdownTreeProps) {
+// It is memoised on the tree and its definitions: while a reply streams
+// past the cap, the head keeps both, so the walk does not run again for a
+// delta that only lengthens the plain tail.
+const MarkdownTree = memo(function MarkdownTree({ tree, definitions }: MarkdownTreeProps) {
   return <div className={styles.markdown}>{children(tree.children, { definitions })}</div>
-}
+})
 
 // parseBounded answers the tree to render, or null when the source must
 // show as text: too long to parse, nested past the depth cap before any
