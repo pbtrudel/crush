@@ -56,7 +56,7 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
   // A created session that reached the list and then left it was deleted;
   // the next send must not keep writing into it.
   useEffect(() => {
-    if (sessions.length === 0 || created.current === null) {
+    if (created.current === null) {
       return
     }
     if (sessions.some((row) => row.id === created.current)) {
@@ -90,10 +90,13 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
     }
     if (created.current === null) {
       created.current = await api.createSession()
-      createdListed.current = false
+      // The stream may have announced the session while the POST was in
+      // flight, before the list effect could see a created id; read the
+      // live list here so a later delete still resets it.
+      createdListed.current = store.get().sessions.some((row) => row.id === created.current)
     }
     return created.current
-  }, [api, sessionId])
+  }, [api, sessionId, store])
 
   const onSubmit = useCallback(
     async ({ draft, files }: Submission) => {

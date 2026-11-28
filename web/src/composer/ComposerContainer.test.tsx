@@ -288,6 +288,82 @@ describe('ComposerContainer', () => {
     expect(calls.filter((call) => call.path === '/api/sessions')).toHaveLength(2)
   })
 
+  it('starts a new session when the stream announced it before the create answered', async () => {
+    const storage = memoryStorage()
+    const calls: string[] = []
+    let next = 9
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrap)
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input)
+      const method = init?.method ?? 'GET'
+      calls.push(`${method} ${path}`)
+      if (method === 'POST' && path === '/api/sessions') {
+        const id = `s${next}`
+        next += 1
+        if (id === 's9') {
+          // The gateway announces the session before answering the POST.
+          store.applyFrame(createdFrame('s9'))
+          await gate
+        }
+        return new Response(JSON.stringify({ id, title: 'New Session' }), { status: 201 })
+      }
+      if (path.endsWith('/prompt')) {
+        return new Response(
+          JSON.stringify({ code: 'agent_starting', error: 'Crush is still starting' }),
+          { status: 503 },
+        )
+      }
+      return new Response(JSON.stringify({ accepted: true }), { status: 202 })
+    })
+    const client = new ApiClient({ storage: memoryStorage({ 'crush.token': 't' }), fetchImpl })
+    store.set({ selectedSessionId: null })
+    render(<Bound client={client} store={store} storage={storage} />)
+    const prompts = (id: string) =>
+      calls.filter((call) => call === `POST /api/sessions/${id}/prompt`)
+    typeText(box(), 'announced early')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(store.get().sessions.some((row) => row.id === 's9')).toBe(true))
+    // The sessions effect has seen the announcement while `created` was
+    // still null; the create answer must read the live list itself.
+    await act(async () => undefined)
+    await act(async () => {
+      release()
+      await gate
+    })
+    await waitFor(() => expect(prompts('s9')).toHaveLength(1))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled())
+    act(() => store.applyFrame(deletedFrame('s9')))
+    await waitFor(() => expect(store.get().sessions.some((row) => row.id === 's9')).toBe(false))
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(prompts('s10')).toHaveLength(1))
+    expect(calls.filter((call) => call === 'POST /api/sessions')).toHaveLength(2)
+  })
+
+  it('starts a new session when the only session was the failed one', async () => {
+    const storage = memoryStorage()
+    const { client, store, calls } = scripted()
+    store.set({ selectedSessionId: null, sessions: [] })
+    render(<Bound client={client} store={store} storage={storage} />)
+    const prompts = (id: string) =>
+      calls.filter((call) => call.path === `/api/sessions/${id}/prompt`)
+    typeText(box(), 'the only one')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(prompts('s9')).toHaveLength(1))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled())
+    act(() => store.applyFrame(createdFrame('s9')))
+    await waitFor(() => expect(store.get().sessions.some((row) => row.id === 's9')).toBe(true))
+    act(() => store.applyFrame(deletedFrame('s9')))
+    await waitFor(() => expect(store.get().sessions).toEqual([]))
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(prompts('s10')).toHaveLength(1))
+    expect(calls.filter((call) => call.path === '/api/sessions')).toHaveLength(2)
+  })
+
   it('keeps the selected session draft before its row arrives', () => {
     const storage = memoryStorage()
     saveDraft(storage, 's2', textDraft('open'))
