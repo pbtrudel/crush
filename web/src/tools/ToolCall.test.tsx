@@ -142,6 +142,15 @@ describe('ToolCall', () => {
     rerender(tree(props))
     expect(screen.getByText(/line 50/)).toBeInTheDocument()
   })
+
+  it('summarises a call whose input is still streaming', () => {
+    row({
+      call: { id: 'tc-2', name: 'bash', input: '{"command":"go test ./inter', finished: false },
+      result: undefined,
+      status: 'running',
+    })
+    expect(screen.getByRole('button', { name: /go test \.\/inter/ })).toBeInTheDocument()
+  })
 })
 
 describe('OutputBlock', () => {

@@ -150,6 +150,22 @@ describe('Markdown', () => {
     expect(container.querySelector('p')).toBeNull()
   })
 
+  it('keeps the head of a source past the cap as Markdown', () => {
+    const source = '## Report\n\n' + 'Body line.\n\n'.repeat(10) + 'z'.repeat(maxMarkdownSource)
+    const { container } = render(<Markdown source={source} />)
+    // A message's headings start one level down, as the first case pins.
+    expect(container.querySelector('h3')).toHaveTextContent('Report')
+    expect(container.querySelector('pre')?.textContent).toBe('z'.repeat(maxMarkdownSource))
+  })
+
+  it('does not flip a streamed reply to plain text when it crosses the cap', () => {
+    const head = '## Streaming\n\n' + 'Some prose.\n\n'.repeat(5)
+    const { container, rerender } = render(<Markdown source={head + 'a'.repeat(maxMarkdownSource - head.length - 10)} />)
+    expect(container.querySelector('h3')).not.toBeNull()
+    rerender(<Markdown source={head + 'a'.repeat(maxMarkdownSource + 100)} />)
+    expect(container.querySelector('h3')).toHaveTextContent('Streaming')
+  })
+
   // A marker run nests one level per marker, and the parser crawls it long
   // before any depth check can help. The pre-scan skips the parse, so these
   // render as text in a few milliseconds instead of blocking for minutes.

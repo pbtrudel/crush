@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 
-import { arrayField, boolField, compactInput, firstLine, numberField, parseInput, stringField } from './input'
+import {
+  arrayField,
+  boolField,
+  compactInput,
+  firstLine,
+  numberField,
+  parseInput,
+  streamingInput,
+  streamingInputHead,
+  stringField,
+} from './input'
 
 describe('parseInput', () => {
   it('reads a JSON object and nothing else', () => {
@@ -41,5 +51,35 @@ describe('firstLine and compactInput', () => {
     expect(compactInput({ query: 'parser bug', limit: 3 })).toBe('parser bug')
     expect(compactInput({ limit: 3 })).toBe('{"limit":3}')
     expect(compactInput(null)).toBe('')
+  })
+})
+
+describe('streamingInput', () => {
+  it('reads a string field the model is still writing', () => {
+    expect(streamingInput('{"command":"go te')).toEqual({ command: 'go te' })
+  })
+
+  it('reads every finished field and the open one', () => {
+    expect(streamingInput('{"file_path":"a.go","content":"pack')).toEqual({ file_path: 'a.go', content: 'pack' })
+  })
+
+  it('decodes escapes, and stops before half an escape', () => {
+    expect(streamingInput('{"command":"echo \\"hi\\"\\n')).toEqual({ command: 'echo "hi"\n' })
+    expect(streamingInput('{"command":"a\\u00')).toEqual({ command: 'a' })
+  })
+
+  it('skips numbers, booleans, arrays and objects', () => {
+    expect(streamingInput('{"limit": 20, "deep": {"x": "y"}, "list": ["a"], "pattern":"Foo')).toEqual({ pattern: 'Foo' })
+  })
+
+  it('reads only the head', () => {
+    const raw = '{"command":"ls",' + ' '.repeat(streamingInputHead) + '"late":"x"}'
+    expect(streamingInput(raw)).toEqual({ command: 'ls' })
+  })
+
+  it('answers null for nothing readable', () => {
+    expect(streamingInput('')).toBeNull()
+    expect(streamingInput('{')).toBeNull()
+    expect(streamingInput('not json')).toBeNull()
   })
 })

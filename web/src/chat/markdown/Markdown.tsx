@@ -5,6 +5,7 @@ import CodeBlock from './CodeBlock'
 import MarkdownBoundary from './MarkdownBoundary'
 import MathFormula from './Math'
 import PlainText from './PlainText'
+import { splitAtCap } from './cap'
 import { safeHref } from './links'
 import { maxMarkdownDepth, parseMarkdown, treeDepth } from './parse'
 import styles from './Markdown.module.css'
@@ -14,8 +15,9 @@ export interface MarkdownProps {
 }
 
 // maxMarkdownSource caps what one message may cost to parse. Past it the
-// source renders as text: a coding chat has no legitimate reply that long,
-// and the furthest tails of adversarial input make a parser quadratic.
+// head renders as Markdown and only the tail as text: a coding chat has no
+// legitimate reply that long, and the furthest tails of adversarial input
+// make a parser quadratic.
 export const maxMarkdownSource = 32 * 1024
 
 // deepPrefix finds a marker run that would nest past the depth cap: 65 or
@@ -32,15 +34,23 @@ interface RenderContext {
 // React elements: there is no HTML string anywhere, so raw HTML in the
 // source can only ever be text.
 function Markdown({ source }: MarkdownProps) {
-  const tree = useMemo(() => parseBounded(source), [source])
+  // A source past the cap keeps its head as Markdown and shows only the
+  // rest as text, so a streamed reply crossing the cap does not change
+  // what is already on screen.
+  const { head, tail } = useMemo(() => splitAtCap(source, maxMarkdownSource), [source])
+  const tree = useMemo(() => (head === '' ? null : parseBounded(head)), [head])
   const definitions = useMemo(() => (tree === null ? null : collectDefinitions(tree)), [tree])
+  const rest = tail.replace(/^\n+/, '')
   if (tree === null || definitions === null) {
     return <PlainText source={source} />
   }
   return (
-    <MarkdownBoundary source={source}>
-      <MarkdownTree tree={tree} definitions={definitions} />
-    </MarkdownBoundary>
+    <>
+      <MarkdownBoundary source={head}>
+        <MarkdownTree tree={tree} definitions={definitions} />
+      </MarkdownBoundary>
+      {rest !== '' ? <PlainText source={rest} /> : null}
+    </>
   )
 }
 

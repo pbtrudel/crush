@@ -259,6 +259,17 @@ describe('MessageView', () => {
     const article = container.querySelector('article') as HTMLElement
     expect(article.lastElementChild?.querySelector('button')).not.toBeNull()
   })
+
+  it('reads a reasoning that finished in the same second as done', () => {
+    view(message([{ type: 'reasoning', data: { thinking: 'Quick.', started_at: 10, finished_at: 10 } }]), true)
+    expect(screen.getByText('Thought for <1s')).toBeInTheDocument()
+    expect(screen.queryByText('Thinking…')).toBeNull()
+  })
+
+  it('reads a finished reasoning with no start as plain reasoning', () => {
+    view(message([{ type: 'reasoning', data: { thinking: 'Old.', finished_at: 10 } }]), true)
+    expect(screen.getByText('Reasoning')).toBeInTheDocument()
+  })
 })
 
 // rule reads one property of one class rule from a module stylesheet, the

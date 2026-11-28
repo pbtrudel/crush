@@ -1,9 +1,9 @@
-import { memo, useContext, useId, useMemo, useSyncExternalStore } from 'react'
+import { memo, useContext, useId, useSyncExternalStore } from 'react'
 
 import type { ToolCallPart, ToolResultPart } from '../chat/parts'
 import type { ToolStatus } from '../chat/toolStatus'
 import { ToolEnvironmentContext } from './environment'
-import { parseInput } from './input'
+import { useToolInput } from './input'
 import { toolView } from './registry'
 import StatusCapsule from './StatusCapsule'
 import styles from './Tools.module.css'
@@ -23,7 +23,7 @@ export interface ToolCallProps {
 function ToolCall({ call, result, status, messageId, depth }: ToolCallProps) {
   const environment = useContext(ToolEnvironmentContext)
   const view = toolView(call.name)
-  const input = useMemo(() => parseInput(call.input), [call.input])
+  const input = useToolInput(call)
   const expanded = environment.expanded
   const open = useSyncExternalStore(expanded.subscribe, () => expanded.has(call.id))
   const bodyId = useId()

@@ -13,10 +13,14 @@ export interface ReasoningProps {
 // whole text. It is never Markdown, because it is not written for people.
 export default function Reasoning({ thinking, startedAt, finishedAt, streaming }: ReasoningProps) {
   // A part that carries its own finish is done thinking, whatever the turn
-  // around it is still doing: the duration replaces the live label.
-  const finished = startedAt > 0 && finishedAt > startedAt
+  // around it is still doing. A start and a finish in the same second are
+  // still a finish: the span reads as under a second, never as Thinking.
+  const finished = finishedAt > 0
+  const span = finishedAt - startedAt
   const label = finished
-    ? `Thought for ${formatDuration(finishedAt - startedAt)}`
+    ? startedAt > 0
+      ? `Thought for ${span < 1 ? '<1s' : formatDuration(span)}`
+      : 'Reasoning'
     : streaming
       ? 'Thinking…'
       : 'Reasoning'
