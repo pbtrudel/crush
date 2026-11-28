@@ -147,3 +147,14 @@ test('scrolls the conversation log instead of the page', async ({ page, app }) =
   expect(after.logTop).toBeGreaterThan(0)
   expect(after.pageTop).toBe(0)
 })
+
+test('keeps the composer actions in view in a short window', async ({ page, app }) => {
+  await page.setViewportSize({ width: 900, height: 150 })
+  await page.goto(app.launchUrl)
+  await page.getByText('Port the parser').click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Port the parser' })).toBeVisible()
+  // The running seed shows Queue beside Stop. The action row is the one
+  // part of the composer that never scrolls away.
+  const action = page.getByRole('button', { name: 'Queue' })
+  await expect(action).toBeInViewport()
+})

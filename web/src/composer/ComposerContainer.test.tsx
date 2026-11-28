@@ -9,7 +9,7 @@ import { createAppStore } from '../store/app'
 import { useStore } from '../store/store'
 import ComposerContainer from './ComposerContainer'
 import { emptyDraft, textDraft } from './draft'
-import { loadDraft } from './drafts'
+import { loadDraft, saveDraft } from './drafts'
 import { pressKey, typeText } from './testing'
 
 const bootstrap = {
@@ -138,6 +138,73 @@ describe('ComposerContainer', () => {
     pressKey(box(), 'Enter')
     await waitFor(() => expect(store.get().selectedSessionId).toBe('s9'))
     await waitFor(() => expect(loadDraft(storage, null)).toEqual(emptyDraft))
+  })
+
+  it('reuses the session it created when a first send is retried', async () => {
+    const storage = memoryStorage()
+    const { client, store, calls } = setup({
+      'POST /api/sessions': new Response(JSON.stringify({ id: 's9', title: 'New Session' }), { status: 201 }),
+      'POST /api/sessions/s9/prompt': new Response(
+        JSON.stringify({ code: 'agent_starting', error: 'Crush is still starting' }),
+        { status: 503 },
+      ),
+    })
+    render(<ComposerContainer sessionId={null} client={client} store={store} storage={storage} />)
+    const prompts = () => calls.filter((call) => call.path === '/api/sessions/s9/prompt')
+    typeText(box(), 'try again')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(prompts()).toHaveLength(1))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled())
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(prompts()).toHaveLength(2))
+    expect(calls.filter((call) => call.path === '/api/sessions')).toHaveLength(1)
+  })
+
+  it('does not open the new session after the user picked another', async () => {
+    const storage = memoryStorage()
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const calls: string[] = []
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input)
+      calls.push(`${init?.method ?? 'GET'} ${path}`)
+      if (path === '/api/sessions') {
+        return new Response(JSON.stringify({ id: 's9', title: 'New Session' }), { status: 201 })
+      }
+      if (path === '/api/sessions/s9/prompt') {
+        await gate
+        return new Response(JSON.stringify({ accepted: true }), { status: 202 })
+      }
+      return new Response(JSON.stringify({ accepted: true }), { status: 202 })
+    })
+    const client = new ApiClient({ storage: memoryStorage({ 'crush.token': 't' }), fetchImpl })
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrap)
+    store.set({ selectedSessionId: null })
+    render(<Bound client={client} store={store} storage={storage} />)
+    typeText(box(), 'Start here')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(calls).toContain('POST /api/sessions/s9/prompt'))
+    act(() => store.selectSession('s1'))
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s1'))
+    await act(async () => {
+      release()
+      await gate
+    })
+    expect(store.get().selectedSessionId).toBe('s1')
+    await waitFor(() => expect(loadDraft(storage, null)).toEqual(emptyDraft))
+  })
+
+  it('keeps the selected session draft before its row arrives', () => {
+    const storage = memoryStorage()
+    saveDraft(storage, 's2', textDraft('open'))
+    saveDraft(storage, 's3', textDraft('stale'))
+    const { client, store } = setup()
+    render(<ComposerContainer sessionId="s2" client={client} store={store} storage={storage} />)
+    expect(loadDraft(storage, 's2')).toEqual(textDraft('open'))
+    expect(loadDraft(storage, 's3')).toEqual(emptyDraft)
   })
 
   it('stops and clears the queue of the open session', async () => {

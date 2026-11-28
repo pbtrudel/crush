@@ -1,9 +1,12 @@
+import { clsx } from 'clsx'
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 
 import type { SessionStatus } from '../api/wire'
-import { draftText, isDraftEmpty, type Draft } from './draft'
+import { draftText, emptyDraft, isDraftEmpty, type Draft } from './draft'
+import { loadDraft, saveDraft } from './drafts'
 import { ContentEditable } from './editor/ContentEditable'
 import editorStyles from './editor/Editor.module.css'
+import { readDraft } from './editor/editor'
 import { registerSubmitKeys } from './editor/keymap'
 import QueueStrip from './QueueStrip'
 import { useComposerEditor } from './useComposerEditor'
@@ -36,6 +39,11 @@ function canSend(draft: Draft): boolean {
   return !isDraftEmpty(draft) && draftText(draft) !== ''
 }
 
+// sameDraft compares two normalized drafts by what they contain.
+function sameDraft(a: Draft, b: Draft): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
 export default function Composer({
   sessionId,
   status,
@@ -49,43 +57,62 @@ export default function Composer({
   above,
 }: ComposerProps) {
   const { editor, draft, clear } = useComposerEditor(storage, sessionId)
-  const [sending, setSending] = useState(false)
-  // inFlight is read by the key handler, which outlives renders; the state
-  // above only drives the button.
-  const inFlight = useRef(false)
+  // A send is pending per target session, so a prompt waiting in one
+  // session never blocks the next one.
+  const [sending, setSending] = useState<ReadonlySet<string | null>>(() => new Set())
+  const inFlight = useRef(new Set<string | null>())
   const hintId = useId()
   const running = status === 'running' || status === 'pending_interaction'
-  const ready = agentReady && canSend(draft) && !sending
+  const busy = sending.has(sessionId)
+  const ready = agentReady && canSend(draft) && !busy
   // currentSession follows the selection; the submit below captures the
-  // session it sent for, so a send that finishes after a switch does not
-  // clear the next session's draft.
+  // session it sent for, so a send that finishes after a switch clears the
+  // session it belongs to, not the one on screen.
   const currentSession = useRef(sessionId)
   currentSession.current = sessionId
 
   const submitRef = useRef<() => void>(() => undefined)
   submitRef.current = () => {
-    if (inFlight.current || !agentReady || !canSend(draft)) {
+    const target = sessionId
+    if (inFlight.current.has(target)) {
       return
     }
-    inFlight.current = true
-    setSending(true)
-    const target = sessionId
-    void onSubmit({ draft, files: [] })
+    const submitted = readDraft(editor)
+    if (!agentReady || !canSend(submitted)) {
+      return
+    }
+    inFlight.current.add(target)
+    setSending(new Set(inFlight.current))
+    void onSubmit({ draft: submitted, files: [] })
       .then((sent) => {
-        if (sent && currentSession.current === target) {
-          clear()
+        if (!sent) {
+          return
+        }
+        if (currentSession.current === target) {
+          // Clear only what the send delivered: text typed while it was in
+          // flight stays where it is.
+          if (sameDraft(readDraft(editor), submitted)) {
+            clear()
+          }
+          editor.focus()
+          return
+        }
+        // The switch already flushed the submitted draft under its own id;
+        // drop it there, so going back to that session starts clean.
+        if (sameDraft(loadDraft(storage, target), submitted)) {
+          saveDraft(storage, target, emptyDraft)
         }
       })
       .finally(() => {
-        inFlight.current = false
-        setSending(false)
+        inFlight.current.delete(target)
+        setSending(new Set(inFlight.current))
       })
   }
 
   useEffect(
     () =>
       registerSubmitKeys(editor, {
-        canSubmit: () => !inFlight.current,
+        canSubmit: () => !inFlight.current.has(currentSession.current),
         submit: () => submitRef.current(),
       }),
     [editor],
@@ -103,9 +130,9 @@ export default function Composer({
     <div className={styles.composer}>
       {above}
       <QueueStrip queued={queued} onClear={onClearQueue} />
-      <form className={styles.form} aria-label="Composer" onSubmit={onFormSubmit}>
+      <form className={styles.form} aria-label="Composer" aria-busy={busy} onSubmit={onFormSubmit}>
         <div className={styles.card}>
-          <div className={editorStyles.wrap}>
+          <div className={clsx(editorStyles.wrap, styles.editor)}>
             <ContentEditable
               editor={editor}
               editable

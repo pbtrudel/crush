@@ -1,5 +1,6 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { $getSelection, $isRangeSelection } from 'lexical'
 import { describe, expect, it, vi } from 'vitest'
 
 import { memoryStorage } from '../app/storage'
@@ -56,6 +57,80 @@ describe('Composer', () => {
     pressKey(box(), 'Enter')
     await act(async () => undefined)
     expect(readDraft(editorIn(box()))).toEqual(textDraft('keep me'))
+  })
+
+  it('reads the draft when the send starts, not when it rendered', () => {
+    const onSubmit = vi.fn(async () => false)
+    render(<Composer {...props({ onSubmit })} />)
+    typeText(box(), 'typed')
+    // The edit lands in the editor and the key arrives before React has
+    // painted the new draft, as a paste or an IME commit can.
+    act(() => {
+      editorIn(box()).update(
+        () => {
+          const selection = $getSelection()
+          if ($isRangeSelection(selection)) {
+            selection.insertText(' more')
+          }
+        },
+        { discrete: true },
+      )
+      fireEvent.keyDown(box(), { key: 'Enter' })
+    })
+    expect(onSubmit).toHaveBeenCalledWith({ draft: textDraft('typed more'), files: [] })
+  })
+
+  it('leaves text typed after the send in the editor', async () => {
+    let finish: (sent: boolean) => void = () => undefined
+    const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => (finish = resolve)))
+    render(<Composer {...props({ onSubmit })} />)
+    typeText(box(), 'sent')
+    pressKey(box(), 'Enter')
+    typeText(box(), ' more')
+    await act(async () => finish(true))
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('sent more'))
+  })
+
+  it('clears the sent draft in its own session when the reply lands after a switch', async () => {
+    let finish: (sent: boolean) => void = () => undefined
+    const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => (finish = resolve)))
+    const storage = memoryStorage()
+    saveDraft(storage, 's2', textDraft('second session'))
+    const view = render(<Composer {...props({ storage, sessionId: 's1', onSubmit })} />)
+    typeText(box(), 'sent to one')
+    pressKey(box(), 'Enter')
+    view.rerender(<Composer {...props({ storage, sessionId: 's2', onSubmit })} />)
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('second session'))
+    await act(async () => finish(true))
+    view.rerender(<Composer {...props({ storage, sessionId: 's1', onSubmit })} />)
+    expect(readDraft(editorIn(box())).parts).toEqual([])
+    expect(loadDraft(storage, 's2')).toEqual(textDraft('second session'))
+  })
+
+  it('sends from another session while one send is pending', async () => {
+    const finishes: ((sent: boolean) => void)[] = []
+    const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => finishes.push(resolve)))
+    const storage = memoryStorage()
+    const view = render(<Composer {...props({ storage, sessionId: 's1', onSubmit })} />)
+    typeText(box(), 'one')
+    pressKey(box(), 'Enter')
+    view.rerender(<Composer {...props({ storage, sessionId: 's2', onSubmit })} />)
+    typeText(box(), 'two')
+    pressKey(box(), 'Enter')
+    expect(onSubmit).toHaveBeenCalledTimes(2)
+    await act(async () => finishes.forEach((finish) => finish(true)))
+  })
+
+  it('focuses the editor and marks the form busy around a send', async () => {
+    let finish: (sent: boolean) => void = () => undefined
+    const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => (finish = resolve)))
+    render(<Composer {...props({ onSubmit })} />)
+    typeText(box(), 'send me')
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(screen.getByRole('form', { name: 'Composer' })).toHaveAttribute('aria-busy', 'true')
+    await act(async () => finish(true))
+    expect(box()).toHaveFocus()
+    expect(screen.getByRole('form', { name: 'Composer' })).toHaveAttribute('aria-busy', 'false')
   })
 
   it('keeps the draft across a remount, per session', () => {

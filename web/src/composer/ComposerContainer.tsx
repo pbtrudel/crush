@@ -4,10 +4,10 @@ import type { ApiClient } from '../api/http'
 import { errorText, useToasts } from '../app/toasts'
 import type { AppState, AppStore } from '../store/app'
 import { useStore, type Store } from '../store/store'
-import { createComposerApi, type PromptResponse } from './api'
+import { createComposerApi } from './api'
 import Composer, { type Submission } from './Composer'
-import { draftMentions, draftText, emptyDraft } from './draft'
-import { pruneDrafts, saveDraft } from './drafts'
+import { draftMentions, draftText } from './draft'
+import { pruneDrafts } from './drafts'
 
 export interface ComposerContainerProps {
   sessionId: string | null
@@ -31,46 +31,54 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
   )
   const agentReady = useStore(store, (state) => state.bootstrap?.model.agent_ready ?? false)
   const sessions = useStore(store, (state) => state.sessions)
-  // The last prompt answer is kept whole: it names the mentions the
-  // gateway skipped, which the composer shows with the rest of its
-  // results.
-  const lastAnswer = useRef<PromptResponse | null>(null)
-  // opened names the session a send had to create. The ~new draft is
-  // cleared once that session is open, after the composer wrote the last
-  // pending edit under it, so a sent prompt cannot come back.
-  const opened = useRef<string | null>(null)
+  // created is the session a first send had to make. A retry after a
+  // refused prompt sends to that same session instead of leaving an empty
+  // one behind for every attempt; a success clears it.
+  const created = useRef<string | null>(null)
+  // view follows the selection; the success below compares against it, so a
+  // send made from the new-session view never opens its session while the
+  // person is reading another one.
+  const view = useRef(sessionId)
+  view.current = sessionId
 
   // An empty list means the session list failed to load, not that every
-  // session is gone, the same rule the seen marks follow.
+  // session is gone, the same rule the seen marks follow. The selected
+  // session keeps its draft even before its row arrives.
   useEffect(() => {
-    if (sessions.length > 0) {
-      pruneDrafts(storage, sessions.map((row) => row.id))
+    if (sessions.length === 0) {
+      return
     }
-  }, [sessions, storage])
-
-  useEffect(() => {
-    if (opened.current !== null && opened.current === sessionId) {
-      saveDraft(storage, null, emptyDraft)
-      opened.current = null
+    const live = sessions.map((row) => row.id)
+    if (sessionId !== null && !live.includes(sessionId)) {
+      live.push(sessionId)
     }
-  }, [sessionId, storage])
+    pruneDrafts(storage, live)
+  }, [sessions, sessionId, storage])
 
   // ensureSession answers the open session, creating one when none is.
-  const ensureSession = useCallback(async () => sessionId ?? api.createSession(), [api, sessionId])
+  const ensureSession = useCallback(async () => {
+    if (sessionId !== null) {
+      return sessionId
+    }
+    if (created.current === null) {
+      created.current = await api.createSession()
+    }
+    return created.current
+  }, [api, sessionId])
 
   const onSubmit = useCallback(
     async ({ draft, files }: Submission) => {
       try {
         const id = await ensureSession()
-        lastAnswer.current = await api.sendPrompt(id, {
+        await api.sendPrompt(id, {
           text: draftText(draft),
           files,
           mentions: draftMentions(draft),
         })
-        if (sessionId === null) {
-          // The session opens only now, after the send went through; the
-          // draft it was written from is cleared with it.
-          opened.current = id
+        created.current = null
+        if (sessionId === null && view.current === null) {
+          // The session opens only now, after the send went through, and
+          // only while the new-session view is still the one on screen.
           store.selectSession(id)
         }
         return true
