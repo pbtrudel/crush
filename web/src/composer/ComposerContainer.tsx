@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../api/http'
 import type { ModelInfo } from '../api/wire'
 import { errorText, useToasts } from '../app/toasts'
+import { isTurnActive } from '../chat/toolStatus'
 import type { AppState, AppStore } from '../store/app'
 import { useStore, type Store } from '../store/store'
 import { ActionRefusal, actionSpecs, actionSource, refusal, runAction, type ActionResult } from './actions'
@@ -84,6 +85,11 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
   const inputMode = useStore(store, (state) => state.inputMode)
   const planReadySessionId = useStore(store, (state) => state.planReadySessionId)
   const sessions = useStore(store, (state) => state.sessions)
+  // A bootstrap is the one update that moves both counters at once: a
+  // snapshot moves the page counter only, and a model frame the model one.
+  // The plan card uses the pair to see a full resync.
+  const pageGeneration = useStore(store, (state) => state.generation)
+  const modelEpoch = useStore(store, (state) => state.modelGeneration)
   // The recall list is the session's user messages, memoised on the
   // prompts alone: a streamed assistant delta makes a new message array
   // but not a new list, so the composer does not re-render for it.
@@ -216,24 +222,37 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
   // planStatus is the planned session's own run state. A browser prompt
   // does not clear the pending plan at the gateway, so a revision run leaves
   // the same plan_ready session id in place; the run is how a kept plan
-  // becomes a new one. Clearing the hide on running and holding the card
-  // until the run settles shows the revised plan without claiming it is
-  // ready while the agent still works.
+  // becomes a new one. A run can be working or waiting for a permission or
+  // a question, so isTurnActive is the test, not 'running' alone. Clearing
+  // the hide on it and holding the card until the run settles shows the
+  // revised plan without claiming it is ready while the agent still works.
   const planStatus =
     planReadySessionId === ''
       ? undefined
       : sessions.find((row) => row.id === planReadySessionId)?.status
+  const planTurnActive = isTurnActive(planStatus)
   // hiddenPlan is the plan the person kept planning. It hides the card
   // while the terminal still reports that same plan; the terminal clears
   // the plan when it is confirmed or superseded, a run in the planned
   // session replaces it, and a frame about anything else is not a new plan.
   const [hiddenPlan, setHiddenPlan] = useState<string | null>(null)
   useEffect(() => {
-    if (hiddenPlan !== null && (hiddenPlan !== planReadySessionId || planStatus === 'running')) {
+    if (hiddenPlan !== null && (hiddenPlan !== planReadySessionId || planTurnActive)) {
       setHiddenPlan(null)
     }
-  }, [hiddenPlan, planReadySessionId, planStatus])
-  const showPlan = planReady && planStatus !== 'running' && hiddenPlan !== planReadySessionId
+  }, [hiddenPlan, planReadySessionId, planTurnActive])
+  const showPlan = planReady && !planTurnActive && hiddenPlan !== planReadySessionId
+  // A bootstrap is a full resync: a revision may have run while the tab was
+  // away, so the kept plan is forgotten rather than hiding the new one
+  // forever. The cost is one extra Keep planning click after a reconnect.
+  const resync = useRef({ generation: pageGeneration, model: modelEpoch })
+  useEffect(() => {
+    const before = resync.current
+    resync.current = { generation: pageGeneration, model: modelEpoch }
+    if (pageGeneration !== before.generation && modelEpoch !== before.model) {
+      setHiddenPlan(null)
+    }
+  }, [modelEpoch, pageGeneration])
   // focusTick asks the composer to give the editor back after a card hides
   // while another one stays open; the card-local focus restore cannot reach
   // the editor from the card.

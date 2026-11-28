@@ -1258,6 +1258,70 @@ describe('ComposerContainer', () => {
     expect(screen.getByRole('region', { name: 'Plan ready' })).toBeInTheDocument()
   })
 
+  // A revision can wait for a permission or a question: pending_interaction
+  // is still a live run, so the card stays hidden through it and shows only
+  // when the session is idle again.
+  it('keeps the plan card hidden while a revision run waits for an answer', async () => {
+    const { client, store } = setup()
+    store.applyFrame({ seq: 3, type: 'plan_ready', payload: { session_id: 's1' } })
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Keep planning' }))
+    expect(screen.queryByRole('region', { name: 'Plan ready' })).toBeNull()
+    act(() =>
+      store.applyFrame({ seq: 4, type: 'session_status', payload: { session_id: 's1', status: 'running' } }),
+    )
+    expect(screen.queryByRole('region', { name: 'Plan ready' })).toBeNull()
+    act(() =>
+      store.applyFrame({
+        seq: 5,
+        type: 'session_status',
+        payload: { session_id: 's1', status: 'pending_interaction' },
+      }),
+    )
+    expect(screen.queryByRole('region', { name: 'Plan ready' })).toBeNull()
+    act(() =>
+      store.applyFrame({ seq: 6, type: 'session_status', payload: { session_id: 's1', status: 'idle' } }),
+    )
+    expect(screen.getByRole('region', { name: 'Plan ready' })).toBeInTheDocument()
+  })
+
+  it('treats a waiting run that never reported running as a revision', async () => {
+    const { client, store } = setup()
+    store.applyFrame({ seq: 3, type: 'plan_ready', payload: { session_id: 's1' } })
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Keep planning' }))
+    expect(screen.queryByRole('region', { name: 'Plan ready' })).toBeNull()
+    act(() =>
+      store.applyFrame({
+        seq: 4,
+        type: 'session_status',
+        payload: { session_id: 's1', status: 'pending_interaction' },
+      }),
+    )
+    expect(screen.queryByRole('region', { name: 'Plan ready' })).toBeNull()
+    act(() =>
+      store.applyFrame({ seq: 5, type: 'session_status', payload: { session_id: 's1', status: 'idle' } }),
+    )
+    expect(screen.getByRole('region', { name: 'Plan ready' })).toBeInTheDocument()
+  })
+
+  // A bootstrap is a full resync: a revision may have run while the tab was
+  // away, so the kept plan is forgotten and the card shows again.
+  it('shows a kept plan again after a bootstrap resync', async () => {
+    const { client, store } = setup()
+    store.applyFrame({ seq: 3, type: 'plan_ready', payload: { session_id: 's1' } })
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Keep planning' }))
+    expect(screen.queryByRole('region', { name: 'Plan ready' })).toBeNull()
+    act(() =>
+      store.applyBootstrap({
+        ...bootstrap,
+        plan_ready_session_id: 's1',
+      } as unknown as Bootstrap),
+    )
+    expect(screen.getByRole('region', { name: 'Plan ready' })).toBeInTheDocument()
+  })
+
   // The editor's Escape takes the handoff's in-flight guard, not a second
   // path around it: a failed handoff must keep the card visible.
   it('holds the editor Escape while a handoff is in flight, and keeps the card when it fails', async () => {
