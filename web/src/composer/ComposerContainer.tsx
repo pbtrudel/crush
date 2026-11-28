@@ -275,18 +275,23 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
       if (pendingRuns.current.has(sessionId)) {
         return false
       }
+      const mentions = draftMentions(draft)
       // A leading command chip is an action, and the rest of the draft is
       // its argument. It is dispatched, never sent as a prompt.
       const command = leadingCommand(draft)
       if (command !== null) {
-        // A skill chip or an attached file would be dropped silently by a
-        // route that only takes text, so the action refuses them instead.
-        return dispatch(command.id as ActionId, draftText(draft), files.length + draftSkills(draft).length)
+        // A skill or mention chip, or an attached file, would be dropped
+        // silently by a route that only takes text, so the action refuses
+        // them instead.
+        return dispatch(
+          command.id as ActionId,
+          draftText(draft),
+          files.length + draftSkills(draft).length + mentions.length,
+        )
       }
       // The gateway refuses more than twenty mentions; refusing here as
       // well costs no request and leaves the draft where the person wrote
       // it, ready to be trimmed.
-      const mentions = draftMentions(draft)
       if (mentions.length > maxPromptMentions) {
         toasts.push('info', `A prompt can mention at most ${maxPromptMentions} files.`)
         return false

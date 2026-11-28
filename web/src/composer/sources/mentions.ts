@@ -41,9 +41,6 @@ const skipReasons: Record<string, string> = {
 // skippedMentionsText names every mention the gateway did not attach, with
 // the reason it was left out, in one sentence for one toast.
 export function skippedMentionsText(skipped: readonly SkippedMention[]): string {
-  const named = skipped.map(({ path, reason }) => {
-    const human = skipReasons[reason] ?? (reason === '' ? 'not attached' : reason)
-    return `@${path} (${human})`
-  })
+  const named = skipped.map(({ path, reason }) => `@${path} (${skipReasons[reason] ?? reason})`)
   return named.length === 0 ? '' : `Skipped ${named.join(', ')}.`
 }

@@ -29,23 +29,6 @@ describe('mentionSource', () => {
     await source.fetch('ab', controller.signal)
     expect(completeFiles).toHaveBeenCalledTimes(2)
   })
-
-  it('cancels the gateway request with the signal the menu gave it', async () => {
-    const completeFiles = vi.fn(
-      (_query: string, signal?: AbortSignal) =>
-        new Promise<string[]>((_resolve, reject) => {
-          signal?.addEventListener('abort', () =>
-            reject(new DOMException('The operation was aborted.', 'AbortError')),
-          )
-        }),
-    )
-    const source = mentionSource({ completeFiles } as unknown as ComposerApi)
-    const controller = new AbortController()
-    const pending = source.fetch('par', controller.signal)
-    controller.abort()
-    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
-    expect(completeFiles).toHaveBeenCalledWith('par', controller.signal)
-  })
 })
 
 describe('splitPath', () => {

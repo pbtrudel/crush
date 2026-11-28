@@ -82,7 +82,7 @@ function scripted() {
 // and its answer waits until the matching release is called. It is how a
 // test keeps a run in flight while it presses another key.
 function gated(answers: Record<string, Response>, held: string[]) {
-  const calls: { method: string; path: string; body: unknown }[] = []
+  const calls: { method: string; path: string; body: unknown; signal?: AbortSignal | null }[] = []
   const gates = new Map<string, { promise: Promise<void>; release: () => void }>()
   for (const route of held) {
     let release: () => void = () => undefined
@@ -94,8 +94,29 @@ function gated(answers: Record<string, Response>, held: string[]) {
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input)
     const method = init?.method ?? 'GET'
-    calls.push({ method, path, body: init?.body })
-    await gates.get(`${method} ${path}`)?.promise
+    calls.push({ method, path, body: init?.body, signal: init?.signal })
+    const gate = gates.get(`${method} ${path}`)
+    if (gate !== undefined) {
+      // A held request still honours its abort signal, the way fetch does:
+      // the menu aborts a query as soon as the next character arrives.
+      await new Promise<void>((resolve, reject) => {
+        const signal = init?.signal
+        if (signal === null || signal === undefined) {
+          gate.promise.then(resolve, reject)
+          return
+        }
+        if (signal.aborted) {
+          reject(new DOMException('The operation was aborted.', 'AbortError'))
+          return
+        }
+        signal.addEventListener(
+          'abort',
+          () => reject(new DOMException('The operation was aborted.', 'AbortError')),
+          { once: true },
+        )
+        gate.promise.then(resolve, reject)
+      })
+    }
     return answers[`${method} ${path}`] ?? new Response(JSON.stringify({ accepted: true }), { status: 202 })
   })
   const client = new ApiClient({ storage: memoryStorage({ 'crush.token': 't' }), fetchImpl })
@@ -1035,6 +1056,26 @@ describe('ComposerContainer', () => {
     ])
   })
 
+  it('refuses an action that carries a mention chip', async () => {
+    const { client, store, toasts, calls } = setup()
+    const storage = chipDraft('note', '/note', ' buy milk', 's1', [{ kind: 'mention', path: 'a.go' }])
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    pressKey(box(), 'Enter')
+    await waitFor(() =>
+      expect(toasts.get()).toMatchObject([{ tone: 'info', text: 'Actions do not take attachments.' }]),
+    )
+    expect(calls).toHaveLength(0)
+    expect(readDraft(editorIn(box())).parts).toEqual([
+      { kind: 'command', id: 'note', label: '/note' },
+      { kind: 'text', text: ' buy milk' },
+      { kind: 'mention', path: 'a.go' },
+    ])
+  })
+
   it('refuses an unknown stored action chip plainly', async () => {
     const { client, store, toasts, calls } = setup()
     const storage = chipDraft('bogus', '/bogus', '', 's1')
@@ -1438,6 +1479,33 @@ describe('ComposerContainer', () => {
     const form = calls.find((call) => call.path === '/api/sessions/s1/prompt')?.body as FormData
     expect(form.get('prompt')).toBe('Fix @internal/parser.go')
     expect(form.getAll('mentions')).toEqual(['internal/parser.go'])
+  })
+
+  it('aborts an earlier file completion when the query moves on, without a toast', async () => {
+    const { client, store, toasts, calls } = gated(
+      {
+        'GET /api/complete/files?q=a': new Response(JSON.stringify({ files: [] }), { status: 200 }),
+        'GET /api/complete/files?q=ab': new Response(JSON.stringify({ files: ['ab.go'] }), { status: 200 }),
+      },
+      ['GET /api/complete/files?q=a'],
+    )
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />
+      </ToastContext.Provider>,
+    )
+    const textbox = box()
+    await waitFor(() => expect(textbox).toHaveAttribute('data-extras', extrasMarker))
+    typeText(textbox, '@a')
+    await waitFor(() => expect(calls.some((call) => call.path === '/api/complete/files?q=a')).toBe(true))
+    typeText(textbox, 'b')
+    await waitFor(() => expect(calls.some((call) => call.path === '/api/complete/files?q=ab')).toBe(true))
+    // The first query nobody is looking at anymore was cancelled, and its
+    // failure is not news: the Files menu shows only the new answer.
+    expect(calls.find((call) => call.path === '/api/complete/files?q=a')?.signal?.aborted).toBe(true)
+    expect(toasts.get()).toEqual([])
+    const files = await screen.findByRole('listbox', { name: 'Files' })
+    expect(within(files).getByRole('option', { name: 'ab.go' })).toBeVisible()
   })
 
   it('sends a repeated mention once', async () => {
