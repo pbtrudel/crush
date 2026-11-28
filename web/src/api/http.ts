@@ -98,17 +98,21 @@ export class ApiClient {
       init.body = JSON.stringify(body)
     }
     const response = await this.fetchImpl(path, init)
-    if (!response.ok) {
-      throw await toHttpError(response)
+    return readBody<T>(response)
+  }
+
+  // sendForm posts multipart form data: the prompt route takes files. The
+  // browser writes the Content-Type with its boundary, so none is set here.
+  async sendForm<T>(path: string, form: FormData): Promise<T> {
+    if (this.token === null) {
+      throw new HttpError(401, 'unauthorized', 'the tab has no token')
     }
-    // Several routes answer 202 or 204 with no body (follow, cancel, queue
-    // clear, detach), so the body is read as text and parsed only when it is
-    // there.
-    const text = await response.text()
-    if (text === '') {
-      return undefined as T
-    }
-    return JSON.parse(text) as T
+    const response = await this.fetchImpl(path, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${this.token}` },
+      body: form,
+    })
+    return readBody<T>(response)
   }
 
   // wsProtocols are the entries the stream offers: the token entry beside the
@@ -116,6 +120,20 @@ export class ApiClient {
   wsProtocols(): string[] {
     return ['crush.v2', `crush.auth.${this.token ?? ''}`]
   }
+}
+
+// readBody answers a response's JSON, or undefined for an empty body, and
+// throws the gateway's error for a refusal. Several routes answer 202 or
+// 204 with no body, so the body is read as text first.
+async function readBody<T>(response: Response): Promise<T> {
+  if (!response.ok) {
+    throw await toHttpError(response)
+  }
+  const text = await response.text()
+  if (text === '') {
+    return undefined as T
+  }
+  return JSON.parse(text) as T
 }
 
 // toHttpError builds the error a failed response throws. The message is the

@@ -2,8 +2,10 @@ import type {
   AgentRun,
   Bootstrap,
   MessageEvent,
+  ModelInfo,
   ParsedFrame,
   SessionEvent,
+  SessionQueue,
   SessionRow,
   SessionSnapshot,
   SessionStatus,
@@ -80,6 +82,15 @@ export interface AppState {
   // gatewayClosing records the gateway_closing frame: Crush is shutting down
   // and no reconnect can succeed until the terminal hands out a new link.
   gatewayClosing: boolean
+  // permissionMode is the workspace's permission mode as the gateway
+  // writes it: normal, yolo or sysadmin.
+  permissionMode: string
+  // inputMode is the terminal's plan or code mode; it is global, not per
+  // session.
+  inputMode: 'plan' | 'code'
+  // planReadySessionId is the session whose ready plan waits for a handoff,
+  // or '' when none does.
+  planReadySessionId: string
 }
 
 export const emptySessionData: SessionData = {
@@ -135,6 +146,9 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
     lastSeen: readSeen(storage),
     error: null,
     gatewayClosing: false,
+    permissionMode: 'normal',
+    inputMode: 'code',
+    planReadySessionId: '',
   })
   // persistSeen writes lastSeen through after an action. Only a new reference
   // is durable: markSeen and pruneSeen hand back their input when they
@@ -157,6 +171,10 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
       persistSeen(before)
     },
     setConnection: (connection: ConnectionState) => store.set({ connection }),
+    // applyModel writes the model a select or reasoning route answered with,
+    // so every reader of the bootstrap model sees the new one at once.
+    applyModel: (info: ModelInfo) =>
+      store.set((state) => (state.bootstrap === null ? {} : { bootstrap: { ...state.bootstrap, model: info } })),
     dismissError: () => store.set({ error: null }),
     selectSession: (sessionID: string) => {
       const before = store.get().lastSeen
@@ -258,6 +276,7 @@ export interface AppStore {
   applyBootstrap(payload: Bootstrap): void
   applyFrame(frame: ParsedFrame): void
   setConnection(connection: ConnectionState): void
+  applyModel(info: ModelInfo): void
   selectSession(sessionID: string): void
   releaseSession(sessionID: string): void
   forgetSession(sessionID: string): void
@@ -310,6 +329,9 @@ export function reduceBootstrap(state: AppState, payload: Bootstrap): AppState {
     // the closing mark it left behind are both stale now.
     error: null,
     gatewayClosing: false,
+    permissionMode: payload.permission_mode,
+    inputMode: payload.input_mode,
+    planReadySessionId: payload.plan_ready_session_id ?? '',
   }
 }
 
@@ -456,7 +478,7 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
       if (state.bootstrap === null) {
         return state
       }
-      return { ...state, bootstrap: { ...state.bootstrap, model: frame.payload as Bootstrap['model'] } }
+      return { ...state, bootstrap: { ...state.bootstrap, model: frame.payload as ModelInfo } }
     }
     case 'agent_runs': {
       // The run registry names the session of every subagent that started.
@@ -490,6 +512,22 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
       // until its token is refused, but the tab can say at once that the
       // terminal is gone.
       return { ...state, gatewayClosing: true }
+    }
+    case 'permission_mode_changed': {
+      const event = frame.payload as { payload: { mode: string } }
+      return { ...state, permissionMode: event.payload.mode }
+    }
+    case 'input_mode_changed': {
+      return { ...state, inputMode: (frame.payload as { mode: 'plan' | 'code' }).mode }
+    }
+    case 'plan_ready': {
+      return { ...state, planReadySessionId: (frame.payload as { session_id: string }).session_id }
+    }
+    case 'session_queue': {
+      // A per-session frame, buffered behind the subscription's snapshot,
+      // so it is always newer than the queue the snapshot carried.
+      const queue = frame.payload as SessionQueue
+      return { ...state, ...patchSession(state, queue.session_id, { queued: queue.queued }) }
     }
     default: {
       return state

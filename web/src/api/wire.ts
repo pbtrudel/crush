@@ -59,8 +59,14 @@ export const modelInfoSchema = z
     provider: z.string(),
     context_window: z.number(),
     agent_ready: z.boolean(),
+    // The reasoning controls the picker offers for the main model.
+    can_reason: z.boolean().optional().default(false),
+    effort_levels: z.array(z.string()).optional().default([]),
+    reasoning_effort: z.string().optional().default(''),
+    think: z.boolean().optional().default(false),
   })
   .passthrough()
+export type ModelInfo = z.infer<typeof modelInfoSchema>
 
 export const serverInfoSchema = z.object({ state: z.string() }).passthrough()
 
@@ -75,6 +81,7 @@ export const bootstrapSchema = z
     agent_ready: z.boolean(),
     permission_mode: z.string(),
     input_mode: z.enum(['plan', 'code']),
+    plan_ready_session_id: z.string().optional().default(''),
     lsp: z.record(z.string(), serverInfoSchema),
     mcp: z.record(z.string(), serverInfoSchema),
     agent_runs: agentRunsSchema,

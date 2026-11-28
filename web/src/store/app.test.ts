@@ -29,10 +29,21 @@ const bootstrap: Bootstrap = {
     { id: 's1', parent_session_id: '', title: 'Parser refactor', message_count: 2, updated_at: 20, status: 'idle' },
     { id: 's2', parent_session_id: '', title: 'Tests', message_count: 0, updated_at: 10, status: 'running' },
   ],
-  model: { id: 'm', name: 'M', provider: 'p', context_window: 1, agent_ready: true },
+  model: {
+    id: 'm',
+    name: 'M',
+    provider: 'p',
+    context_window: 1,
+    agent_ready: true,
+    can_reason: false,
+    effort_levels: [],
+    reasoning_effort: '',
+    think: false,
+  },
   agent_ready: true,
   permission_mode: 'normal',
   input_mode: 'code',
+  plan_ready_session_id: '',
   lsp: {},
   mcp: {},
   agent_runs: [],
@@ -1215,5 +1226,36 @@ describe('model_changed frames', () => {
       payload: { id: 'm2', name: 'Bigger', provider: 'p', context_window: 400000, agent_ready: true },
     })
     expect(store.get().bootstrap?.model.context_window).toBe(400000)
+  })
+})
+
+describe('composer state', () => {
+  it('starts from the bootstrap modes and follows their frames', () => {
+    let state = reduceBootstrap(createAppStore(memoryStorage()).get(), {
+      ...bootstrap,
+      permission_mode: 'normal',
+      input_mode: 'code',
+      plan_ready_session_id: 's1',
+    } as Bootstrap)
+    expect([state.permissionMode, state.inputMode, state.planReadySessionId]).toEqual(['normal', 'code', 's1'])
+    state = reduceFrame(state, frame('permission_mode_changed', { type: 'updated', payload: { mode: 'yolo' } }))
+    state = reduceFrame(state, frame('input_mode_changed', { mode: 'plan' }))
+    state = reduceFrame(state, frame('plan_ready', { session_id: '' }))
+    expect([state.permissionMode, state.inputMode, state.planReadySessionId]).toEqual(['yolo', 'plan', ''])
+  })
+
+  it('writes a live queue into the session it names, and only one the tab holds', () => {
+    let state = snapshotOf(reduceBootstrap(createAppStore(memoryStorage()).get(), bootstrap), 's1')
+    state = reduceFrame(state, frame('session_queue', { session_id: 's1', queued: ['and the tests'] }, 3, 's1'))
+    state = reduceFrame(state, frame('session_queue', { session_id: 's2', queued: ['ignored'] }, 4, 's2'))
+    expect(state.sessionData.s1.queued).toEqual(['and the tests'])
+    expect(state.sessionData.s2).toBeUndefined()
+  })
+
+  it('applies a model a route answered with', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrap)
+    store.applyModel({ ...bootstrap.model, id: 'm2', name: 'Model Two' })
+    expect(store.get().bootstrap?.model.name).toBe('Model Two')
   })
 })
