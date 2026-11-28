@@ -14,6 +14,7 @@ import GoalStrip from './GoalStrip'
 import { handlePick, skillFiles, type ArgsRequest } from './picks'
 import { createRecallSelector } from './recall'
 import SideAnswer from './SideAnswer'
+import { maxPromptMentions, mentionSource, skippedMentionsText } from './sources/mentions'
 import { commandSource, mcpPromptSource, skillSource } from './sources/slash'
 import type { ActionId, ComposerPick, PickEditor } from './triggers/types'
 
@@ -282,17 +283,34 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
         // route that only takes text, so the action refuses them instead.
         return dispatch(command.id as ActionId, draftText(draft), files.length + draftSkills(draft).length)
       }
+      // The gateway refuses more than twenty mentions; refusing here as
+      // well costs no request and leaves the draft where the person wrote
+      // it, ready to be trimmed.
+      const mentions = draftMentions(draft)
+      if (mentions.length > maxPromptMentions) {
+        toasts.push('info', `A prompt can mention at most ${maxPromptMentions} files.`)
+        return false
+      }
       try {
         const id = await ensureOpenSession()
         // A skill travels as the Markdown file the agent reads. A failed
         // attach fails the send: the draft, chips and all stay where they
         // are, and the toast names the reason.
         const skills = await skillFiles(api, draftSkills(draft))
-        await api.sendPrompt(id, {
+        const answer = await api.sendPrompt(id, {
           text: draftText(draft),
           files: [...files, ...skills],
-          mentions: draftMentions(draft),
+          mentions,
         })
+        // A mention the gateway skipped still names the file in the prompt
+        // and leaves it for the agent to read. Say which ones, with the
+        // session's title when the view moved while the send was in
+        // flight, so the report cannot be mistaken for the new session's.
+        if (answer.skipped.length > 0) {
+          const away = view.current === sessionId ? null : sessionTitle(store, id)
+          const report = skippedMentionsText(answer.skipped)
+          toasts.push('info', away === null ? report : `${away}: ${report}`)
+        }
         openedAfterSuccess(id)
         return true
       } catch (cause) {
@@ -300,11 +318,17 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
         return false
       }
     },
-    [api, dispatch, ensureOpenSession, openedAfterSuccess, sessionId, toasts],
+    [api, dispatch, ensureOpenSession, openedAfterSuccess, sessionId, store, toasts],
   )
 
   const sources = useMemo(
-    () => [actionSource(sessionId !== null), commandSource(api), skillSource(api), mcpPromptSource(api)],
+    () => [
+      actionSource(sessionId !== null),
+      commandSource(api),
+      skillSource(api),
+      mcpPromptSource(api),
+      mentionSource(api),
+    ],
     [api, sessionId],
   )
   const [argsRequest, setArgsRequest] = useState<ArgsRequest | null>(null)

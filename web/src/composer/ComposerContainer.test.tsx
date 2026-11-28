@@ -1404,4 +1404,217 @@ describe('ComposerContainer', () => {
     // comes from the side answer itself and never falls to the body.
     await waitFor(() => expect(box()).toHaveFocus())
   })
+
+  // A stored draft of text and mention chips, one per path.
+  function mentionDraft(text: string, paths: string[], session = 's1') {
+    return memoryStorage({
+      'crush.drafts': JSON.stringify({
+        [session]: [{ kind: 'text', text }, ...paths.map((path) => ({ kind: 'mention', path }))],
+      }),
+    })
+  }
+
+  it('completes a file after @, chips it and sends it as a mention', async () => {
+    const { client, store, calls } = setup({
+      'GET /api/complete/files?q=pars': new Response(
+        JSON.stringify({ files: ['internal/parser.go', 'README.md'], truncated: false }),
+        { status: 200 },
+      ),
+    })
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    const textbox = box()
+    await waitFor(() => expect(textbox).toHaveAttribute('data-extras', extrasMarker))
+    typeText(textbox, 'Fix @pars')
+    const files = await screen.findByRole('listbox', { name: 'Files' })
+    // A nested file names its directory beside its base; a root file has
+    // no directory to name, so its accessible name is just its base.
+    expect(within(files).getByRole('option', { name: 'parser.go, internal' })).toBeVisible()
+    expect(within(files).getByRole('option', { name: 'README.md' })).toBeVisible()
+    pressKey(textbox, 'Enter')
+    await act(async () => undefined)
+    expect(textbox.querySelector('[data-chip="mention"]')).toHaveTextContent('@internal/parser.go')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(calls.some((call) => call.path === '/api/sessions/s1/prompt')).toBe(true))
+    const form = calls.find((call) => call.path === '/api/sessions/s1/prompt')?.body as FormData
+    expect(form.get('prompt')).toBe('Fix @internal/parser.go')
+    expect(form.getAll('mentions')).toEqual(['internal/parser.go'])
+  })
+
+  it('sends a repeated mention once', async () => {
+    const storage = memoryStorage({
+      'crush.drafts': JSON.stringify({
+        s1: [
+          { kind: 'text', text: 'Compare ' },
+          { kind: 'mention', path: 'a.go' },
+          { kind: 'text', text: ' with ' },
+          { kind: 'mention', path: 'a.go' },
+        ],
+      }),
+    })
+    const { client, store, calls } = setup()
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />)
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(calls.some((call) => call.path === '/api/sessions/s1/prompt')).toBe(true))
+    const form = calls.find((call) => call.path === '/api/sessions/s1/prompt')?.body as FormData
+    expect(form.get('prompt')).toBe('Compare @a.go with @a.go')
+    expect(form.getAll('mentions')).toEqual(['a.go'])
+  })
+
+  it('shows the mentions the gateway skipped after a successful send', async () => {
+    const storage = mentionDraft('Read ', ['docs', 'missing.go', 'big.bin'])
+    const { client, store, toasts, calls } = setup({
+      'POST /api/sessions/s1/prompt': new Response(
+        JSON.stringify({
+          accepted: true,
+          skipped: [
+            { path: 'docs', reason: 'not_a_file' },
+            { path: 'missing.go', reason: 'missing' },
+            { path: 'big.bin', reason: 'too_large' },
+          ],
+        }),
+        { status: 202 },
+      ),
+    })
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    const textbox = box()
+    pressKey(textbox, 'Enter')
+    await waitFor(() =>
+      expect(toasts.get()).toMatchObject([
+        {
+          tone: 'info',
+          text: 'Skipped @docs (not a file), @missing.go (not found), @big.bin (too large to attach).',
+        },
+      ]),
+    )
+    // The send went through: the draft is delivered and cleared, and the
+    // skipped files are the toast's news.
+    expect(calls.some((call) => call.path === '/api/sessions/s1/prompt')).toBe(true)
+    await waitFor(() => expect(readDraft(editorIn(textbox))).toEqual(emptyDraft))
+  })
+
+  it('names the session in a skipped-mentions toast that lands after a switch', async () => {
+    const storage = mentionDraft('Read ', ['docs'])
+    const { client, store, toasts, calls, gates } = gated(
+      {
+        'POST /api/sessions/s1/prompt': new Response(
+          JSON.stringify({ accepted: true, skipped: [{ path: 'docs', reason: 'not_a_file' }] }),
+          { status: 202 },
+        ),
+      },
+      ['POST /api/sessions/s1/prompt'],
+    )
+    // s2 is live, so the bootstrap prune keeps its stored draft.
+    store.set({ sessions: [...store.get().sessions, { ...bootstrap.sessions[0], id: 's2', title: 'Two' }] })
+    render(
+      <ToastContext.Provider value={toasts}>
+        <Bound client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(calls.filter((call) => call.path === '/api/sessions/s1/prompt')).toHaveLength(1))
+    act(() => store.selectSession('s2'))
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s2'))
+    await act(async () => {
+      gates.get('POST /api/sessions/s1/prompt')?.release()
+    })
+    await waitFor(() =>
+      expect(toasts.get()).toMatchObject([{ tone: 'info', text: 'One: Skipped @docs (not a file).' }]),
+    )
+  })
+
+  it('sends twenty mentions', async () => {
+    const paths = Array.from({ length: 20 }, (_, index) => `f${index}.go`)
+    const storage = mentionDraft('Read ', paths)
+    const { client, store, calls } = setup()
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />)
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(calls.some((call) => call.path === '/api/sessions/s1/prompt')).toBe(true))
+    const form = calls.find((call) => call.path === '/api/sessions/s1/prompt')?.body as FormData
+    expect(form.getAll('mentions')).toEqual(paths)
+  })
+
+  it('refuses twenty-one mentions before any request and keeps the draft', async () => {
+    const paths = Array.from({ length: 21 }, (_, index) => `f${index}.go`)
+    const storage = mentionDraft('Read ', paths)
+    const { client, store, toasts, calls } = setup()
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    const textbox = box()
+    pressKey(textbox, 'Enter')
+    await waitFor(() =>
+      expect(toasts.get()).toMatchObject([{ tone: 'info', text: 'A prompt can mention at most 20 files.' }]),
+    )
+    // Nothing left the tab: no session was created and no prompt posted.
+    expect(calls).toHaveLength(0)
+    expect(readDraft(editorIn(textbox)).parts.filter((part) => part.kind === 'mention')).toHaveLength(21)
+  })
+
+  it('toasts a mention request over the size cap and keeps the draft', async () => {
+    const storage = mentionDraft('Read ', ['big.bin'])
+    const { client, store, toasts } = setup({
+      'POST /api/sessions/s1/prompt': new Response(
+        JSON.stringify({
+          code: 'mentions_too_large',
+          error: 'the mentioned files are over the 32 MiB request cap',
+        }),
+        { status: 400 },
+      ),
+    })
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    const textbox = box()
+    pressKey(textbox, 'Enter')
+    await waitFor(() =>
+      expect(toasts.get()).toMatchObject([
+        { tone: 'error', text: 'the mentioned files are over the 32 MiB request cap' },
+      ]),
+    )
+    expect(readDraft(editorIn(textbox))).toEqual({
+      parts: [
+        { kind: 'text', text: 'Read ' },
+        { kind: 'mention', path: 'big.bin' },
+      ],
+    })
+  })
+
+  it('toasts a refused mention path and keeps the draft', async () => {
+    const storage = mentionDraft('Read ', ['../etc/passwd'])
+    const { client, store, toasts } = setup({
+      'POST /api/sessions/s1/prompt': new Response(
+        JSON.stringify({
+          code: 'bad_mention',
+          error: 'a mention must name a file inside the working directory',
+        }),
+        { status: 400 },
+      ),
+    })
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    const textbox = box()
+    pressKey(textbox, 'Enter')
+    await waitFor(() =>
+      expect(toasts.get()).toMatchObject([
+        { tone: 'error', text: 'a mention must name a file inside the working directory' },
+      ]),
+    )
+    expect(readDraft(editorIn(textbox))).toEqual({
+      parts: [
+        { kind: 'text', text: 'Read ' },
+        { kind: 'mention', path: '../etc/passwd' },
+      ],
+    })
+  })
 })
