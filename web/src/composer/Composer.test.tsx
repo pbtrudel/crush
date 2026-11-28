@@ -1119,4 +1119,48 @@ describe('Composer', () => {
     expect(replaced).toBe(false)
     expect(readDraft(editorIn(box()))).toEqual(textDraft('gone'))
   })
+
+  it('keeps the picked token shut after a run pick', async () => {
+    const always = {
+      name: 'actions',
+      title: 'Crush',
+      trigger: '/' as const,
+      fetch: async () => [
+        { id: 'note', label: '/note', detail: '', pick: { kind: 'action' as const, action: 'note' as const } },
+      ],
+    }
+    const onPick = vi.fn()
+    render(<Composer {...props({ sources: [always], onPick })} />)
+    await openMenu('/no')
+    pressKey(box(), 'Enter')
+    await act(async () => undefined)
+    expect(onPick).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('listbox')).toBeNull()
+    // A caret move or more typing inside the token must not reopen the menu
+    // on text that was already picked; an update would before the latch.
+    typeText(box(), 'x')
+    await act(async () => undefined)
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('ignores a run pick while a run of the session is pending', async () => {
+    const onPick = vi.fn()
+    render(<Composer {...props({ sources: [noteSource], onPick, runPending: true })} />)
+    await openMenu('/no')
+    pressKey(box(), 'Enter')
+    await act(async () => undefined)
+    expect(onPick).not.toHaveBeenCalled()
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('refuses a send while a run of the session is pending', async () => {
+    const onSubmit = vi.fn(async () => true)
+    render(<Composer {...props({ onSubmit, runPending: true })} />)
+    typeText(box(), 'wait for it')
+    pressKey(box(), 'Enter')
+    await act(async () => undefined)
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+    expect(screen.getByRole('form', { name: 'Composer' })).toHaveAttribute('aria-busy', 'true')
+  })
 })

@@ -70,6 +70,20 @@ describe('ArgsForm', () => {
     }
   })
 
+  it('starts from the values a refused run came back with', async () => {
+    const run = vi.fn(async () => undefined)
+    render(
+      <ArgsForm
+        request={{ ...request(run), initial: { FILE: 'parser.go', NOTE: 'keep me' } }}
+        onDone={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('textbox', { name: 'File (required)' })).toHaveValue('parser.go')
+    expect(screen.getByRole('textbox', { name: 'Note' })).toHaveValue('keep me')
+    await userEvent.click(screen.getByRole('button', { name: 'Run' }))
+    expect(run).toHaveBeenCalledWith({ FILE: 'parser.go', NOTE: 'keep me' })
+  })
+
   it('cancels on Escape', async () => {
     const onDone = vi.fn()
     render(<ArgsForm request={request()} onDone={onDone} />)

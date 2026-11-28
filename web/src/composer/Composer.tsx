@@ -61,6 +61,9 @@ export interface ComposerProps {
   sources?: readonly TriggerSource[]
   // onPick acts on a picked item; editor swaps the typed trigger.
   onPick?(pick: ComposerPick, editor: PickEditor): void
+  // runPending says a command or MCP run from this session is in flight: no
+  // prompt may be sent and no second run started until it settles.
+  runPending?: boolean
   onSubmit(submission: Submission): Promise<boolean>
   onStop(): void
   onClearQueue(): void
@@ -74,6 +77,13 @@ export interface ComposerProps {
 // a prompt with no text, so a draft of blanks, or only a skill chip, waits.
 function canSend(draft: Draft): boolean {
   return !isDraftEmpty(draft) && draftText(draft) !== ''
+}
+
+// isRunPick says a pick starts a turn (or would, once Task 12 adds the
+// actions) rather than editing the draft in place. A run keeps its typed
+// trigger until it succeeds, so its token stays shut.
+function isRunPick(pick: ComposerPick): boolean {
+  return pick.kind === 'command' || pick.kind === 'mcp' || pick.kind === 'action'
 }
 
 // sameDraft compares two normalized drafts by what they contain.
@@ -90,6 +100,7 @@ export default function Composer({
   history = noHistory,
   sources,
   onPick,
+  runPending = false,
   onSubmit,
   onStop,
   onClearQueue,
@@ -112,11 +123,26 @@ export default function Composer({
   }, [menuState.open])
   const onPickRef = useRef(onPick)
   onPickRef.current = onPick
+  // runPendingRef mirrors the container's live answer for this session, so
+  // a key that arrives before the next render is still refused.
+  const runPendingRef = useRef(runPending)
+  runPendingRef.current = runPending
 
   const pickItem = useCallback(
     (item: MenuItem) => {
       const hit = stateRef.current.hit
-      close()
+      if (isRunPick(item.pick)) {
+        // A run keeps its typed trigger in the draft until it succeeds, so
+        // the token stays shut: a focus return or a caret move must not
+        // reopen the menu on text that was already picked. A second pick
+        // during the run is ignored rather than queued.
+        dismiss()
+        if (runPendingRef.current) {
+          return
+        }
+      } else {
+        close()
+      }
       if (hit === null) {
         return
       }
@@ -136,7 +162,7 @@ export default function Composer({
         },
       })
     },
-    [editor, close, stateRef],
+    [editor, close, dismiss, stateRef],
   )
 
   const menuKeys = useMemo<MenuKeys>(
@@ -212,7 +238,7 @@ export default function Composer({
   const inFlight = useRef(new Set<string | null>())
   const hintId = useId()
   const running = status === 'running' || status === 'pending_interaction'
-  const busy = sending.has(sessionId)
+  const busy = sending.has(sessionId) || runPending
   const ready = agentReady && canSend(draft) && !busy
   // currentSession follows the selection; the submit below captures the
   // session it sent for, so a send that finishes after a switch clears the
@@ -232,7 +258,9 @@ export default function Composer({
   const submitRef = useRef<() => void>(() => undefined)
   submitRef.current = () => {
     const target = sessionId
-    if (inFlight.current.has(target)) {
+    // A run in flight owns the session: its trigger is not a prompt, and a
+    // second Enter must not turn it into one.
+    if (runPendingRef.current || inFlight.current.has(target)) {
       return
     }
     const submitted = readDraft(editor)
@@ -289,7 +317,7 @@ export default function Composer({
   useEffect(
     () =>
       registerSubmitKeys(editor, {
-        canSubmit: () => !inFlight.current.has(currentSession.current),
+        canSubmit: () => !inFlight.current.has(currentSession.current) && !runPendingRef.current,
         submit: () => submitRef.current(),
       }),
     [editor],

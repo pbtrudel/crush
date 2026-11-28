@@ -158,19 +158,51 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
   const [argsRequest, setArgsRequest] = useState<ArgsRequest | null>(null)
   const closeArgs = useCallback(() => setArgsRequest(null), [])
 
+  // pendingRuns holds the sessions a picked command or MCP prompt is still
+  // running in, keyed by the view the pick came from (null is the
+  // new-session view). A run is one per session at a time: while one is in
+  // flight the composer refuses a prompt and ignores a second run pick.
+  const pendingRuns = useRef(new Set<string | null>())
+  const [runsPending, setRunsPending] = useState<ReadonlySet<string | null>>(() => new Set())
+  const markRun = useCallback((target: string | null, pending: boolean) => {
+    if (pending) {
+      pendingRuns.current.add(target)
+    } else {
+      pendingRuns.current.delete(target)
+    }
+    setRunsPending(new Set(pendingRuns.current))
+  }, [])
+
+  // A form belongs to the session it was opened in: a switch closes it, so
+  // its values can never run against the session the person moved to.
+  useEffect(() => {
+    setArgsRequest(null)
+  }, [sessionId])
+
   // onPick does what a / or @ menu entry asks for. A run that needs a
   // session starts in the one created for it, but the tab opens it only
   // after the run succeeded.
   const onPick = useCallback(
-    (pick: ComposerPick, editor: PickEditor) =>
+    (pick: ComposerPick, editor: PickEditor) => {
+      const target = sessionId
       handlePick(pick, editor, {
         api,
         ensureSession: ensureOpenSession,
         toasts,
-        askArgs: setArgsRequest,
+        // A form belongs to the view it was opened in: a refused run that
+        // lands after a switch must not bring it back into another session.
+        askArgs: (request) => {
+          if (view.current === target) {
+            setArgsRequest(request)
+          }
+        },
         opened: openedAfterSuccess,
-      }),
-    [api, ensureOpenSession, openedAfterSuccess, toasts],
+        runPending: () => pendingRuns.current.has(target),
+        runStarted: () => markRun(target, true),
+        runSettled: () => markRun(target, false),
+      })
+    },
+    [api, ensureOpenSession, markRun, openedAfterSuccess, sessionId, toasts],
   )
 
   const onStop = useCallback(() => {
@@ -195,6 +227,7 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
       history={history}
       sources={sources}
       onPick={onPick}
+      runPending={runsPending.has(sessionId)}
       onSubmit={onSubmit}
       onStop={onStop}
       onClearQueue={onClearQueue}

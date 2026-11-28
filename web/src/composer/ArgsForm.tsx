@@ -25,7 +25,7 @@ export default function ArgsForm({ request, onDone }: ArgsFormProps) {
   // measures the window itself.
   const lastCompositionEnd = useRef(Number.NEGATIVE_INFINITY)
   const [values, setValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(request.args.map((arg) => [arg.id, ''])),
+    Object.fromEntries(request.args.map((arg) => [arg.id, request.initial?.[arg.id] ?? ''])),
   )
   const [missing, setMissing] = useState<string | null>(null)
 

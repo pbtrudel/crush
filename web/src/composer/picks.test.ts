@@ -4,11 +4,22 @@ import { createToasts } from '../app/toasts'
 import type { ComposerApi } from './api'
 import { handlePick, skillFiles, type PickDeps } from './picks'
 
-function deps(api: Partial<ComposerApi>, askArgs = vi.fn()) {
+function deps(api: Partial<ComposerApi>, askArgs = vi.fn(), pending = () => false) {
   const opened = vi.fn()
+  const runStarted = vi.fn()
+  const runSettled = vi.fn()
   const toasts = createToasts()
-  const pick: PickDeps = { api: api as ComposerApi, ensureSession: async () => 's1', toasts, askArgs, opened }
-  return { ...pick, toasts, opened }
+  const pick: PickDeps = {
+    api: api as ComposerApi,
+    ensureSession: async () => 's1',
+    toasts,
+    askArgs,
+    opened,
+    runPending: pending,
+    runStarted,
+    runSettled,
+  }
+  return { ...pick, toasts, opened, runStarted, runSettled }
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -58,12 +69,69 @@ describe('handlePick', () => {
   })
 
   it('toasts a command the gateway refused and leaves the trigger in place', async () => {
-    const d = deps({ runCommand: vi.fn(async () => Promise.reject(new Error('x'))) })
+    const askArgs = vi.fn()
+    const d = deps({ runCommand: vi.fn(async () => Promise.reject(new Error('x'))) }, askArgs)
     const into = editor()
     handlePick({ kind: 'command', command: { id: 'a', title: 'a', description: '', kind: 'custom', args: [] } }, into, d)
     await flush()
     expect(d.toasts.get()[0]?.tone).toBe('error')
     expect(into.replace).not.toHaveBeenCalled()
+    expect(d.opened).not.toHaveBeenCalled()
+    // A run with nothing to fill in has no form to give back.
+    expect(askArgs).not.toHaveBeenCalled()
+  })
+
+  it('ignores a run pick while its session is already running one', async () => {
+    const runCommand = vi.fn(async () => undefined)
+    const askArgs = vi.fn()
+    const d = deps({ runCommand }, askArgs, () => true)
+    handlePick({ kind: 'command', command: hello }, editor(), d)
+    await flush()
+    expect(runCommand).not.toHaveBeenCalled()
+    expect(askArgs).not.toHaveBeenCalled()
+    expect(d.runStarted).not.toHaveBeenCalled()
+    // A chip is not a run: it still lands while a run is in flight.
+    const into = editor()
+    handlePick({ kind: 'skill', name: 'go-tests' }, into, d)
+    expect(into.replace).toHaveBeenCalledWith({ kind: 'skill', name: 'go-tests' })
+  })
+
+  it('brackets a run with runStarted and runSettled', async () => {
+    const order: string[] = []
+    const d = deps({
+      runCommand: async () => {
+        order.push('run')
+      },
+    })
+    d.runStarted.mockImplementation(() => order.push('started'))
+    d.runSettled.mockImplementation(() => order.push('settled'))
+    handlePick({ kind: 'command', command: hello }, editor(), d)
+    await flush()
+    expect(order).toEqual(['started', 'run', 'settled'])
+  })
+
+  it('gives the argument form back with the values a refused run came back with', async () => {
+    const runCommand = vi.fn(async () => Promise.reject(new Error('x')))
+    const askArgs = vi.fn()
+    const d = deps({ runCommand }, askArgs)
+    const fix = {
+      id: 'user:fix',
+      title: 'user:fix',
+      description: '',
+      kind: 'custom',
+      args: [{ id: 'FILE', title: 'File', description: '', required: true }],
+    }
+    handlePick({ kind: 'command', command: fix }, editor(), d)
+    expect(askArgs).toHaveBeenCalledTimes(1)
+    await askArgs.mock.calls[0][0].run({ FILE: 'parser.go' })
+    expect(d.toasts.get()).toHaveLength(1)
+    // The form comes back with what was typed, so the reason can be fixed.
+    expect(askArgs).toHaveBeenCalledTimes(2)
+    expect(askArgs.mock.calls[1][0]).toMatchObject({
+      title: '/user:fix',
+      args: fix.args,
+      initial: { FILE: 'parser.go' },
+    })
     expect(d.opened).not.toHaveBeenCalled()
   })
 

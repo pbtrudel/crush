@@ -75,6 +75,33 @@ function scripted() {
   return { client, store, toasts, calls }
 }
 
+// gated is setup with a hold on the named routes: the request is recorded
+// and its answer waits until the matching release is called. It is how a
+// test keeps a run in flight while it presses another key.
+function gated(answers: Record<string, Response>, held: string[]) {
+  const calls: { method: string; path: string; body: unknown }[] = []
+  const gates = new Map<string, { promise: Promise<void>; release: () => void }>()
+  for (const route of held) {
+    let release: () => void = () => undefined
+    const promise = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    gates.set(route, { promise, release })
+  }
+  const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input)
+    const method = init?.method ?? 'GET'
+    calls.push({ method, path, body: init?.body })
+    await gates.get(`${method} ${path}`)?.promise
+    return answers[`${method} ${path}`] ?? new Response(JSON.stringify({ accepted: true }), { status: 202 })
+  })
+  const client = new ApiClient({ storage: memoryStorage({ 'crush.token': 't' }), fetchImpl })
+  const store = createAppStore(memoryStorage())
+  store.applyBootstrap(bootstrap)
+  const toasts = createToasts()
+  return { client, store, toasts, calls, gates }
+}
+
 function createdFrame(id: string): ParsedFrame {
   return {
     seq: 9,
@@ -592,6 +619,9 @@ describe('ComposerContainer', () => {
     await userEvent.keyboard('{Escape}')
     expect(screen.queryByRole('form', { name: 'Arguments for /user:fix' })).toBeNull()
     await waitFor(() => expect(box()).toHaveFocus())
+    // The token was latched when it was picked: giving the focus back must
+    // not reopen the menu on it again.
+    expect(screen.queryByRole('listbox')).toBeNull()
     expect(readDraft(editorIn(box()))).toEqual(textDraft('/fix'))
     expect(calls.some((call) => call.path === '/api/commands/run')).toBe(false)
   })
@@ -644,5 +674,177 @@ describe('ComposerContainer', () => {
     cleanup()
     expect(loadDraft(storage, null)).toEqual(textDraft('/hello'))
     expect(calls.some((call) => call.path === '/api/commands/run')).toBe(true)
+  })
+
+  it('starts one run and sends no prompt while the run is pending', async () => {
+    const { client, store, calls, gates } = gated(
+      { 'GET /api/commands': new Response(JSON.stringify({ commands: [helloCommand] }), { status: 200 }) },
+      ['POST /api/commands/run'],
+    )
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/hello')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(calls.filter((call) => call.path === '/api/commands/run')).toHaveLength(1))
+    // A second Enter while the run is pending must not turn the picked
+    // trigger into a prompt and must not start another run.
+    pressKey(box(), 'Enter')
+    await act(async () => undefined)
+    expect(calls.filter((call) => call.path.endsWith('/prompt'))).toHaveLength(0)
+    expect(calls.filter((call) => call.path === '/api/commands/run')).toHaveLength(1)
+    expect(screen.queryByRole('listbox')).toBeNull()
+    // The run owns the session while it is in flight: the composer says it
+    // is busy and its Send waits.
+    expect(screen.getByRole('form', { name: 'Composer' })).toHaveAttribute('aria-busy', 'true')
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+    await act(async () => {
+      gates.get('POST /api/commands/run')?.release()
+    })
+    await waitFor(() => expect(screen.getByRole('form', { name: 'Composer' })).toHaveAttribute('aria-busy', 'false'))
+  })
+
+  it('creates one session for a first pick pressed twice while it starts', async () => {
+    const storage = memoryStorage()
+    const { client, store, calls, gates } = gated(
+      {
+        'GET /api/commands': new Response(JSON.stringify({ commands: [helloCommand] }), { status: 200 }),
+        'POST /api/sessions': new Response(JSON.stringify({ id: 's9', title: 'New Session' }), { status: 201 }),
+      },
+      ['POST /api/sessions'],
+    )
+    store.set({ selectedSessionId: null })
+    render(<Bound client={client} store={store} storage={storage} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/hello')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(calls.filter((call) => call.path === '/api/sessions')).toHaveLength(1))
+    pressKey(box(), 'Enter')
+    await act(async () => undefined)
+    // The second press joins the first attempt: no second session and no
+    // prompt while the pick owns the new-session view.
+    expect(calls.filter((call) => call.path === '/api/sessions')).toHaveLength(1)
+    expect(calls.filter((call) => call.path === '/api/commands/run')).toHaveLength(0)
+    expect(calls.filter((call) => call.path.endsWith('/prompt'))).toHaveLength(0)
+    expect(screen.getByRole('form', { name: 'Composer' })).toHaveAttribute('aria-busy', 'true')
+    await act(async () => {
+      gates.get('POST /api/sessions')?.release()
+    })
+    await waitFor(() => expect(calls.filter((call) => call.path === '/api/commands/run')).toHaveLength(1))
+    expect(calls.filter((call) => call.path === '/api/sessions')).toHaveLength(1)
+    expect(calls.filter((call) => call.path.endsWith('/prompt'))).toHaveLength(0)
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s9'))
+  })
+
+  it('keeps the token shut after Run and starts nothing else while it is pending', async () => {
+    const { client, store, calls, gates } = gated(
+      { 'GET /api/commands': new Response(JSON.stringify({ commands: [fixCommand] }), { status: 200 }) },
+      ['POST /api/commands/run'],
+    )
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/fix')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(box(), 'Enter')
+    const file = await screen.findByRole('textbox', { name: 'File (required)' })
+    await userEvent.type(file, 'parser.go')
+    await userEvent.click(screen.getByRole('button', { name: 'Run' }))
+    await waitFor(() => expect(calls.filter((call) => call.path === '/api/commands/run')).toHaveLength(1))
+    await waitFor(() => expect(screen.queryByRole('form', { name: 'Arguments for /user:fix' })).toBeNull())
+    await waitFor(() => expect(box()).toHaveFocus())
+    // The focus return must not reopen the menu on the token it came from.
+    expect(screen.queryByRole('listbox')).toBeNull()
+    // A second Enter while the run is pending brings nothing back and sends
+    // no prompt: the trigger is not a prompt, it is the run's own text.
+    pressKey(box(), 'Enter')
+    await act(async () => undefined)
+    expect(screen.queryByRole('form', { name: 'Arguments for /user:fix' })).toBeNull()
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(calls.filter((call) => call.path.endsWith('/prompt'))).toHaveLength(0)
+    expect(calls.filter((call) => call.path === '/api/commands/run')).toHaveLength(1)
+    await act(async () => {
+      gates.get('POST /api/commands/run')?.release()
+    })
+    await waitFor(() => expect(readDraft(editorIn(box()))).toEqual(emptyDraft))
+  })
+
+  it('closes the argument form when the session changes', async () => {
+    const { client, store, calls } = commandSetup([fixCommand])
+    render(<Bound client={client} store={store} storage={memoryStorage()} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/fix')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(box(), 'Enter')
+    expect(await screen.findByRole('form', { name: 'Arguments for /user:fix' })).toBeInTheDocument()
+    act(() => store.selectSession('s2'))
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s2'))
+    expect(screen.queryByRole('form', { name: 'Arguments for /user:fix' })).toBeNull()
+    expect(calls.some((call) => call.path === '/api/commands/run')).toBe(false)
+  })
+
+  it('never brings a refused argument form back into another session', async () => {
+    const { client, store, toasts, calls, gates } = gated(
+      {
+        'GET /api/commands': new Response(JSON.stringify({ commands: [fixCommand] }), { status: 200 }),
+        'POST /api/commands/run': new Response(
+          JSON.stringify({ code: 'agent_starting', error: 'Crush is still starting' }),
+          { status: 503 },
+        ),
+      },
+      ['POST /api/commands/run'],
+    )
+    render(
+      <ToastContext.Provider value={toasts}>
+        <Bound client={client} store={store} storage={memoryStorage()} />
+      </ToastContext.Provider>,
+    )
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/fix')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(box(), 'Enter')
+    const file = await screen.findByRole('textbox', { name: 'File (required)' })
+    await userEvent.type(file, 'parser.go')
+    await userEvent.click(screen.getByRole('button', { name: 'Run' }))
+    await waitFor(() => expect(calls.filter((call) => call.path === '/api/commands/run')).toHaveLength(1))
+    act(() => store.selectSession('s2'))
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s2'))
+    await act(async () => {
+      gates.get('POST /api/commands/run')?.release()
+    })
+    await waitFor(() => expect(toasts.get()).toHaveLength(1))
+    expect(screen.queryByRole('form', { name: 'Arguments for /user:fix' })).toBeNull()
+  })
+
+  it('brings the argument form back with the values a refused run typed', async () => {
+    const { client, store, toasts, calls } = commandSetup([fixCommand], {
+      'POST /api/commands/run': new Response(
+        JSON.stringify({ code: 'agent_starting', error: 'Crush is still starting' }),
+        { status: 503 },
+      ),
+    })
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />
+      </ToastContext.Provider>,
+    )
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/fix')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(box(), 'Enter')
+    const file = await screen.findByRole('textbox', { name: 'File (required)' })
+    await userEvent.type(file, 'parser.go')
+    await userEvent.click(screen.getByRole('button', { name: 'Run' }))
+    await waitFor(() => expect(toasts.get()).toHaveLength(1))
+    expect(await screen.findByRole('form', { name: 'Arguments for /user:fix' })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'File (required)' })).toHaveValue('parser.go')
+    await userEvent.click(screen.getByRole('button', { name: 'Run' }))
+    await waitFor(() => expect(calls.filter((call) => call.path === '/api/commands/run')).toHaveLength(2))
   })
 })

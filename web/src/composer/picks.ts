@@ -7,6 +7,9 @@ import type { ComposerPick, PickEditor } from './triggers/types'
 export interface ArgsRequest {
   title: string
   args: CommandArgument[]
+  // initial holds what a refused run already typed, so its form comes back
+  // filled in ready to run again.
+  initial?: Record<string, string>
   run(values: Record<string, string>): Promise<void>
 }
 
@@ -20,11 +23,19 @@ export interface PickDeps {
   // create is opened only now, never before: a refused run leaves the
   // person where they were.
   opened(sessionId: string): void
+  // runPending says a run from this pick's session is still in flight. A
+  // second run pick waits for it instead of starting another.
+  runPending(): boolean
+  // runStarted and runSettled bracket the run a pick starts, so the
+  // composer can refuse a prompt and close the menu while it is in flight.
+  runStarted(): void
+  runSettled(): void
 }
 
 // runOrAsk runs a command at once, or asks for its arguments first. A
 // refusal is a toast: the gateway's sentence names the missing argument or
-// the reason it could not start.
+// the reason it could not start. A form comes back with what was typed, so
+// the reason can be fixed and the command run again.
 function runOrAsk(
   deps: PickDeps,
   editor: PickEditor,
@@ -32,7 +43,16 @@ function runOrAsk(
   args: CommandArgument[],
   run: (sessionId: string, values: Record<string, string>) => Promise<void>,
 ) {
+  if (deps.runPending()) {
+    return
+  }
   const go = async (values: Record<string, string>) => {
+    // A form can be submitted twice before it unmounts; only the first
+    // submission owns the run.
+    if (deps.runPending()) {
+      return
+    }
+    deps.runStarted()
     try {
       const sessionId = await deps.ensureSession()
       await run(sessionId, values)
@@ -43,6 +63,11 @@ function runOrAsk(
       deps.opened(sessionId)
     } catch (cause) {
       deps.toasts.push('error', errorText(cause))
+      if (args.length > 0) {
+        deps.askArgs({ title, args, initial: values, run: go })
+      }
+    } finally {
+      deps.runSettled()
     }
   }
   if (args.length === 0) {

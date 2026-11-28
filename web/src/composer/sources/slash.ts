@@ -13,19 +13,92 @@ export function matches(query: string, ...fields: string[]): boolean {
   return fields.some((field) => field.toLowerCase().includes(needle))
 }
 
-// cached loads a list once per composer, and again after a failed load.
-// The caller's signal goes to the request it starts, so a menu closed or a
-// query refined mid-load cancels the work; an aborted load caches nothing,
-// so the next caller asks again.
+// abortError is what a source answers a caller that no longer wants the
+// answer: the menu drops the failure with the generation that asked.
+function abortError(): Error {
+  return new DOMException('The operation was aborted.', 'AbortError')
+}
+
+// raceAbort settles with the shared load, unless this caller's signal fires
+// first: an aborted caller never receives an answer it no longer wants.
+function raceAbort<T>(load: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(abortError())
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortError())
+    signal.addEventListener('abort', onAbort, { once: true })
+    load.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (cause) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(cause)
+      },
+    )
+  })
+}
+
+interface Flight<T> {
+  promise: Promise<T[]>
+  controller: AbortController
+  waiters: number
+}
+
+// cached loads a list once per composer, and again after a failed load. The
+// first caller starts one request and every caller until it lands shares it,
+// so a menu refining itself cannot stack list requests. A caller's signal
+// decides only whether that caller still wants the answer: one abort never
+// takes the load from the others, and the request is cancelled only once its
+// last caller goes away. A caller that aborts gets no answer.
 function cached<T>(load: (signal: AbortSignal) => Promise<T[]>): (signal: AbortSignal) => Promise<T[]> {
   let items: T[] | null = null
+  let flight: Flight<T> | null = null
   return async (signal) => {
+    if (signal.aborted) {
+      throw abortError()
+    }
     if (items !== null) {
       return items
     }
-    const loaded = await load(signal)
-    items = loaded
-    return loaded
+    let active = flight
+    if (active === null) {
+      const controller = new AbortController()
+      const promise = load(controller.signal).catch((cause: unknown) => {
+        if (flight === active) {
+          flight = null
+        }
+        throw cause
+      })
+      active = { promise, controller, waiters: 0 }
+      flight = active
+      void promise.then(
+        (loaded) => {
+          items = loaded
+          if (flight === active) {
+            flight = null
+          }
+        },
+        () => {
+          if (flight === active) {
+            flight = null
+          }
+        },
+      )
+    }
+    const joined = active
+    joined.waiters += 1
+    try {
+      return await raceAbort(joined.promise, signal)
+    } finally {
+      joined.waiters -= 1
+      if (joined.waiters === 0 && flight === joined) {
+        flight = null
+        joined.controller.abort()
+      }
+    }
   }
 }
 
