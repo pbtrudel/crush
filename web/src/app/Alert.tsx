@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 
-import { visibleError, type AppState, type AppStore } from '../store/app'
+import { visibleSessionError, type AppState, type AppStore } from '../store/app'
 import { useStore, type Store } from '../store/store'
 import styles from './Alert.module.css'
 
@@ -8,13 +8,14 @@ export interface AlertProps {
   store: Store<AppState> & AppStore
 }
 
-// Alert is the shell's inline row for the last web_error frame. The frame is
-// global, so visibleError decides whether it belongs to the session on
-// screen; the message is the gateway's own sentence and never a token. Only
+// Alert is the shell's inline row for a web_error frame that names the
+// session on screen. A global error is a toast's job, and a subagent's error
+// is its agent row's, so visibleSessionError decides which one this row
+// shows; the message is the gateway's own sentence and never a token. Only
 // that sentence is the live region: the Dismiss button sits outside it, so a
 // screen reader announces the error once instead of the button too.
 export default function Alert({ store }: AlertProps) {
-  const error = useStore(store, visibleError)
+  const error = useStore(store, visibleSessionError)
   const message = useRef<HTMLParagraphElement>(null)
 
   if (error === null) {

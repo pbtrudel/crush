@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import toaster from '../app/Toaster.module.css?raw'
 import copy from '../chat/CopyButton.module.css?raw'
 import markdown from '../chat/markdown/Markdown.module.css?raw'
 import message from '../chat/MessageView.module.css?raw'
@@ -19,6 +20,11 @@ const lightCopy = vars(copy, 'light')
 const lightMessage = vars(message, 'light')
 const lightMarkdown = vars(markdown, 'light')
 const darkMarkdown = vars(markdown, 'dark')
+
+// A toast's dark block overrides only the surface the light block sets, so
+// the dark map is the light block with the dark block on top.
+const lightToaster = vars(toaster, 'light')
+const darkToaster = new Map([...lightToaster, ...vars(toaster, 'dark')])
 
 // blend paints a foreground at one opacity over an opaque surface, which is
 // what a faded action looks like after the browser composites it.
@@ -98,5 +104,21 @@ describe('chat colours', () => {
       expect(contrast(ink, rgbOf(surface, light))).toBeGreaterThanOrEqual(4.5)
     }
     expect(darkMarkdown.get('markdown-link')).toBe('var(--dsw-alias-state-business-primary)')
+  })
+})
+
+describe('toast colours', () => {
+  it('keeps the toast text at 4.5:1 on the toast surface in both themes', () => {
+    for (const [sheet, local] of [
+      [light, lightToaster],
+      [dark, darkToaster],
+    ] as const) {
+      // The background is an opaque layer token: reading it as a colour is
+      // what rules out a translucent surface behind the text.
+      const surface = rgbOf(local.get('toast-bg') ?? '', sheet)
+      for (const ink of ['toast-fg', 'toast-error-fg']) {
+        expect(contrast(rgbOf(local.get(ink) ?? '', sheet), surface), ink).toBeGreaterThanOrEqual(4.5)
+      }
+    }
   })
 })

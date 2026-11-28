@@ -1,5 +1,9 @@
+import { useEffect, useState } from 'react'
+
 import Alert from './app/Alert'
 import ConnectionStatus from './app/ConnectionStatus'
+import Toaster from './app/Toaster'
+import { ToastContext, createToasts, forwardGlobalErrors } from './app/toasts'
 import Unauthorized from './app/Unauthorized'
 import Unreachable from './app/Unreachable'
 import { useGateway } from './app/useGateway'
@@ -9,6 +13,10 @@ import SidebarContainer from './sidebar/SidebarContainer'
 
 export default function App() {
   const gateway = useGateway()
+  const [toasts] = useState(createToasts)
+  // The store outlives StrictMode's double effect, so the second subscribe
+  // simply replaces the first.
+  useEffect(() => forwardGlobalErrors(gateway.store, toasts), [gateway.store, toasts])
 
   if (gateway.state === 'authenticating') {
     return <p>Connecting to Crush…</p>
@@ -22,14 +30,18 @@ export default function App() {
 
   // The sidebar, the error row and the conversation share the frame: the
   // first two belong to the shell, the conversation reads the selected
-  // session from the same store.
+  // session from the same store. The toaster is the tab's one notification
+  // stack and hands its toasts to every composer action below the provider.
   return (
-    <AppFrame
-      sidebar={<SidebarContainer client={gateway.client} store={gateway.store} />}
-      status={<ConnectionStatus store={gateway.store} />}
-    >
-      <Alert store={gateway.store} />
-      <ConversationContainer client={gateway.client} store={gateway.store} />
-    </AppFrame>
+    <ToastContext.Provider value={toasts}>
+      <AppFrame
+        sidebar={<SidebarContainer client={gateway.client} store={gateway.store} />}
+        status={<ConnectionStatus store={gateway.store} />}
+      >
+        <Alert store={gateway.store} />
+        <ConversationContainer client={gateway.client} store={gateway.store} />
+      </AppFrame>
+      <Toaster toasts={toasts} />
+    </ToastContext.Provider>
   )
 }

@@ -15,9 +15,9 @@ function storeWith(sessionId: string, message: string, selected: string | null):
 }
 
 describe('Alert', () => {
-  it('shows a global error whichever session is selected', () => {
-    render(<Alert store={storeWith('', 'the gateway is busy', 's1')} />)
-    expect(screen.getByRole('alert')).toHaveTextContent('the gateway is busy')
+  it('shows an error that names the session on screen', () => {
+    render(<Alert store={storeWith('s1', 'the session is busy', 's1')} />)
+    expect(screen.getByRole('alert')).toHaveTextContent('the session is busy')
   })
 
   it('shows an error that names a session only while it is selected', () => {
@@ -29,16 +29,16 @@ describe('Alert', () => {
   })
 
   it('keeps the Dismiss button out of the live region', () => {
-    render(<Alert store={storeWith('', 'the gateway is busy', null)} />)
+    render(<Alert store={storeWith('s1', 'the session is busy', 's1')} />)
     const alert = screen.getByRole('alert')
-    expect(within(alert).getByText('the gateway is busy')).toBeInTheDocument()
+    expect(within(alert).getByText('the session is busy')).toBeInTheDocument()
     expect(within(alert).queryByRole('button')).toBeNull()
     expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument()
   })
 
   it('dismisses the error and moves focus to the content region', async () => {
     const user = userEvent.setup()
-    const store = storeWith('', 'the gateway is busy', null)
+    const store = storeWith('s1', 'the session is busy', 's1')
     render(
       <main tabIndex={-1} data-testid="center">
         <Alert store={store} />
@@ -48,6 +48,11 @@ describe('Alert', () => {
     expect(store.get().error).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
     expect(document.activeElement).toBe(screen.getByTestId('center'))
+  })
+
+  it('leaves a global error to the toasts', () => {
+    render(<Alert store={storeWith('', 'the gateway is busy', 's1')} />)
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('renders nothing before an error arrives', () => {

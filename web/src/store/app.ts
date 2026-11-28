@@ -863,6 +863,18 @@ export function visibleError(state: AppState): WebError | null {
   return null
 }
 
+// visibleSessionError is the error of the session on screen, and only that:
+// a global error (an empty session_id) is a toast's to show. A subagent's
+// error names its own session, which has no row and cannot be selected, so
+// its agent row shows it instead.
+export function visibleSessionError(state: AppState): WebError | null {
+  const error = state.error
+  if (error === null || error.session_id === '' || error.session_id !== state.selectedSessionId) {
+    return null
+  }
+  return error
+}
+
 // maxSubscriptions mirrors the gateway's per-connection cap.
 export const maxSubscriptions = 32
 

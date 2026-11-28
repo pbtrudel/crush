@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from './App'
@@ -49,7 +49,21 @@ describe('App', () => {
     store.setConnection('reconnecting')
     vi.mocked(useGateway).mockReturnValue(gateway({ store }))
     render(<App />)
-    expect(screen.getByRole('status')).toHaveTextContent('Reconnecting…')
+    // The toaster keeps an empty status region on screen, so the row is found
+    // by its sentence, not by its role.
+    expect(screen.getByText('Reconnecting…')).toBeInTheDocument()
+  })
+
+  it('shows a global gateway error as a toast', () => {
+    const store = createAppStore(memoryStorage())
+    vi.mocked(useGateway).mockReturnValue(gateway({ store }))
+    render(<App />)
+    act(() => {
+      store.applyFrame({ seq: 1, type: 'web_error', payload: { session_id: '', code: 'x', error: 'Crush is shutting down' } })
+    })
+    expect(within(screen.getByRole('region', { name: 'Notifications' })).getByRole('alert')).toHaveTextContent(
+      'Crush is shutting down',
+    )
   })
 
   it('shows the connecting line while the tab authenticates', () => {
