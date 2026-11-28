@@ -1,0 +1,105 @@
+// DraftPart is one piece of what the person is writing: text, or a chip.
+// A mention names a workspace file, a skill a skill to attach, and a
+// command the Crush action a leading chip dispatches to (Task 12).
+export type DraftPart =
+  | { kind: 'text'; text: string }
+  | { kind: 'mention'; path: string }
+  | { kind: 'skill'; name: string }
+  | { kind: 'command'; id: string; label: string }
+
+export interface Draft {
+  parts: DraftPart[]
+}
+
+export const emptyDraft: Draft = { parts: [] }
+
+// placeholderChars are the characters that stand for a chip in the
+// editor's text projection (U+FFFC, as in DSH's detect projection) and
+// DSH's legacy reference placeholders (U+E100 to U+E11D). A literal one
+// in typed, pasted or stored text could forge a chip's offset, so
+// external text never keeps one.
+const placeholderChars = /[\uE100-\uE11D\uFFFC]/gu
+
+export function sanitizeText(text: string): string {
+  return text.replace(placeholderChars, '')
+}
+
+// normalizeDraft merges neighbouring text, drops empty text and strips
+// placeholders, so two drafts that read the same compare equal.
+export function normalizeDraft(parts: readonly DraftPart[]): Draft {
+  const out: DraftPart[] = []
+  for (const part of parts) {
+    if (part.kind !== 'text') {
+      out.push(part)
+      continue
+    }
+    const text = sanitizeText(part.text)
+    if (text === '') {
+      continue
+    }
+    const last = out.at(-1)
+    if (last?.kind === 'text') {
+      out[out.length - 1] = { kind: 'text', text: last.text + text }
+    } else {
+      out.push({ kind: 'text', text })
+    }
+  }
+  return { parts: out }
+}
+
+export function textDraft(text: string): Draft {
+  return normalizeDraft([{ kind: 'text', text }])
+}
+
+export function isDraftEmpty(draft: Draft): boolean {
+  return draft.parts.every((part) => part.kind === 'text' && part.text.trim() === '')
+}
+
+// chipLabel is the text a chip shows and copies as.
+export function chipLabel(part: DraftPart): string {
+  switch (part.kind) {
+    case 'text':
+      return part.text
+    case 'mention':
+      return `@${part.path}`
+    case 'skill':
+      return `/${part.name}`
+    case 'command':
+      return part.label
+  }
+}
+
+// draftText is the prompt text the agent reads: the text, with each
+// mention written as the @path the person saw. A skill travels as an
+// attachment and a command chip as the route it picks, so neither is
+// text.
+export function draftText(draft: Draft): string {
+  return draft.parts
+    .map((part) => (part.kind === 'text' || part.kind === 'mention' ? chipLabel(part) : ''))
+    .join('')
+    .trim()
+}
+
+function unique(values: string[]): string[] {
+  return [...new Set(values)]
+}
+
+export function draftMentions(draft: Draft): string[] {
+  return unique(draft.parts.flatMap((part) => (part.kind === 'mention' ? [part.path] : [])))
+}
+
+export function draftSkills(draft: Draft): string[] {
+  return unique(draft.parts.flatMap((part) => (part.kind === 'skill' ? [part.name] : [])))
+}
+
+// leadingCommand answers the command chip the draft starts with, blanks
+// before it aside, or null.
+export function leadingCommand(draft: Draft): { id: string; label: string } | null {
+  for (const part of draft.parts) {
+    if (part.kind === 'text' && part.text.trim() === '') {
+      continue
+    }
+    return part.kind === 'command' ? { id: part.id, label: part.label } : null
+  }
+  return null
+}
