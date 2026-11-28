@@ -288,6 +288,13 @@ func (g *Gateway) handleMessages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, messagesResponse{Messages: entities(page), HasMore: hasMore})
 }
 
+// promptResponse answers a prompt that started. Skipped names the
+// mentions the agent has to read itself, by the path the browser sent.
+type promptResponse struct {
+	Accepted bool          `json:"accepted"`
+	Skipped  []mentionSkip `json:"skipped,omitempty"`
+}
+
 // handlePrompt starts a run detached from the HTTP request, the same way
 // the TUI runs prompts in a background command. Failures reach the tab as
 // a web_error frame.
@@ -322,7 +329,7 @@ func (g *Gateway) handlePrompt(w http.ResponseWriter, r *http.Request) {
 			Content:  data,
 		})
 	}
-	mentioned, err := mentionAttachments(g.ws.WorkingDir(), r.MultipartForm.Value["mentions"])
+	mentioned, skipped, err := mentionAttachments(g.ws.WorkingDir(), r.MultipartForm.Value["mentions"])
 	switch {
 	case errors.Is(err, errBadMention):
 		writeError(w, http.StatusBadRequest, "bad_mention", "a mention must name a file inside the working directory")
@@ -338,7 +345,7 @@ func (g *Gateway) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.runDetached(sid, prompt, append(atts, mentioned...)...)
-	writeJSON(w, http.StatusAccepted, map[string]bool{"accepted": true})
+	writeJSON(w, http.StatusAccepted, promptResponse{Accepted: true, Skipped: skipped})
 }
 
 // runDetached starts text in sessionID without waiting for it, the way the

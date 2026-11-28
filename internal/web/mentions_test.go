@@ -37,6 +37,16 @@ func writeFile(t *testing.T, path, content string) {
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 }
 
+// writeSparseFile creates a file of size bytes without writing them, so
+// a test can name an over-cap file for free.
+func writeSparseFile(t *testing.T, path string, size int64) {
+	t.Helper()
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	require.NoError(t, f.Truncate(size))
+	require.NoError(t, f.Close())
+}
+
 // mentionChunks writes n sparse files of size bytes each and returns the
 // mentions naming them, so a test reaches the byte cap without writing
 // that many bytes to disk.
@@ -45,10 +55,7 @@ func mentionChunks(t *testing.T, root string, n int, size int64) []string {
 	mentions := make([]string, n)
 	for i := range mentions {
 		name := "chunk-" + strconv.Itoa(i) + ".bin"
-		f, err := os.Create(filepath.Join(root, name))
-		require.NoError(t, err)
-		require.NoError(t, f.Truncate(size))
-		require.NoError(t, f.Close())
+		writeSparseFile(t, filepath.Join(root, name), size)
 		mentions[i] = name
 	}
 	return mentions
@@ -61,7 +68,7 @@ func TestMentionAttachmentsReadsFilesInsideTheRoot(t *testing.T) {
 	writeFile(t, filepath.Join(root, "README.md"), "# Parser\n")
 	require.NoError(t, os.Mkdir(filepath.Join(root, "docs"), 0o755))
 
-	atts, err := mentionAttachments(root, []string{
+	atts, skipped, err := mentionAttachments(root, []string{
 		"internal/parser/parser.go",
 		"README.md",
 		"./README.md",    // The same file twice attaches once.
@@ -72,10 +79,38 @@ func TestMentionAttachmentsReadsFilesInsideTheRoot(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, atts, 2)
 	require.Equal(t, "parser.go", atts[0].FileName)
-	require.Equal(t, filepath.Join(root, "internal", "parser", "parser.go"), atts[0].FilePath)
+	require.Equal(t, "internal/parser/parser.go", atts[0].FilePath)
 	require.Equal(t, "package parser\n", string(atts[0].Content))
 	require.Contains(t, atts[0].MimeType, "text/plain")
 	require.Equal(t, "README.md", atts[1].FileName)
+	require.Equal(t, "README.md", atts[1].FilePath)
+	require.Equal(t, []mentionSkip{
+		{Path: "docs", Reason: mentionNotAFile},
+		{Path: "missing.go", Reason: mentionMissing},
+		{Path: `internal\x.go`, Reason: mentionMissing},
+	}, skipped)
+}
+
+// TestMentionAttachmentsAttachesAnInsideSymlink pins the other half of
+// the path rule: a link that stays inside the working directory is read
+// like the file it names.
+func TestMentionAttachmentsAttachesAnInsideSymlink(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "real", "file.txt"), "inside\n")
+	require.NoError(t, os.Symlink("real", filepath.Join(root, "linkdir")))
+	require.NoError(t, os.Symlink("real/file.txt", filepath.Join(root, "link.txt")))
+
+	atts, skipped, err := mentionAttachments(root, []string{"link.txt", "linkdir/file.txt"})
+	require.NoError(t, err)
+	require.Empty(t, skipped)
+	require.Len(t, atts, 2)
+	require.Equal(t, "link.txt", atts[0].FilePath)
+	require.Equal(t, "link.txt", atts[0].FileName)
+	require.Equal(t, "inside\n", string(atts[0].Content))
+	require.Equal(t, "linkdir/file.txt", atts[1].FilePath)
+	require.Equal(t, "file.txt", atts[1].FileName)
+	require.Equal(t, "inside\n", string(atts[1].Content))
 }
 
 func TestMentionAttachmentsSkipsAFileOverTheCap(t *testing.T) {
@@ -83,9 +118,10 @@ func TestMentionAttachmentsSkipsAFileOverTheCap(t *testing.T) {
 	root := t.TempDir()
 	big := make([]byte, maxMentionBytes+1)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "big.bin"), big, 0o644))
-	atts, err := mentionAttachments(root, []string{"big.bin"})
+	atts, skipped, err := mentionAttachments(root, []string{"big.bin"})
 	require.NoError(t, err)
 	require.Empty(t, atts)
+	require.Equal(t, []mentionSkip{{Path: "big.bin", Reason: mentionTooLarge}}, skipped)
 }
 
 // TestMentionAttachmentsRefusesMoreThanTheFormCap pins the request-wide
@@ -97,7 +133,7 @@ func TestMentionAttachmentsRefusesMoreThanTheFormCap(t *testing.T) {
 	const chunk = 3 << 20
 	root := t.TempDir()
 	mentions := mentionChunks(t, root, int(maxPromptBytes/chunk)+1, chunk)
-	_, err := mentionAttachments(root, mentions)
+	_, _, err := mentionAttachments(root, mentions)
 	require.ErrorIs(t, err, errMentionsTooLarge)
 }
 
@@ -110,12 +146,18 @@ func TestReadMentionDataRefusesAFileThatGrewPastTheLimit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "grew.txt")
 	require.NoError(t, os.WriteFile(path, []byte("0123456789"), 0o644))
 
-	data, ok, err := readMentionData(path, 4)
+	f, err := os.Open(path)
+	require.NoError(t, err)
+	data, ok, err := readMentionData(f, 4)
+	f.Close()
 	require.NoError(t, err)
 	require.False(t, ok, "a file over the limit is skipped, not truncated")
 	require.Nil(t, data)
 
-	data, ok, err = readMentionData(path, 10)
+	f, err = os.Open(path)
+	require.NoError(t, err)
+	data, ok, err = readMentionData(f, 10)
+	f.Close()
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, "0123456789", string(data))
@@ -141,7 +183,7 @@ func TestMentionAttachmentsRefusesEscapes(t *testing.T) {
 		"a\x00b",
 		"",
 	} {
-		_, err := mentionAttachments(root, []string{m})
+		_, _, err := mentionAttachments(root, []string{m})
 		require.ErrorIs(t, err, errBadMention, "mention %q", m)
 	}
 }
@@ -152,7 +194,7 @@ func TestMentionAttachmentsCapsTheCount(t *testing.T) {
 	for i := range mentions {
 		mentions[i] = "f" + strconv.Itoa(i) + ".go"
 	}
-	_, err := mentionAttachments(t.TempDir(), mentions)
+	_, _, err := mentionAttachments(t.TempDir(), mentions)
 	require.ErrorIs(t, err, errTooManyMentions)
 }
 
@@ -169,16 +211,70 @@ func TestPromptAttachesMentions(t *testing.T) {
 		return nil
 	}
 	rsp := postPrompt(t, g, "s1", "Fix @parser.go", "parser.go")
+	body, err := io.ReadAll(rsp.Body)
 	rsp.Body.Close()
+	require.NoError(t, err)
 	require.Equal(t, http.StatusAccepted, rsp.StatusCode)
+	var answer struct {
+		Accepted bool          `json:"accepted"`
+		Skipped  []mentionSkip `json:"skipped"`
+	}
+	require.NoError(t, json.Unmarshal(body, &answer))
+	require.True(t, answer.Accepted)
+	require.Empty(t, answer.Skipped)
 	select {
 	case att := <-got:
 		require.Len(t, att, 1)
 		require.Equal(t, "parser.go", att[0].FileName)
+		require.Equal(t, "parser.go", att[0].FilePath)
 	case <-time.After(2 * time.Second):
 		t.Fatal("AgentRun not called")
 	}
 	require.Contains(t, fake.CallLog(), "AgentRun:s1:Fix @parser.go")
+}
+
+// TestPromptReportsSkippedMentions pins the 202 body: a mention the
+// gateway leaves for the agent comes back by the path the browser sent
+// and a generic reason, and the run still starts.
+func TestPromptReportsSkippedMentions(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "ok.go"), "package ok\n")
+	require.NoError(t, os.Mkdir(filepath.Join(root, "docs"), 0o755))
+	writeSparseFile(t, filepath.Join(root, "big.bin"), maxMentionBytes+1)
+	g, fake := startTestAt(t, root)
+	got := make(chan []message.Attachment, 1)
+	fake.OnRun = func(_ context.Context, _, _ string, att []message.Attachment) error {
+		got <- att
+		return nil
+	}
+	rsp := postPrompt(t, g, "s1", "see @ok.go", "ok.go", "docs", "missing.go", "big.bin")
+	body, err := io.ReadAll(rsp.Body)
+	rsp.Body.Close()
+	require.NoError(t, err)
+	require.Equal(t, http.StatusAccepted, rsp.StatusCode)
+	var answer struct {
+		Accepted bool          `json:"accepted"`
+		Skipped  []mentionSkip `json:"skipped"`
+	}
+	require.NoError(t, json.Unmarshal(body, &answer))
+	require.True(t, answer.Accepted)
+	require.Equal(t, []mentionSkip{
+		{Path: "docs", Reason: mentionNotAFile},
+		{Path: "missing.go", Reason: mentionMissing},
+		{Path: "big.bin", Reason: mentionTooLarge},
+	}, answer.Skipped)
+	for _, s := range answer.Skipped {
+		require.False(t, filepath.IsAbs(s.Path), "skipped path must stay relative")
+	}
+	select {
+	case att := <-got:
+		require.Len(t, att, 1)
+		require.Equal(t, "ok.go", att[0].FilePath)
+	case <-time.After(2 * time.Second):
+		t.Fatal("AgentRun not called")
+	}
+	require.Contains(t, fake.CallLog(), "AgentRun:s1:see @ok.go")
 }
 
 // TestPromptRefusesEscapingMentions pins the security answer at the
