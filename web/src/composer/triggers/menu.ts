@@ -48,7 +48,7 @@ function firstHighlight(groups: MenuGroup[]): MenuState['highlight'] {
   return null
 }
 
-function validHighlight(highlight: MenuState['highlight'], groups: MenuGroup[]): MenuState['highlight'] {
+export function validHighlight(highlight: MenuState['highlight'], groups: MenuGroup[]): MenuState['highlight'] {
   if (highlight === null) {
     return null
   }
@@ -83,11 +83,14 @@ export function menuReduce(state: MenuState, event: MenuEvent): MenuState {
       }
       // Stale while revalidating: the old rows stay on screen, fenced off
       // from a pick by their pending status, until the new answers land.
+      // No row is active in the meantime, and the settle below starts the
+      // next highlight at the first item instead of reviving an old index.
       return {
         ...state,
         hit: event.hit,
         generation: state.generation + 1,
         groups: state.groups.map((group) => ({ ...group, status: 'pending' })),
+        highlight: null,
       }
     case 'settled': {
       if (!state.open || event.generation !== state.generation) {

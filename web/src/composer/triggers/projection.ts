@@ -81,6 +81,14 @@ export function $replaceTrigger(hit: TriggerHit, part: DraftPart | null): boolea
     return false
   }
   const length = hit.end - hit.start
+  // The offsets belong to the projection the menu saw. An edit elsewhere in
+  // the draft can shift them, and a stale start must not eat different
+  // text: the span has to still read trigger + query. This check runs
+  // before any split, so a refused replacement leaves the node untouched.
+  const content = located.node.getTextContent()
+  if (content.slice(located.offset, located.offset + length) !== `${hit.trigger}${hit.query}`) {
+    return false
+  }
   const target = located.offset === 0 ? located.node : located.node.splitText(located.offset)[1]
   if (target === undefined) {
     return false

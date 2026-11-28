@@ -23,7 +23,7 @@
   left: 0;
   z-index: 100;
   box-sizing: border-box;
-  max-height: 320px;
+  max-height: min(320px, 45vh);
   overflow: hidden;
   padding: 4px;
   display: flex;
@@ -33,16 +33,11 @@
   background: var(--menu-surface);
 }
 
-.announce {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  border: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+.statusRow {
+  padding: 6px 8px;
+  color: var(--menu-detail-fg);
+  font-size: 12px;
+  line-height: 20px;
 }
 
 .viewport {

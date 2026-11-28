@@ -11,17 +11,30 @@ import type { TriggerHit } from './types'
 // chipChar stands for one chip in the editor's text projection.
 export const chipChar = '\uFFFC'
 
-const wordChar = /[\p{L}\p{N}_]/u
+const wordChar = /[\p{L}\p{M}\p{N}_]/u
 const blank = /\s/u
+
+// previousCodePoint reads the character just before index, keeping a
+// surrogate pair whole: an astral letter is one word character, not half of
+// one.
+function previousCodePoint(text: string, index: number): string {
+  if (index <= 0) {
+    return ''
+  }
+  const tail = text.charCodeAt(index - 1)
+  const start = tail >= 0xdc00 && tail <= 0xdfff && index >= 2 ? index - 2 : index - 1
+  return text.slice(start, index)
+}
 
 // atBoundary is the word-boundary rule for @: it opens at the start, after
 // a blank, or after punctuation, and never inside a word, so an e-mail
-// address stays text.
+// address stays text. A combining mark belongs to the letter it modifies,
+// so NFD text keeps its @ dead too.
 function atBoundary(text: string, index: number): boolean {
-  if (index === 0) {
+  const previous = previousCodePoint(text, index)
+  if (previous === '') {
     return true
   }
-  const previous = text.charAt(index - 1)
   return blank.test(previous) || !wordChar.test(previous)
 }
 

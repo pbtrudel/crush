@@ -23,7 +23,7 @@ import { registerSubmitKeys } from './editor/keymap'
 import { registerRecallKeys } from './editor/recallKeys'
 import QueueStrip from './QueueStrip'
 import { createRecall } from './recall'
-import { highlighted } from './triggers/menu'
+import { highlighted, validHighlight } from './triggers/menu'
 import type { MenuKeys } from './triggers/menuKeys'
 import { $replaceTrigger } from './triggers/projection'
 import { optionId, type ComposerPick, type MenuItem, type PickEditor, type TriggerSource } from './triggers/types'
@@ -99,8 +99,17 @@ export default function Composer({
   const { editor, draft, clear, replace, forget } = useComposerEditor(storage, sessionId)
   // The hook returns a new object on every render; only these members are
   // stable, and the registration effects below may depend on them alone.
-  const { state: menuState, stateRef, onHit, move, hover, close } = useTriggerMenu(sources ?? noSources)
+  const { state: menuState, stateRef, onHit, move, hover, close, dismiss } = useTriggerMenu(sources ?? noSources)
   const menuId = useId()
+  // menuMounted says the lazy menu is in the DOM, so aria-controls and
+  // aria-activedescendant never name an id that is not there yet.
+  const [menuMounted, setMenuMounted] = useState(false)
+  const onMenuMount = useCallback(() => setMenuMounted(true), [])
+  useEffect(() => {
+    if (!menuState.open) {
+      setMenuMounted(false)
+    }
+  }, [menuState.open])
   const onPickRef = useRef(onPick)
   onPickRef.current = onPick
 
@@ -128,12 +137,13 @@ export default function Composer({
           pickItem(item)
         }
       },
-      // Escape only closes: the keyboard focus and the caret never left the
-      // editor, and calling editor.focus() here would fire an update that
-      // reopens the menu on the trigger still in the draft.
-      close,
+      // Escape dismisses: the token stays shut until it changes. The
+      // keyboard focus and the caret never left the editor, and calling
+      // editor.focus() here would fire an update that reopens the menu on
+      // the trigger still in the draft.
+      close: dismiss,
     }),
-    [move, close, stateRef, pickItem],
+    [move, dismiss, stateRef, pickItem],
   )
 
   // The walk reads the latest list through a ref, so a new list never
@@ -264,9 +274,12 @@ export default function Composer({
     submitRef.current()
   }
 
+  // Only a ready, rendered option can be active: a pending refinement
+  // keeps its stale rows on screen but points at none of them.
+  const activeHighlight = menuMounted ? validHighlight(menuState.highlight, menuState.groups) : null
   const activeOption =
-    menuState.open && menuState.highlight !== null
-      ? optionId(menuId, menuState.highlight.source, menuState.highlight.index)
+    menuState.open && activeHighlight !== null
+      ? optionId(menuId, activeHighlight.source, activeHighlight.index)
       : undefined
 
   return (
@@ -280,7 +293,7 @@ export default function Composer({
         <div className={styles.card}>
           <Suspense fallback={null}>
             {menuState.open ? (
-              <TriggerMenu id={menuId} state={menuState} onHover={hover} onPick={pickItem} />
+              <TriggerMenu id={menuId} state={menuState} onHover={hover} onPick={pickItem} onMount={onMenuMount} />
             ) : null}
           </Suspense>
           <div className={clsx(editorStyles.wrap, styles.editor)}>
@@ -292,7 +305,7 @@ export default function Composer({
               aria-placeholder="Ask Crush to do something"
               aria-describedby={hintId}
               aria-autocomplete="list"
-              aria-controls={menuState.open ? menuId : undefined}
+              aria-controls={menuState.open && menuMounted ? menuId : undefined}
               aria-activedescendant={activeOption}
             />
             {isDraftEmpty(draft) ? (

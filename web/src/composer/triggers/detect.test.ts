@@ -38,4 +38,12 @@ describe('detectTrigger', () => {
   it('reads the trigger before a caret in the middle', () => {
     expect(detectTrigger('fix @pars later', 9)).toEqual({ trigger: '@', query: 'pars', start: 4, end: 9 })
   })
+
+  it('keeps an @ dead after a combining mark or an astral letter', () => {
+    // NFD "josé" leaves a combining mark before the @, and an astral letter
+    // is one code point behind a surrogate pair: both are word characters.
+    expect(at('jose\u0301@host')).toBeNull()
+    expect(at('𝕏@host')).toBeNull()
+    expect(at('😀@a')).toMatchObject({ trigger: '@', query: 'a' })
+  })
 })

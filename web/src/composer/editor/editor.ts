@@ -101,6 +101,12 @@ export function $writeDraft(draft: Draft): void {
   paragraph.selectEnd()
 }
 
+// draftTag marks the programmatic draft writes (a loaded session draft, a
+// send that clears the composer, a restored draft). The trigger listener
+// must never read a trigger out of one of these: they are not the person
+// typing.
+export const draftTag = 'crush-draft'
+
 export function writeDraft(editor: LexicalEditor, draft: Draft): void {
-  editor.update(() => $writeDraft(draft), { discrete: true })
+  editor.update(() => $writeDraft(draft), { discrete: true, tag: draftTag })
 }

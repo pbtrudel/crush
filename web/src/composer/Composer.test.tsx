@@ -3,7 +3,9 @@ import userEvent from '@testing-library/user-event'
 import {
   $getRoot,
   $getSelection,
+  $isElementNode,
   $isRangeSelection,
+  $isTextNode,
   COMMAND_PRIORITY_CRITICAL,
   KEY_ARROW_DOWN_COMMAND,
   UNDO_COMMAND,
@@ -17,6 +19,7 @@ import { extrasMarker } from './editor/extras'
 import { readDraft, writeDraft } from './editor/editor'
 import { loadDraft, saveDraft } from './drafts'
 import Composer, { type ComposerProps } from './Composer'
+import type { MenuItem } from './triggers/types'
 import { editorIn, pressKey, typeText } from './testing'
 
 function props(overrides: Partial<ComposerProps> = {}): ComposerProps {
@@ -538,10 +541,12 @@ describe('Composer', () => {
     ],
   }
 
-  async function openMenu(text: string) {
-    await waitFor(() => expect(box()).toHaveAttribute('data-extras'))
+  async function openMenu(text: string, name: 'Commands' | 'Files' = 'Commands') {
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
     typeText(box(), text)
-    return screen.findByRole('listbox', { name: 'Commands' })
+    const list = await screen.findByRole('listbox', { name })
+    await within(list).findAllByRole('option')
+    return list
   }
 
   it('opens the / menu, moves through it and picks with Enter without sending', async () => {
@@ -597,10 +602,8 @@ describe('Composer', () => {
 
   it('opens @ as a Files menu and leaves an inline / as text', async () => {
     render(<Composer {...props({ sources: [noteSource, parserSource] })} />)
-    await waitFor(() => expect(box()).toHaveAttribute('data-extras'))
-    typeText(box(), 'see @pa')
-    const files = await screen.findByRole('listbox', { name: 'Files' })
-    expect(within(files).getByRole('option')).toHaveTextContent('parser.go')
+    const files = await openMenu('see @pa', 'Files')
+    expect(within(files).getByRole('option', { name: 'parser.go, internal' })).toBeVisible()
     pressKey(box(), 'Escape')
     await act(async () => undefined)
     typeText(box(), ' and /no')
@@ -647,29 +650,38 @@ describe('Composer', () => {
     }
   })
 
-  it('moves the open menu with the arrows instead of walking history, then recalls once closed', async () => {
-    render(<Composer {...props({ sources: [twoFiles], history: ['look at @pars', 'older prompt'] })} />)
-    await waitFor(() => expect(box()).toHaveAttribute('data-extras'))
-    // The recalled prompt carries a live @ at the caret, so the menu opens
-    // while the recall walk is still active: both handlers want the arrows.
+  it('walks past recalled prompts that end in @file or start with /token', async () => {
+    render(
+      <Composer
+        {...props({ sources: [noteSource, parserSource], history: ['fix @pars', '/compact', 'older prompt'] })}
+      />,
+    )
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
     pressKey(box(), 'ArrowUp')
+    await act(async () => undefined)
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('fix @pars'))
+    expect(screen.queryByRole('listbox')).toBeNull()
+    pressKey(box(), 'ArrowUp')
+    await act(async () => undefined)
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('/compact'))
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('still moves a menu the user opened with the arrows', async () => {
+    render(<Composer {...props({ sources: [twoFiles], history: ['older prompt'] })} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), 'see @pa')
     const list = await screen.findByRole('listbox', { name: 'Files' })
-    const options = within(list).getAllByRole('option')
-    expect(readDraft(editorIn(box()))).toEqual(textDraft('look at @pars'))
+    const options = await within(list).findAllByRole('option')
     expect(box()).toHaveAttribute('aria-activedescendant', options[0].id)
     pressKey(box(), 'ArrowDown')
     await act(async () => undefined)
     expect(box()).toHaveAttribute('aria-activedescendant', options[1].id)
-    expect(readDraft(editorIn(box()))).toEqual(textDraft('look at @pars'))
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('see @pa'))
     pressKey(box(), 'ArrowUp')
     await act(async () => undefined)
     expect(box()).toHaveAttribute('aria-activedescendant', options[0].id)
-    expect(readDraft(editorIn(box()))).toEqual(textDraft('look at @pars'))
-    pressKey(box(), 'Escape')
-    await act(async () => undefined)
-    expect(screen.queryByRole('listbox')).toBeNull()
-    pressKey(box(), 'ArrowUp')
-    expect(readDraft(editorIn(box()))).toEqual(textDraft('older prompt'))
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('see @pa'))
   })
 
   it('loads the extras once across typing and a streamed delta, and undo still works', async () => {
@@ -704,14 +716,229 @@ describe('Composer', () => {
     }
   })
 
-  it('announces the open menu politely once and not on a refined query', async () => {
+  it('names a rendered option from the settled menu', async () => {
     render(<Composer {...props({ sources: [noteSource] })} />)
-    await openMenu('/')
-    const status = await screen.findByRole('status')
-    expect(status).toHaveTextContent('Commands menu open')
-    typeText(box(), 'n')
+    const list = await openMenu('/n')
+    const id = box().getAttribute('aria-activedescendant')
+    expect(id).toBeTruthy()
+    const option = document.getElementById(id as string)
+    expect(option).not.toBeNull()
+    expect(option).toHaveAttribute('role', 'option')
+    expect(list).toContainElement(option)
+    expect(box()).toHaveAttribute('aria-controls', list.id)
+  })
+
+  it('keeps the menu shut after Escape while the caret or query moves inside the token', async () => {
+    render(<Composer {...props({ sources: [noteSource, parserSource] })} />)
+    await openMenu('/n')
+    pressKey(box(), 'Escape')
     await act(async () => undefined)
-    expect(screen.getAllByRole('status')).toHaveLength(1)
-    expect(screen.getByRole('status')).toHaveTextContent('Commands menu open')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    pressKey(box(), 'ArrowLeft')
+    await act(async () => undefined)
+    expect(screen.queryByRole('listbox')).toBeNull()
+    // jsdom does not move a caret for a plain arrow: put it inside the token
+    // the way an arrow would, and the dismissed start still fences it off.
+    act(() =>
+      editorIn(box()).update(
+        () => {
+          const paragraph = $getRoot().getFirstChild()
+          const node = $isElementNode(paragraph) ? paragraph.getFirstChild() : null
+          if ($isTextNode(node)) {
+            node.select(1, 1)
+          }
+        },
+        { discrete: true },
+      ),
+    )
+    expect(screen.queryByRole('listbox')).toBeNull()
+    typeText(box(), 'o')
+    await act(async () => undefined)
+    expect(screen.queryByRole('listbox')).toBeNull()
+    // A blank ends the token and clears the dismissal: the @ after it is a
+    // new trigger, with its own start, and opens.
+    typeText(box(), ' @pa')
+    const files = await screen.findByRole('listbox', { name: 'Files' })
+    expect(within(files).getByRole('option', { name: 'parser.go, internal' })).toBeVisible()
+  })
+
+  it('does not refetch a token an empty menu dismissed', async () => {
+    const fetches: string[] = []
+    const emptySource = {
+      name: 'commands',
+      title: 'Commands',
+      trigger: '/' as const,
+      fetch: async (query: string) => {
+        fetches.push(query)
+        return []
+      },
+    }
+    render(<Composer {...props({ sources: [emptySource] })} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/zz')
+    await waitFor(() => expect(fetches).toEqual(['zz']))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(screen.queryByRole('listbox')).toBeNull()
+    // A caret move inside the token is the same dismissed hit: it must not
+    // start another request.
+    act(() =>
+      editorIn(box()).update(
+        () => {
+          const paragraph = $getRoot().getFirstChild()
+          const node = $isElementNode(paragraph) ? paragraph.getFirstChild() : null
+          if ($isTextNode(node)) {
+            node.select(2, 2)
+          }
+        },
+        { discrete: true },
+      ),
+    )
+    await act(async () => undefined)
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(fetches).toEqual(['zz'])
+  })
+
+  it('turns a synchronously throwing source into a failed group and still sends after the close', async () => {
+    const onSubmit = vi.fn(async () => true)
+    let settle: (items: MenuItem[]) => void = () => undefined
+    const good = new Promise<MenuItem[]>((resolve) => {
+      settle = resolve
+    })
+    const badSource = {
+      name: 'bad',
+      title: 'Bad',
+      trigger: '/' as const,
+      fetch: (): Promise<MenuItem[]> => {
+        throw new Error('boom')
+      },
+    }
+    const goodSource = {
+      name: 'good',
+      title: 'Good',
+      trigger: '/' as const,
+      fetch: () => good,
+    }
+    render(<Composer {...props({ sources: [badSource, goodSource], onSubmit })} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/')
+    // The menu paints its loading row while the good source is pending; the
+    // synchronous throw became a failed group instead of escaping.
+    expect(await screen.findByRole('listbox', { name: 'Commands' })).toBeVisible()
+    await act(async () => settle([]))
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+    pressKey(box(), 'Enter')
+    await act(async () => undefined)
+    expect(onSubmit).toHaveBeenCalledWith({ draft: textDraft('/'), files: [] })
+  })
+
+  it('aborts the previous request when the query refines and when the menu closes', async () => {
+    const signals: AbortSignal[] = []
+    const slow = {
+      name: 'slow',
+      title: 'Slow',
+      trigger: '/' as const,
+      fetch: (_query: string, signal: AbortSignal) => {
+        signals.push(signal)
+        return new Promise<MenuItem[]>(() => undefined)
+      },
+    }
+    render(<Composer {...props({ sources: [slow] })} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/')
+    await waitFor(() => expect(signals).toHaveLength(1))
+    expect(signals[0].aborted).toBe(false)
+    typeText(box(), 'a')
+    await waitFor(() => expect(signals).toHaveLength(2))
+    expect(signals[0].aborted).toBe(true)
+    expect(signals[1].aborted).toBe(false)
+    pressKey(box(), 'Escape')
+    await act(async () => undefined)
+    expect(signals[1].aborted).toBe(true)
+  })
+
+  it('aborts the open request when the composer unmounts', async () => {
+    const signals: AbortSignal[] = []
+    const slow = {
+      name: 'slow',
+      title: 'Slow',
+      trigger: '/' as const,
+      fetch: (_query: string, signal: AbortSignal) => {
+        signals.push(signal)
+        return new Promise<MenuItem[]>(() => undefined)
+      },
+    }
+    const view = render(
+      <StrictMode>
+        <Composer {...props({ sources: [slow] })} />
+      </StrictMode>,
+    )
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/')
+    await waitFor(() => expect(signals).toHaveLength(1))
+    view.unmount()
+    expect(signals[0].aborted).toBe(true)
+  })
+
+  it('never points aria-activedescendant at a pending option', async () => {
+    let calls = 0
+    const source = {
+      name: 'files',
+      title: 'Files',
+      trigger: '@' as const,
+      fetch: async (): Promise<MenuItem[]> => {
+        calls += 1
+        if (calls === 1) {
+          return [
+            { id: 'a', label: 'a.go', detail: '', pick: { kind: 'mention' as const, path: 'a.go' } },
+            { id: 'b', label: 'b.go', detail: '', pick: { kind: 'mention' as const, path: 'b.go' } },
+          ]
+        }
+        return new Promise<MenuItem[]>(() => undefined)
+      },
+    }
+    render(<Composer {...props({ sources: [source] })} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '@pa')
+    const list = await screen.findByRole('listbox', { name: 'Files' })
+    await within(list).findAllByRole('option')
+    expect(box()).toHaveAttribute('aria-activedescendant')
+    typeText(box(), 'r')
+    await act(async () => undefined)
+    expect(within(list).getAllByRole('option')).toHaveLength(2)
+    expect(box()).not.toHaveAttribute('aria-activedescendant')
+    expect(within(list).queryAllByRole('option', { selected: true })).toHaveLength(0)
+  })
+
+  it('does not open a menu from the draft a session switch writes', async () => {
+    const fetches: string[] = []
+    const source = {
+      name: 'files',
+      title: 'Files',
+      trigger: '@' as const,
+      fetch: async (query: string) => {
+        fetches.push(query)
+        return [
+          {
+            id: 'internal/parser.go',
+            label: 'parser.go',
+            detail: 'internal',
+            pick: { kind: 'mention' as const, path: 'internal/parser.go' },
+          },
+        ]
+      },
+    }
+    const storage = memoryStorage()
+    saveDraft(storage, 's2', textDraft('look at @pars'))
+    const view = render(<Composer {...props({ storage, sessionId: 's1', sources: [source] })} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    view.rerender(<Composer {...props({ storage, sessionId: 's2', sources: [source] })} />)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('look at @pars'))
+    expect(fetches).toEqual([])
+    expect(screen.queryByRole('listbox')).toBeNull()
   })
 })

@@ -36,7 +36,7 @@ export interface TriggerSource {
   name: string
   title: string
   trigger: TriggerChar
-  fetch(query: string): Promise<MenuItem[]>
+  fetch(query: string, signal: AbortSignal): Promise<MenuItem[]>
 }
 
 // PickEditor is what a pick handler may do to the draft: swap the typed

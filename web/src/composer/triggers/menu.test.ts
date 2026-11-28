@@ -66,6 +66,17 @@ describe('menuReduce', () => {
     expect(highlighted(state)?.id).toBe('a')
   })
 
+  it('resets the highlight to the first item after a refined query settles', () => {
+    let state = menuReduce(opened(), { type: 'settled', generation: 1, source: 'actions', items: [item('a'), item('b')] })
+    state = menuReduce(state, { type: 'settled', generation: 1, source: 'commands', items: [] })
+    state = menuReduce(state, { type: 'move', dir: 1 })
+    expect(highlighted(state)?.id).toBe('b')
+    state = menuReduce(state, { type: 'refine', hit: { ...hit, query: 'x' } })
+    expect(state.highlight).toBeNull()
+    state = menuReduce(state, { type: 'settled', generation: state.generation, source: 'actions', items: [item('c'), item('d')] })
+    expect(highlighted(state)?.id).toBe('c')
+  })
+
   it('keeps the items on screen while a refined query is fetched', () => {
     const settled = menuReduce(opened(), { type: 'settled', generation: 1, source: 'actions', items: [item('note')] })
     const refined = menuReduce(settled, { type: 'refine', hit: { ...hit, query: 'not' } })

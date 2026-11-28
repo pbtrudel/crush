@@ -12,6 +12,8 @@ import { detectTrigger } from '../triggers/detect'
 import { registerMenuKeys, type MenuKeys } from '../triggers/menuKeys'
 import { $projectText } from '../triggers/projection'
 import type { TriggerHit } from '../triggers/types'
+import { draftTag } from './editor'
+import { recallTag } from './recallKeys'
 
 // extrasMarker is the string the budget check looks for: it must live in
 // a lazy chunk and never in first paint. The root carries it once the
@@ -45,8 +47,14 @@ export function registerExtras(editor: LexicalEditor, handlers: ExtrasHandlers):
     registerHistory(editor, history, historyMergeDelay),
     registerMenuKeys(editor, handlers.menu),
     // Every update re-reads the trigger at the caret; the menu hook drops
-    // an unchanged hit, so a caret blink costs one scan of the draft.
-    editor.registerUpdateListener(({ editorState }) => {
+    // an unchanged hit, so a caret blink costs one scan of the draft. A
+    // recalled prompt and a programmatic draft write are not the person
+    // typing: the menu closes and never opens on them.
+    editor.registerUpdateListener(({ editorState, tags }) => {
+      if (tags.has(recallTag) || tags.has(draftTag)) {
+        handlers.onTrigger(null)
+        return
+      }
       const { text, caret } = editorState.read($projectText)
       handlers.onTrigger(caret === null ? null : detectTrigger(text, caret))
     }),
