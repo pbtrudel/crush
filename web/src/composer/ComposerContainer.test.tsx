@@ -705,6 +705,32 @@ describe('ComposerContainer', () => {
     await waitFor(() => expect(screen.getByRole('form', { name: 'Composer' })).toHaveAttribute('aria-busy', 'false'))
   })
 
+  it('reads the run guard from the container, not the last render', async () => {
+    const { client, store, calls, gates } = gated(
+      { 'GET /api/commands': new Response(JSON.stringify({ commands: [helloCommand] }), { status: 200 }) },
+      ['POST /api/commands/run'],
+    )
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/hello')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(box(), 'Enter')
+    // Let the pick start the run. The render that would mirror the pending
+    // state has not happened yet.
+    await Promise.resolve()
+    await Promise.resolve()
+    // A raw keydown, with no act to flush a render first: the guard has to
+    // read the container's run state, not a value the last render left.
+    box().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    await act(async () => undefined)
+    expect(calls.filter((call) => call.path.endsWith('/prompt'))).toHaveLength(0)
+    expect(calls.filter((call) => call.path === '/api/commands/run')).toHaveLength(1)
+    await act(async () => {
+      gates.get('POST /api/commands/run')?.release()
+    })
+  })
+
   it('creates one session for a first pick pressed twice while it starts', async () => {
     const storage = memoryStorage()
     const { client, store, calls, gates } = gated(

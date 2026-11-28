@@ -1145,7 +1145,9 @@ describe('Composer', () => {
 
   it('ignores a run pick while a run of the session is pending', async () => {
     const onPick = vi.fn()
-    render(<Composer {...props({ sources: [noteSource], onPick, runPending: true })} />)
+    render(
+      <Composer {...props({ sources: [noteSource], onPick, runPending: true, isRunPending: () => true })} />,
+    )
     await openMenu('/no')
     pressKey(box(), 'Enter')
     await act(async () => undefined)
@@ -1155,12 +1157,37 @@ describe('Composer', () => {
 
   it('refuses a send while a run of the session is pending', async () => {
     const onSubmit = vi.fn(async () => true)
-    render(<Composer {...props({ onSubmit, runPending: true })} />)
+    render(<Composer {...props({ onSubmit, runPending: true, isRunPending: () => true })} />)
     typeText(box(), 'wait for it')
     pressKey(box(), 'Enter')
     await act(async () => undefined)
     expect(onSubmit).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
     expect(screen.getByRole('form', { name: 'Composer' })).toHaveAttribute('aria-busy', 'true')
+  })
+
+  it('reads the run guard on a pick, not the last render', async () => {
+    let pending = false
+    const onPick = vi.fn()
+    render(<Composer {...props({ sources: [noteSource], onPick, isRunPending: () => pending })} />)
+    await openMenu('/no')
+    // No render follows: only the container's answer changed.
+    pending = true
+    pressKey(box(), 'Enter')
+    await act(async () => undefined)
+    expect(onPick).not.toHaveBeenCalled()
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('reads the run guard on every key, not the last render', async () => {
+    let pending = false
+    const onSubmit = vi.fn(async () => true)
+    render(<Composer {...props({ onSubmit, isRunPending: () => pending })} />)
+    typeText(box(), 'wait for it')
+    // No render follows: only the container's answer changed.
+    pending = true
+    pressKey(box(), 'Enter')
+    await act(async () => undefined)
+    expect(onSubmit).not.toHaveBeenCalled()
   })
 })

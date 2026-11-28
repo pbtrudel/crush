@@ -135,6 +135,30 @@ describe('handlePick', () => {
     expect(d.opened).not.toHaveBeenCalled()
   })
 
+  it('gives its form back with the typed values when a run is already pending', async () => {
+    let pending = false
+    const runCommand = vi.fn(async () => undefined)
+    const askArgs = vi.fn()
+    const d = deps({ runCommand }, askArgs, () => pending)
+    const fix = {
+      id: 'user:fix',
+      title: 'user:fix',
+      description: '',
+      kind: 'custom',
+      args: [{ id: 'FILE', title: 'File', description: '', required: true }],
+    }
+    handlePick({ kind: 'command', command: fix }, editor(), d)
+    expect(askArgs).toHaveBeenCalledTimes(1)
+    // Another run of the session started while the form was open.
+    pending = true
+    await askArgs.mock.calls[0][0].run({ FILE: 'parser.go' })
+    expect(runCommand).not.toHaveBeenCalled()
+    expect(d.toasts.get()).toHaveLength(0)
+    // The typed values are not dropped: the form comes back with them.
+    expect(askArgs).toHaveBeenCalledTimes(2)
+    expect(askArgs.mock.calls[1][0]).toMatchObject({ initial: { FILE: 'parser.go' } })
+  })
+
   it('leaves the draft alone when the picked span is already gone', async () => {
     const runCommand = vi.fn(async () => undefined)
     const stale = editor(false)

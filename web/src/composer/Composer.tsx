@@ -61,9 +61,14 @@ export interface ComposerProps {
   sources?: readonly TriggerSource[]
   // onPick acts on a picked item; editor swaps the typed trigger.
   onPick?(pick: ComposerPick, editor: PickEditor): void
-  // runPending says a command or MCP run from this session is in flight: no
-  // prompt may be sent and no second run started until it settles.
+  // runPending is the rendered answer to "is a command or MCP run in flight
+  // for this session": it drives aria-busy and the Send button. The guard
+  // itself reads isRunPending, which is authoritative between renders.
   runPending?: boolean
+  // isRunPending answers the same question from live state. It is read on
+  // every key, so a key that arrives before the next render still sees the
+  // run that just started.
+  isRunPending?(): boolean
   onSubmit(submission: Submission): Promise<boolean>
   onStop(): void
   onClearQueue(): void
@@ -101,6 +106,7 @@ export default function Composer({
   sources,
   onPick,
   runPending = false,
+  isRunPending,
   onSubmit,
   onStop,
   onClearQueue,
@@ -123,10 +129,10 @@ export default function Composer({
   }, [menuState.open])
   const onPickRef = useRef(onPick)
   onPickRef.current = onPick
-  // runPendingRef mirrors the container's live answer for this session, so
+  // isRunPendingRef carries the container's live answer for this session, so
   // a key that arrives before the next render is still refused.
-  const runPendingRef = useRef(runPending)
-  runPendingRef.current = runPending
+  const isRunPendingRef = useRef(isRunPending)
+  isRunPendingRef.current = isRunPending
 
   const pickItem = useCallback(
     (item: MenuItem) => {
@@ -137,7 +143,7 @@ export default function Composer({
         // reopen the menu on text that was already picked. A second pick
         // during the run is ignored rather than queued.
         dismiss()
-        if (runPendingRef.current) {
+        if (isRunPendingRef.current?.() === true) {
           return
         }
       } else {
@@ -259,8 +265,9 @@ export default function Composer({
   submitRef.current = () => {
     const target = sessionId
     // A run in flight owns the session: its trigger is not a prompt, and a
-    // second Enter must not turn it into one.
-    if (runPendingRef.current || inFlight.current.has(target)) {
+    // second Enter must not turn it into one. The container's live answer is
+    // read here, not a value the last render left behind.
+    if (isRunPendingRef.current?.() === true || inFlight.current.has(target)) {
       return
     }
     const submitted = readDraft(editor)
@@ -317,7 +324,8 @@ export default function Composer({
   useEffect(
     () =>
       registerSubmitKeys(editor, {
-        canSubmit: () => !inFlight.current.has(currentSession.current) && !runPendingRef.current,
+        canSubmit: () =>
+          !inFlight.current.has(currentSession.current) && isRunPendingRef.current?.() !== true,
         submit: () => submitRef.current(),
       }),
     [editor],

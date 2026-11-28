@@ -128,8 +128,28 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
     [sessionId, store],
   )
 
+  // pendingRuns holds the sessions a picked command or MCP prompt is still
+  // running in, keyed by the view the pick came from (null is the
+  // new-session view). A run is one per session at a time: while one is in
+  // flight the composer refuses a prompt and ignores a second run pick.
+  const pendingRuns = useRef(new Set<string | null>())
+  const [runsPending, setRunsPending] = useState<ReadonlySet<string | null>>(() => new Set())
+  const markRun = useCallback((target: string | null, pending: boolean) => {
+    if (pending) {
+      pendingRuns.current.add(target)
+    } else {
+      pendingRuns.current.delete(target)
+    }
+    setRunsPending(new Set(pendingRuns.current))
+  }, [])
+
   const onSubmit = useCallback(
     async ({ draft, files }: Submission) => {
+      // A run owns the session: a prompt must not slip out beside it, even
+      // when the key that asked for it missed the composer's own guard.
+      if (pendingRuns.current.has(sessionId)) {
+        return false
+      }
       try {
         const id = await ensureOpenSession()
         // A skill travels as the Markdown file the agent reads. A failed
@@ -148,7 +168,7 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
         return false
       }
     },
-    [api, ensureOpenSession, openedAfterSuccess, toasts],
+    [api, ensureOpenSession, openedAfterSuccess, sessionId, toasts],
   )
 
   const sources = useMemo(
@@ -157,21 +177,6 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
   )
   const [argsRequest, setArgsRequest] = useState<ArgsRequest | null>(null)
   const closeArgs = useCallback(() => setArgsRequest(null), [])
-
-  // pendingRuns holds the sessions a picked command or MCP prompt is still
-  // running in, keyed by the view the pick came from (null is the
-  // new-session view). A run is one per session at a time: while one is in
-  // flight the composer refuses a prompt and ignores a second run pick.
-  const pendingRuns = useRef(new Set<string | null>())
-  const [runsPending, setRunsPending] = useState<ReadonlySet<string | null>>(() => new Set())
-  const markRun = useCallback((target: string | null, pending: boolean) => {
-    if (pending) {
-      pendingRuns.current.add(target)
-    } else {
-      pendingRuns.current.delete(target)
-    }
-    setRunsPending(new Set(pendingRuns.current))
-  }, [])
 
   // A form belongs to the session it was opened in: a switch closes it, so
   // its values can never run against the session the person moved to.
@@ -228,6 +233,7 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
       sources={sources}
       onPick={onPick}
       runPending={runsPending.has(sessionId)}
+      isRunPending={() => pendingRuns.current.has(sessionId)}
       onSubmit={onSubmit}
       onStop={onStop}
       onClearQueue={onClearQueue}

@@ -47,9 +47,13 @@ function runOrAsk(
     return
   }
   const go = async (values: Record<string, string>) => {
-    // A form can be submitted twice before it unmounts; only the first
-    // submission owns the run.
+    // A form can be submitted while another run of the session still owns
+    // it. Nothing is started, and the form comes back with what was typed
+    // rather than dropping it silently.
     if (deps.runPending()) {
+      if (args.length > 0) {
+        deps.askArgs({ title, args, initial: values, run: go })
+      }
       return
     }
     deps.runStarted()
