@@ -28,7 +28,9 @@ const historyMergeDelay = 1000
 // are stable for the life of one editor, so registering the chunk once
 // never resets the undo history.
 export interface ExtrasHandlers {
-  onTrigger(hit: TriggerHit | null): void
+  // changed says whether this update edited the draft; a selection-only
+  // update can move the caret without being a new search.
+  onTrigger(hit: TriggerHit | null, changed: boolean): void
   menu: MenuKeys
 }
 
@@ -50,13 +52,14 @@ export function registerExtras(editor: LexicalEditor, handlers: ExtrasHandlers):
     // an unchanged hit, so a caret blink costs one scan of the draft. A
     // recalled prompt and a programmatic draft write are not the person
     // typing: the menu closes and never opens on them.
-    editor.registerUpdateListener(({ editorState, tags }) => {
+    editor.registerUpdateListener(({ editorState, tags, dirtyElements, dirtyLeaves }) => {
       if (tags.has(recallTag) || tags.has(draftTag)) {
-        handlers.onTrigger(null)
+        handlers.onTrigger(null, false)
         return
       }
       const { text, caret } = editorState.read($projectText)
-      handlers.onTrigger(caret === null ? null : detectTrigger(text, caret))
+      const changed = dirtyElements.size > 0 || dirtyLeaves.size > 0
+      handlers.onTrigger(caret === null ? null : detectTrigger(text, caret), changed)
     }),
     // The composer clears the history when the session changes. Starting
     // again from the new session's draft keeps the first edit in it

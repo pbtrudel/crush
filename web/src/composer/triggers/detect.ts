@@ -11,8 +11,19 @@ import type { TriggerHit } from './types'
 // chipChar stands for one chip in the editor's text projection.
 export const chipChar = '\uFFFC'
 
-const wordChar = /[\p{L}\p{M}\p{N}_]/u
+const letterOrDigit = /[\p{L}\p{N}_]/u
+const mark = /\p{M}/u
+// A variation selector or a keycap ends an emoji, not a word: an @ right
+// after one still opens a mention.
+const presentationMark = /[\uFE00-\uFE0F\u20E3]/u
 const blank = /\s/u
+
+function isWordCharacter(char: string): boolean {
+  if (letterOrDigit.test(char)) {
+    return true
+  }
+  return mark.test(char) && !presentationMark.test(char)
+}
 
 // previousCodePoint reads the character just before index, keeping a
 // surrogate pair whole: an astral letter is one word character, not half of
@@ -35,7 +46,7 @@ function atBoundary(text: string, index: number): boolean {
   if (previous === '') {
     return true
   }
-  return blank.test(previous) || !wordChar.test(previous)
+  return blank.test(previous) || !isWordCharacter(previous)
 }
 
 // detectTrigger scans back from the caret to the first blank or chip. An @

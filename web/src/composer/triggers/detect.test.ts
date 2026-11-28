@@ -46,4 +46,11 @@ describe('detectTrigger', () => {
     expect(at('𝕏@host')).toBeNull()
     expect(at('😀@a')).toMatchObject({ trigger: '@', query: 'a' })
   })
+
+  it('opens an @ after an emoji presentation mark', () => {
+    // A variation selector and a keycap are marks, but they belong to an
+    // emoji, not to a word: an @ after them opens a mention.
+    expect(at('❤️@alice')).toMatchObject({ trigger: '@', query: 'alice' })
+    expect(at('1️⃣@x')).toMatchObject({ trigger: '@', query: 'x' })
+  })
 })

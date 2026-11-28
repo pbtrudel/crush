@@ -941,4 +941,127 @@ describe('Composer', () => {
     expect(fetches).toEqual([])
     expect(screen.queryByRole('listbox')).toBeNull()
   })
+
+  it('retries a failed group on a new query, but not on a selection update', async () => {
+    const fetches: string[] = []
+    let calls = 0
+    const source = {
+      name: 'files',
+      title: 'Files',
+      trigger: '@' as const,
+      fetch: async (query: string) => {
+        calls += 1
+        fetches.push(query)
+        if (calls === 1) {
+          throw new Error('down')
+        }
+        return [
+          {
+            id: 'internal/parser.go',
+            label: 'parser.go',
+            detail: 'internal',
+            pick: { kind: 'mention' as const, path: 'internal/parser.go' },
+          },
+        ]
+      },
+    }
+    render(<Composer {...props({ sources: [source] })} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '@pa')
+    await waitFor(() => expect(fetches).toEqual(['pa']))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(screen.queryByRole('listbox')).toBeNull()
+    // A caret move is a selection update, not an edit: the failed query
+    // stays quiet even though the caret-derived query got shorter.
+    act(() =>
+      editorIn(box()).update(
+        () => {
+          const paragraph = $getRoot().getFirstChild()
+          const node = $isElementNode(paragraph) ? paragraph.getFirstChild() : null
+          if ($isTextNode(node)) {
+            node.select(2, 2)
+          }
+        },
+        { discrete: true },
+      ),
+    )
+    await act(async () => undefined)
+    expect(fetches).toEqual(['pa'])
+    expect(screen.queryByRole('listbox')).toBeNull()
+    // One more character is an edit with a new query, so the group is
+    // asked again.
+    typeText(box(), 'r')
+    const list = await screen.findByRole('listbox', { name: 'Files' })
+    expect(within(list).getByRole('option', { name: 'parser.go, internal' })).toBeVisible()
+    expect(fetches).toEqual(['pa', 'pr'])
+  })
+
+  it('reopens an empty menu only for a shorter query', async () => {
+    const fetches: string[] = []
+    const source = {
+      name: 'commands',
+      title: 'Commands',
+      trigger: '/' as const,
+      fetch: async (query: string) => {
+        fetches.push(query)
+        return query === 'z'
+          ? [{ id: 'zoom', label: '/zoom', detail: '', pick: { kind: 'action' as const, action: 'note' as const } }]
+          : []
+      },
+    }
+    render(<Composer {...props({ sources: [source] })} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/zz')
+    await waitFor(() => expect(fetches).toEqual(['zz']))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(screen.queryByRole('listbox')).toBeNull()
+    // Typing more starts with the empty query: still dismissed.
+    typeText(box(), 'z')
+    await act(async () => undefined)
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('/zzz'))
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(fetches).toEqual(['zz'])
+    // jsdom has no Backspace default action: delete the last character the
+    // way a backspace does, through the selection.
+    const backspace = () =>
+      act(() =>
+        editorIn(box()).update(
+          () => {
+            const paragraph = $getRoot().getFirstChild()
+            const node = $isElementNode(paragraph) ? paragraph.getFirstChild() : null
+            if ($isTextNode(node)) {
+              const size = node.getTextContentSize()
+              node.select(size - 1, size)
+              const selection = $getSelection()
+              if ($isRangeSelection(selection)) {
+                selection.removeText()
+              }
+            }
+          },
+          { discrete: true },
+        ),
+      )
+    backspace()
+    await act(async () => undefined)
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('/zz'))
+    expect(fetches).toEqual(['zz'])
+    // '/z' no longer starts with the query that came back empty.
+    backspace()
+    await act(async () => undefined)
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('/z'))
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    expect(within(list).getByRole('option', { name: '/zoom' })).toBeVisible()
+    expect(fetches).toEqual(['zz', 'z'])
+  })
+
+  it.each(['❤️@pa', '1️⃣@pa'])('opens the Files menu after an emoji presentation mark (%s)', async (text) => {
+    render(<Composer {...props({ sources: [parserSource] })} />)
+    const files = await openMenu(text, 'Files')
+    expect(within(files).getByRole('option', { name: 'parser.go, internal' })).toBeVisible()
+  })
+
 })
