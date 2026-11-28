@@ -849,20 +849,6 @@ function errorForSelection(error: WebError | null, selectedSessionId: string | n
   return error.session_id === selectedSessionId ? error : null
 }
 
-// visibleError answers the error the tab should show for the session on
-// screen. A global error (an empty session_id) belongs to the whole tab and
-// shows whichever session is selected; one that names a session shows only
-// while that session is selected.
-export function visibleError(state: AppState): WebError | null {
-  if (state.error === null) {
-    return null
-  }
-  if (state.error.session_id === '' || state.error.session_id === state.selectedSessionId) {
-    return state.error
-  }
-  return null
-}
-
 // visibleSessionError is the error of the session on screen, and only that:
 // a global error (an empty session_id) is a toast's to show. A subagent's
 // error names its own session, which has no row and cannot be selected, so

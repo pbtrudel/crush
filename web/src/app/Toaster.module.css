@@ -14,7 +14,6 @@
   z-index: 200;
   display: flex;
   flex-direction: column;
-  gap: 8px;
   max-width: min(420px, calc(100vw - 32px));
   pointer-events: none;
 }
@@ -30,8 +29,11 @@
   gap: 8px;
 }
 
-.stack:empty {
-  display: none;
+/* An empty live region must stay in the layout and the accessibility tree:
+ * a stack hidden while empty is not announced when its first toast lands.
+ * The space between the two stacks is paid only while both hold toasts. */
+.stack:not(:empty) + .stack:not(:empty) {
+  margin-top: 8px;
 }
 
 .toast,
@@ -66,4 +68,10 @@
   color: inherit;
   font: inherit;
   cursor: pointer;
+}
+
+/* The glyph is generated, not text: the live region carries no button glyph,
+ * and the button's name is the constant "Dismiss". */
+.dismiss::before {
+  content: '×';
 }

@@ -13,8 +13,8 @@ import {
   reduceBootstrap,
   reduceFrame,
   reduceOlderPage,
-  visibleError,
   visibleMessages,
+  visibleSessionError,
   wantedSubscriptions,
   type AppState,
   type OlderPageTicket,
@@ -638,10 +638,9 @@ describe('AppStore.dismissError', () => {
   it('clears the last web_error', () => {
     const store = createAppStore(memoryStorage())
     store.applyFrame(frame('web_error', { session_id: '', code: 'gateway', error: 'the gateway is busy' }, 7))
-    expect(visibleError(store.get())).not.toBeNull()
+    expect(store.get().error).not.toBeNull()
     store.dismissError()
     expect(store.get().error).toBeNull()
-    expect(visibleError(store.get())).toBeNull()
   })
 })
 
@@ -673,19 +672,20 @@ describe('web_error frames', () => {
   it('keeps a global error whichever session is selected', () => {
     const start = reduceBootstrap(createAppStore(memoryStorage()).get(), bootstrap)
     const next = reduceFrame(start, frame('web_error', { session_id: '', code: 'gateway', error: 'the gateway is busy' }, 7))
-    expect(visibleError(next)?.error).toBe('the gateway is busy')
-    expect(visibleError({ ...next, selectedSessionId: 's2' })?.error).toBe('the gateway is busy')
+    expect(next.error?.error).toBe('the gateway is busy')
+    // It belongs to the whole tab, so it is never a session row's error.
+    expect(visibleSessionError({ ...next, selectedSessionId: 's2' })).toBeNull()
   })
 
-  it('shows an error that names a session only for that session', () => {
+  it('shows a session error only while that session is selected', () => {
     const start = reduceBootstrap(createAppStore(memoryStorage()).get(), bootstrap)
     const next = reduceFrame(start, frame('web_error', { session_id: 's2', code: 'agent_busy', error: 'busy' }, 7))
-    expect(visibleError(next)).toBeNull()
-    expect(visibleError({ ...next, selectedSessionId: 's2' })?.error).toBe('busy')
+    expect(visibleSessionError(next)).toBeNull()
+    expect(visibleSessionError({ ...next, selectedSessionId: 's2' })?.error).toBe('busy')
   })
 
-  it('has no error to show before one arrives', () => {
-    expect(visibleError(createAppStore(memoryStorage()).get())).toBeNull()
+  it('has no session error to show before one arrives', () => {
+    expect(visibleSessionError(createAppStore(memoryStorage()).get())).toBeNull()
   })
 
   it('drops an error that names a session once the selection moves on', () => {
@@ -702,7 +702,7 @@ describe('web_error frames', () => {
     store.applyBootstrap(bootstrap)
     store.applyFrame(frame('web_error', { session_id: 's1', code: 'agent_busy', error: 'busy' }, 7))
     store.selectSession('s1')
-    expect(visibleError(store.get())?.error).toBe('busy')
+    expect(visibleSessionError(store.get())?.error).toBe('busy')
   })
 
   it('keeps a global error across a selection change', () => {
@@ -710,7 +710,7 @@ describe('web_error frames', () => {
     store.applyBootstrap(bootstrap)
     store.applyFrame(frame('web_error', { session_id: '', code: 'gateway', error: 'the gateway is busy' }, 7))
     store.selectSession('s2')
-    expect(visibleError(store.get())?.error).toBe('the gateway is busy')
+    expect(store.get().error?.error).toBe('the gateway is busy')
   })
 
   it('drops a per-session error when a bootstrap moves the selection', () => {

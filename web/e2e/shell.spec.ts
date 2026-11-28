@@ -81,7 +81,11 @@ test('shows the reason the gateway refused a delete', async ({ page, app }) => {
   const running = row(page, 'Port the parser')
   await running.hover()
   await running.getByLabel('Delete session').click()
-  await expect(page.getByRole('alert')).toContainText('Crush is working in this session')
+  // The toast region keeps an empty alert in the tree, so the sidebar's own
+  // alert is found inside the navigation.
+  await expect(page.getByRole('navigation', { name: 'Sessions' }).getByRole('alert')).toContainText(
+    'Crush is working in this session',
+  )
 })
 
 test('opens the drawer at 375px and returns focus to the opener', async ({ page, app }) => {

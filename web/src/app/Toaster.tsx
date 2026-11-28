@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent } from 'react'
 
 import { toastLifetime, type Toast, type Toasts } from './toasts'
 import styles from './Toaster.module.css'
@@ -7,35 +7,127 @@ export interface ToasterProps {
   toasts: Toasts
 }
 
+// focusMain moves focus to the shell's content region, the destination
+// Alert uses when its row goes: the dismiss button is about to unmount and
+// focus would otherwise fall to the body.
+function focusMain(): void {
+  const region = document.querySelector('main')
+  if (region instanceof HTMLElement) {
+    region.focus()
+  }
+}
+
+interface ToastItemProps {
+  toast: Toast
+  onDismiss(id: number): void
+}
+
 // ToastItem owns its own timer: created and cleared by one effect, so
-// StrictMode's second run replaces it instead of leaking the first.
-function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss(id: number): void }) {
+// StrictMode's second run replaces it instead of leaking the first. Hovering
+// or focusing inside holds the clock, so a toast cannot vanish under a
+// person about to read or dismiss it; leaving restarts the full lifetime.
+function ToastItem({ toast, onDismiss }: ToastItemProps) {
+  const item = useRef<HTMLDivElement>(null)
+
   useEffect(() => {
     if (toast.tone !== 'info') {
       return
     }
-    const timer = window.setTimeout(() => onDismiss(toast.id), toastLifetime)
-    return () => window.clearTimeout(timer)
+    const node = item.current
+    if (node === null) {
+      return
+    }
+    let timer: number | undefined
+    // A bumped toast re-runs this effect on the same element, so the pointer
+    // and focus it already holds are read back rather than forgotten.
+    let hovered = node.matches(':hover')
+    let focused = node.contains(document.activeElement)
+    const clear = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer)
+        timer = undefined
+      }
+    }
+    const schedule = () => {
+      clear()
+      if (hovered || focused) {
+        return
+      }
+      timer = window.setTimeout(() => onDismiss(toast.id), toastLifetime)
+    }
+    const enter = () => {
+      hovered = true
+      clear()
+    }
+    const leave = () => {
+      hovered = false
+      schedule()
+    }
+    const focusIn = () => {
+      focused = true
+      clear()
+    }
+    const focusOut = (event: FocusEvent) => {
+      if (node.contains(event.relatedTarget as Node | null)) {
+        return
+      }
+      focused = false
+      schedule()
+    }
+    node.addEventListener('mouseenter', enter)
+    node.addEventListener('mouseleave', leave)
+    node.addEventListener('focusin', focusIn)
+    node.addEventListener('focusout', focusOut)
+    schedule()
+    return () => {
+      clear()
+      node.removeEventListener('mouseenter', enter)
+      node.removeEventListener('mouseleave', leave)
+      node.removeEventListener('focusin', focusIn)
+      node.removeEventListener('focusout', focusOut)
+    }
   }, [toast, onDismiss])
+
+  // A layout cleanup runs before React removes the card, while the focused
+  // button is still in the document, so this is where its focus goes next.
+  useLayoutEffect(() => {
+    const node = item.current
+    return () => {
+      if (node !== null && node.contains(document.activeElement)) {
+        focusMain()
+      }
+    }
+  }, [])
+
   return (
-    <div className={toast.tone === 'error' ? styles.error : styles.toast}>
+    <div ref={item} className={toast.tone === 'error' ? styles.error : styles.toast}>
       <span className={styles.text}>{toast.text}</span>
-      <button type="button" className={styles.dismiss} aria-label={`Dismiss: ${toast.text}`} onClick={() => onDismiss(toast.id)}>
-        ×
-      </button>
+      <button type="button" className={styles.dismiss} aria-label="Dismiss" onClick={() => onDismiss(toast.id)} />
     </div>
   )
 }
 
 // Toaster is the tab's notification stack. Info toasts sit in a polite
 // status region and errors in an alert region, so a screen reader hears an
-// error at once and a result when it is free.
+// error at once and a result when it is free. Both regions are always in the
+// tree, even while empty, so the first toast that lands is announced.
 export default function Toaster({ toasts }: ToasterProps) {
   const items = useSyncExternalStore(toasts.subscribe, toasts.get)
   const info = items.filter((toast) => toast.tone === 'info')
   const errors = items.filter((toast) => toast.tone === 'error')
+  // A keydown reaches the section only from a focused descendant, so Escape
+  // acts only while the focus is inside the toast region.
+  const dismissNewest = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Escape') {
+      return
+    }
+    const newest = items[items.length - 1]
+    if (newest !== undefined) {
+      toasts.dismiss(newest.id)
+    }
+  }
   return (
-    <section className={styles.region} aria-label="Notifications">
+    <section className={styles.region} aria-label="Notifications" onKeyDown={dismissNewest}>
       {/* Plain divs: a list role would be overridden by the live role, and
           its items would lose their list. */}
       <div role="alert" className={styles.stack}>
