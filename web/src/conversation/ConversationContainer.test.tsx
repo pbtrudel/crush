@@ -728,8 +728,8 @@ describe('ConversationContainer', () => {
     expect(sendForm.mock.calls[1][1].get('prompt')).toBe('Typed in the terminal')
   })
 
-  it('falls back to the last user prompt after a run forgets the browser text', async () => {
-    const { send, sendForm } = retrySetup({
+  it('does not retry an already-answered prompt after a turn-starting run', async () => {
+    const { store, send, sendForm } = retrySetup({
       send: async () => {
         throw new HttpError(500, 'summarize_failed', 'the session could not be compacted')
       },
@@ -744,11 +744,40 @@ describe('ConversationContainer', () => {
     await within(list).findAllByRole('option')
     pressKey(textbox, 'Enter')
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    // The run starts a turn and knows only where the log stood: it does
+    // not fall back to the last user prompt, which the first send already
+    // answered.
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry the last prompt' })).toBeNull())
+    // A prompt newer than the run's start is the one to offer.
+    act(() => {
+      store.applyFrame(createdFrame(message('u2', 'A newer terminal prompt', 'user')))
+    })
     await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
     await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
-    // Not "Prompt A": the run's start forgot the browser's text, so the
-    // session's own newest prompt is the one to send again.
-    expect(sendForm.mock.calls[1][1].get('prompt')).toBe('Port the parser')
+    expect(sendForm.mock.calls[1][1].get('prompt')).toBe('A newer terminal prompt')
+  })
+
+  it('keeps the last sent prompt when a no-turn action starts', async () => {
+    const { send, sendForm } = retrySetup({
+      messages: [],
+      send: async (_method: string, path: string) =>
+        path.endsWith('/export') ? { path: '/repo/session.md' } : undefined,
+    })
+    const textbox = await composerBox()
+    typeText(textbox, 'Prompt A')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(textbox).toHaveTextContent(''))
+    typeText(textbox, '/exp')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    // /export does not start a turn: the prompt that failed is still the
+    // one to retry.
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
+    expect(sendForm.mock.calls[1][1].get('prompt')).toBe('Prompt A')
   })
 
   it('holds an accepted retry until the turn shows, so a second click sends once', async () => {
@@ -765,6 +794,29 @@ describe('ConversationContainer', () => {
       store.applyFrame({ seq: 11, type: 'session_status', payload: { session_id: 's1', status: 'running' } })
     })
     await waitFor(() => expect(form).toHaveAttribute('aria-busy', 'false'))
+  })
+
+  it('lets a held retry go when a session error lands after the 202', async () => {
+    const { store, sendForm } = retrySetup({ messages: canceledTurn(), error: false })
+    const textbox = await composerBox()
+    typeText(textbox, 'a draft to send later')
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    const form = screen.getByRole('form', { name: 'Composer' })
+    await waitFor(() => expect(form).toHaveAttribute('aria-busy', 'true'))
+    act(() => {
+      store.applyFrame({
+        seq: 11,
+        type: 'web_error',
+        payload: { session_id: 's1', code: 'agent_starting', error: 'Crush is still starting' },
+      })
+    })
+    // The turn never showed, but the failure did: the session is free
+    // again, and the new row's Retry is not blocked by the hold.
+    await waitFor(() => expect(form).toHaveAttribute('aria-busy', 'false'))
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
   })
 
   it('lets a held retry go after the fallback timeout', () => {

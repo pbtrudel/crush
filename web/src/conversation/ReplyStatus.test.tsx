@@ -1,10 +1,14 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { StrictMode } from 'react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import ReplyStatus, { replyAnnouncement } from './ReplyStatus'
+import ReplyStatus, { replyAnnouncement, replySettleMs } from './ReplyStatus'
 
 const finish = (reason: string) => ({ reason, time: 1, message: '', details: '' })
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 describe('replyAnnouncement', () => {
   it('speaks once when a running turn ends, by how it ended', () => {
@@ -47,6 +51,54 @@ describe('ReplyStatus', () => {
     expect(status).toHaveTextContent('Reply finished.')
   })
 
+  it('speaks at once when the turn ends with its finish', () => {
+    const { rerender } = render(<ReplyStatus status="running" finish={null} />)
+    const status = screen.getByRole('status', { name: 'Reply status' })
+    rerender(<ReplyStatus status="idle" finish={finish('canceled')} />)
+    expect(status).toHaveTextContent('Reply canceled.')
+  })
+
+  it('waits a short settle for the finish, then speaks it once', () => {
+    vi.useFakeTimers()
+    const { rerender } = render(<ReplyStatus status="running" finish={null} />)
+    const status = screen.getByRole('status', { name: 'Reply status' })
+    rerender(<ReplyStatus status="idle" finish={null} />)
+    // The end is known and the finish is not: nothing is spoken yet.
+    expect(status).toHaveTextContent('')
+    rerender(<ReplyStatus status="idle" finish={finish('canceled')} />)
+    expect(status).toHaveTextContent('Reply canceled.')
+    // The settle timer was cleared: the sentence is not said again.
+    act(() => {
+      vi.advanceTimersByTime(replySettleMs)
+    })
+    expect(status).toHaveTextContent(/^Reply canceled\.$/)
+  })
+
+  it('settles on the plain word when no finish lands', () => {
+    vi.useFakeTimers()
+    const { rerender } = render(<ReplyStatus status="running" finish={null} />)
+    const status = screen.getByRole('status', { name: 'Reply status' })
+    rerender(<ReplyStatus status="idle" finish={null} />)
+    expect(status).toHaveTextContent('')
+    act(() => {
+      vi.advanceTimersByTime(replySettleMs)
+    })
+    expect(status).toHaveTextContent('Reply finished.')
+  })
+
+  it('drops a pending settle when the next turn starts', () => {
+    vi.useFakeTimers()
+    const { rerender } = render(<ReplyStatus status="running" finish={null} />)
+    const status = screen.getByRole('status', { name: 'Reply status' })
+    rerender(<ReplyStatus status="idle" finish={null} />)
+    rerender(<ReplyStatus status="running" finish={null} />)
+    expect(status).toHaveTextContent('')
+    act(() => {
+      vi.advanceTimersByTime(replySettleMs)
+    })
+    expect(status).toHaveTextContent('')
+  })
+
   it('says the end once and clears when the next turn starts', () => {
     const { rerender } = render(<ReplyStatus status="running" finish={null} />)
     const status = screen.getByRole('status', { name: 'Reply status' })
@@ -64,29 +116,31 @@ describe('ReplyStatus', () => {
     expect(status).toHaveTextContent('Reply failed.')
   })
 
-  it('corrects the word when the finish lands after the end of its turn', () => {
+  it('never re-speaks when the last finish changes while idle', () => {
+    vi.useFakeTimers()
     const { rerender } = render(<ReplyStatus status="running" finish={null} />)
     const status = screen.getByRole('status', { name: 'Reply status' })
-    // The status frame can beat the message that carries the finish (the
-    // gateway does not serialize the two brokers), so the first word is a
-    // guess until that message lands.
-    rerender(<ReplyStatus status="idle" finish={null} />)
-    expect(status).toHaveTextContent('Reply finished.')
     rerender(<ReplyStatus status="idle" finish={finish('canceled')} />)
     expect(status).toHaveTextContent('Reply canceled.')
-    // Still one region and one sentence for the one turn end.
-    expect(status).toHaveTextContent(/^Reply canceled\.$/)
-    expect(screen.getAllByRole('status', { name: 'Reply status' })).toHaveLength(1)
+    // An edited or replaced finish of the same turn end, while the session
+    // stays idle, is not a new end.
+    rerender(<ReplyStatus status="idle" finish={finish('end_turn')} />)
+    expect(status).toHaveTextContent('Reply canceled.')
+    act(() => {
+      vi.advanceTimersByTime(replySettleMs)
+    })
+    expect(status).toHaveTextContent('Reply canceled.')
   })
 
-  it('renders nothing when the session row is missing', () => {
+  it('keeps the live region mounted while the session row is missing', () => {
     const { rerender } = render(<ReplyStatus status="running" finish={null} />)
-    expect(screen.getByRole('status', { name: 'Reply status' })).toBeInTheDocument()
+    const status = screen.getByRole('status', { name: 'Reply status' })
     rerender(<ReplyStatus status={undefined} finish={null} />)
-    expect(screen.queryByRole('status', { name: 'Reply status' })).toBeNull()
-    // The row comes back idle: the live turn it remembered has ended, so
-    // the end is still said once.
+    // The region stays in the tree with the sentence it had; only the
+    // status update is skipped, so a row that comes back can still speak.
+    expect(screen.getByRole('status', { name: 'Reply status' })).toBe(status)
+    expect(status).toHaveTextContent('')
     rerender(<ReplyStatus status="idle" finish={finish('canceled')} />)
-    expect(screen.getByRole('status', { name: 'Reply status' })).toHaveTextContent('Reply canceled.')
+    expect(status).toHaveTextContent('Reply canceled.')
   })
 })

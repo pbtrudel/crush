@@ -5,6 +5,12 @@ import type { FinishPart } from '../chat/parts'
 import { isTurnActive } from '../chat/toolStatus'
 import styles from './Conversation.module.css'
 
+// replySettleMs is how long a turn end waits for the message that carries
+// its finish. The gateway publishes the status and the message from
+// different brokers, so the finish can land just after the end; a short
+// settle lets the status say the right word once instead of correcting it.
+export const replySettleMs = 300
+
 // replySentence is what the status says for one ended turn.
 function replySentence(finish: FinishPart | null): string {
   if (finish?.reason === 'canceled') {
@@ -48,33 +54,55 @@ export interface ReplyStatusProps {
 
 // ReplyStatus is the log's one announcement. The previous status lives in a
 // ref the effect reads and writes in one step, so StrictMode's second mount
-// run sees an unchanged status and says nothing. ended is the turn end the
-// status has spoken for: the gateway does not serialize the message and
-// status frames, so the finish can land after the end, and the sentence is
-// corrected in place rather than a second end announced.
+// run sees an unchanged status and says nothing. A turn that ends with its
+// finish speaks at once; one that ends before the finish lands settles for
+// replySettleMs, and the finish that arrives inside that window is the word
+// it speaks. Once spoken, a later finish change while the session stays
+// idle is not a new end and is never spoken again. The settle timer lives
+// in one effect, so a new turn, a session switch or an unmount clears it.
 export default function ReplyStatus({ status, finish }: ReplyStatusProps) {
   const [text, setText] = useState('')
+  // settling is a turn end whose finish has not arrived yet: the sentence
+  // waits for the finish or the settle timeout.
+  const [settling, setSettling] = useState(false)
   const previous = useRef(status)
-  const ended = useRef(false)
   useEffect(() => {
     if (status === undefined) {
       return
     }
     const said = replyAnnouncement(previous.current, status, finish)
-    const wasLive = isTurnActive(previous.current)
     previous.current = status
-    if (said !== null) {
-      ended.current = wasLive && !isTurnActive(status)
-      setText(said)
+    if (said === '') {
+      setSettling(false)
+      setText('')
       return
     }
-    if (ended.current && !isTurnActive(status)) {
+    if (said !== null) {
+      if (finish === null) {
+        setSettling(true)
+      } else {
+        setSettling(false)
+        setText(said)
+      }
+      return
+    }
+    // The finish of the turn that just ended landed while the session was
+    // already idle: it is the word this turn end speaks.
+    if (settling && !isTurnActive(status) && finish !== null) {
+      setSettling(false)
       setText(replySentence(finish))
     }
-  }, [status, finish])
-  if (status === undefined) {
-    return null
-  }
+  }, [status, finish, settling])
+  useEffect(() => {
+    if (!settling) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setSettling(false)
+      setText('Reply finished.')
+    }, replySettleMs)
+    return () => window.clearTimeout(timer)
+  }, [settling])
   return (
     <p role="status" aria-live="polite" aria-label="Reply status" className={styles.srOnly}>
       {text}

@@ -36,10 +36,12 @@ export interface ComposerContainerProps {
   // newer prompt has arrived. The session is the one the request named,
   // not the one on screen when it landed.
   onSent?(sessionId: string, text: string, after: string | null): void
-  // onRun reports a command, MCP prompt or Crush action starting for the
-  // session: a run is a prompt the gateway delivers too, so the log's retry
-  // must stop offering the tab's last sent text.
-  onRun?(sessionId: string | null): void
+  // onRun reports a command, MCP prompt or turn-starting Crush action
+  // starting for the session, with the newest user prompt the log held at
+  // that moment. The run is a prompt the gateway delivers too, but its text
+  // is not the tab's: the log's retry may only offer a user message newer
+  // than this point. /export, /note and /ask never call it.
+  onRun?(sessionId: string, after: string | null): void
   // pending is the per-session guard shared with the log's retry row, so a
   // retry never races a prompt or a run for the same session. A container
   // rendered on its own keeps its own.
@@ -239,23 +241,16 @@ export default function ComposerContainer({
   )
 
   // A run is one per session at a time: while one is in flight the composer
-  // refuses a prompt and ignores a second run pick. The guard also tells
-  // the tab's log that its last sent prompt is not the session's last
-  // prompt any more, since a command or action is a prompt the gateway
-  // runs too.
+  // refuses a prompt and ignores a second run pick.
   const markRun = useCallback(
     (target: string | null, running: boolean) => {
       if (running) {
-        if (!pending.hold(target)) {
-          return false
-        }
-        onRun?.(target)
-        return true
+        return pending.hold(target)
       }
       pending.release(target)
       return true
     },
-    [onRun, pending],
+    [pending],
   )
 
   // The cards above the editor, keyed by the session they came from: only
@@ -374,6 +369,12 @@ export default function ComposerContainer({
       if (!markRun(target, true)) {
         return false
       }
+      // A turn-starting run knows only where the log stood: the tab's last
+      // sent text is not its prompt. /export, /note and /ask leave the
+      // conversation as it was, so they leave the last sent text too.
+      if (spec.startsTurn && target !== null) {
+        onRun?.(target, lastUserId(store, target))
+      }
       // forSession is the session the request went to, named in a toast
       // when the view moves before its answer lands.
       let forSession: string | null = target
@@ -399,7 +400,7 @@ export default function ComposerContainer({
         markRun(target, false)
       }
     },
-    [api, ensureOpenSession, markRun, openedAfterSuccess, pending, sessionId, showResult, store, toasts],
+    [api, ensureOpenSession, markRun, onRun, openedAfterSuccess, pending, sessionId, showResult, store, toasts],
   )
 
   const onSubmit = useCallback(
@@ -532,13 +533,22 @@ export default function ComposerContainer({
         },
         opened: openedAfterSuccess,
         runPending: () => pending.busy(target),
-        runStarted: () => markRun(target, true),
+        runStarted: () => {
+          if (!markRun(target, true)) {
+            return
+          }
+          // A custom command or MCP prompt starts a turn: the log's retry
+          // may only offer a user message newer than this point.
+          if (target !== null) {
+            onRun?.(target, lastUserId(store, target))
+          }
+        },
         runSettled: () => markRun(target, false),
         runAction: (id, text) => dispatch(id, text),
         settle,
       })
     },
-    [api, dispatch, ensureOpenSession, markRun, openedAfterSuccess, pending, sessionId, settle, toasts],
+    [api, dispatch, ensureOpenSession, markRun, onRun, openedAfterSuccess, pending, sessionId, settle, store, toasts],
   )
 
   const onStop = useCallback(() => {

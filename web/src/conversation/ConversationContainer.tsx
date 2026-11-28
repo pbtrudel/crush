@@ -45,9 +45,10 @@ export const retryHoldMs = 10_000
 // id of the newest user prompt in that session's log when the send was
 // made. A user prompt with another id is newer than the send (a terminal
 // prompt, or the send's own user message), and outranks the browser's
-// text.
+// text. text is null for a turn-starting run: the run's prompt is not text
+// the tab knows, so only a newer user message may be retried.
 interface SentPrompt {
-  text: string
+  text: string | null
   after: string | null
 }
 
@@ -101,8 +102,14 @@ export function holdRetryUntilSettled(
     pending.release(sessionId)
   }
   const check = () => {
-    const status = store.get().sessions.find((entry) => entry.id === sessionId)?.status
-    if ((status !== undefined && status !== 'idle') || visibleFinishSignature(store, sessionId) !== before) {
+    const state = store.get()
+    const status = state.sessions.find((entry) => entry.id === sessionId)?.status
+    const error = state.error
+    if (
+      (status !== undefined && status !== 'idle') ||
+      (error !== null && error.session_id === sessionId) ||
+      visibleFinishSignature(store, sessionId) !== before
+    ) {
       release()
     }
   }
@@ -136,21 +143,11 @@ export default function ConversationContainer({ client, store, storage }: Conver
   const onSent = useCallback((sentSession: string, text: string, after: string | null) => {
     setLastSent((current) => ({ ...current, [sentSession]: { text, after } }))
   }, [])
-  // A run is a prompt the gateway delivers too: once one starts, the tab's
-  // last sent text is no longer the session's last prompt, so it is
-  // forgotten and the retry falls back to the log's newest user message.
-  const onRun = useCallback((runSession: string | null) => {
-    if (runSession === null) {
-      return
-    }
-    setLastSent((current) => {
-      if (!(runSession in current)) {
-        return current
-      }
-      const next = { ...current }
-      delete next[runSession]
-      return next
-    })
+  // A run that starts a turn records where the log stood and no text: its
+  // prompt is not the tab's. Only a user message newer than that point may
+  // be retried; an older, already-answered prompt is never offered.
+  const onRun = useCallback((runSession: string, after: string | null) => {
+    setLastSent((current) => ({ ...current, [runSession]: { text: null, after } }))
   }, [])
   // A dismissed error hands the focus to the editor: the row's button is
   // about to unmount, and focus would otherwise fall to the body.
@@ -257,12 +254,20 @@ function SessionConversation({
   const toasts = useToasts()
   const error = useStore(store, visibleSessionError)
   // The retry sends the prompt the composer last delivered for this
-  // session, or the session's own newest prompt when a user message newer
-  // than that send (a terminal prompt) is in the log, or when the tab has
-  // not sent one at all.
+  // session, or a user prompt newer than that send (a terminal prompt, or
+  // the send's own user message). It never falls back to an older prompt
+  // the send already answered, and a turn-starting run leaves no text to
+  // send at all.
   const newest = useMemo(() => lastUserPrompt(messages), [messages])
-  const retryText =
-    sent !== null && sent.after === (newest?.id ?? null) ? sent.text : (newest?.text ?? null)
+  const retryText = (() => {
+    if (sent === null) {
+      return newest?.text ?? null
+    }
+    if (newest !== null && sent.after !== newest.id) {
+      return newest.text
+    }
+    return sent.text
+  })()
   const retry = useMemo(() => {
     if (sessionId === null || retryText === null) {
       return null
