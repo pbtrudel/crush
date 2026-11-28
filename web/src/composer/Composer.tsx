@@ -1,6 +1,17 @@
 import { clsx } from 'clsx'
 import { CLEAR_HISTORY_COMMAND } from 'lexical'
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react'
 
 import type { SessionStatus } from '../api/wire'
 import { draftText, emptyDraft, isDraftEmpty, type Draft } from './draft'
@@ -12,8 +23,20 @@ import { registerSubmitKeys } from './editor/keymap'
 import { registerRecallKeys } from './editor/recallKeys'
 import QueueStrip from './QueueStrip'
 import { createRecall } from './recall'
+import { highlighted } from './triggers/menu'
+import type { MenuKeys } from './triggers/menuKeys'
+import { $replaceTrigger } from './triggers/projection'
+import { optionId, type ComposerPick, type MenuItem, type PickEditor, type TriggerSource } from './triggers/types'
+import { useTriggerMenu } from './triggers/useTriggerMenu'
 import { useComposerEditor } from './useComposerEditor'
 import styles from './Composer.module.css'
+
+// The menu is a chunk of its own: the composer names its options without
+// loading the component that draws them.
+const TriggerMenu = lazy(() => import('./triggers/TriggerMenu'))
+
+// noSources is the empty source list, one value so its identity is stable.
+const noSources: readonly TriggerSource[] = []
 
 // noHistory is the empty recall list, one value so an empty list keeps its
 // identity between renders.
@@ -34,6 +57,10 @@ export interface ComposerProps {
   // history is the session's prompts, newest first, for the arrow keys to
   // walk.
   history?: readonly string[]
+  // sources are the / and @ groups; none means no menu ever opens.
+  sources?: readonly TriggerSource[]
+  // onPick acts on a picked item; editor swaps the typed trigger.
+  onPick?(pick: ComposerPick, editor: PickEditor): void
   onSubmit(submission: Submission): Promise<boolean>
   onStop(): void
   onClearQueue(): void
@@ -61,6 +88,8 @@ export default function Composer({
   agentReady,
   storage,
   history = noHistory,
+  sources,
+  onPick,
   onSubmit,
   onStop,
   onClearQueue,
@@ -68,6 +97,45 @@ export default function Composer({
   above,
 }: ComposerProps) {
   const { editor, draft, clear, replace, forget } = useComposerEditor(storage, sessionId)
+  // The hook returns a new object on every render; only these members are
+  // stable, and the registration effects below may depend on them alone.
+  const { state: menuState, stateRef, onHit, move, hover, close } = useTriggerMenu(sources ?? noSources)
+  const menuId = useId()
+  const onPickRef = useRef(onPick)
+  onPickRef.current = onPick
+
+  const pickItem = useCallback(
+    (item: MenuItem) => {
+      const hit = stateRef.current.hit
+      close()
+      if (hit === null) {
+        return
+      }
+      onPickRef.current?.(item.pick, {
+        replace: (part) => editor.update(() => void $replaceTrigger(hit, part), { discrete: true }),
+      })
+    },
+    [editor, close, stateRef],
+  )
+
+  const menuKeys = useMemo<MenuKeys>(
+    () => ({
+      isOpen: () => stateRef.current.open,
+      move,
+      pick: () => {
+        const item = highlighted(stateRef.current)
+        if (item !== null) {
+          pickItem(item)
+        }
+      },
+      // Escape only closes: the keyboard focus and the caret never left the
+      // editor, and calling editor.focus() here would fire an update that
+      // reopens the menu on the trigger still in the draft.
+      close,
+    }),
+    [move, close, stateRef, pickItem],
+  )
+
   // The walk reads the latest list through a ref, so a new list never
   // rebuilds it, and a streamed reply never touches it.
   const historyRef = useRef(history)
@@ -83,23 +151,24 @@ export default function Composer({
     editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined)
   }, [editor, recall, sessionId])
 
-  // The undo history is a lazy chunk. Each effect run owns its import, so
-  // StrictMode's first run, cleaned up before the chunk arrives, registers
-  // nothing. Only the editor decides when it runs: a keystroke or a
-  // streamed delta must never rebuild the history.
+  // The undo history, the trigger listener and the menu keys are one lazy
+  // chunk. Each effect run owns its import, so StrictMode's first run,
+  // cleaned up before the chunk arrives, registers nothing. Only the editor
+  // decides when it runs: a keystroke or a streamed delta must never
+  // rebuild the history, so every handler here is stable.
   useEffect(() => {
     let live = true
     let unregister: (() => void) | null = null
     void import('./editor/extras').then(({ registerExtras }) => {
       if (live) {
-        unregister = registerExtras(editor)
+        unregister = registerExtras(editor, { onTrigger: onHit, menu: menuKeys })
       }
     })
     return () => {
       live = false
       unregister?.()
     }
-  }, [editor])
+  }, [editor, onHit, menuKeys])
 
   // A send is pending per target session, so a prompt waiting in one
   // session never blocks the next one.
@@ -195,6 +264,11 @@ export default function Composer({
     submitRef.current()
   }
 
+  const activeOption =
+    menuState.open && menuState.highlight !== null
+      ? optionId(menuId, menuState.highlight.source, menuState.highlight.index)
+      : undefined
+
   return (
     // The cards above the editor (argument forms, the plan handoff) carry
     // forms of their own, and a form may not nest in another, so they sit
@@ -204,6 +278,11 @@ export default function Composer({
       <QueueStrip queued={queued} onClear={onClearQueue} />
       <form className={styles.form} aria-label="Composer" aria-busy={busy} onSubmit={onFormSubmit}>
         <div className={styles.card}>
+          <Suspense fallback={null}>
+            {menuState.open ? (
+              <TriggerMenu id={menuId} state={menuState} onHover={hover} onPick={pickItem} />
+            ) : null}
+          </Suspense>
           <div className={clsx(editorStyles.wrap, styles.editor)}>
             <ContentEditable
               editor={editor}
@@ -212,6 +291,9 @@ export default function Composer({
               aria-label="Message"
               aria-placeholder="Ask Crush to do something"
               aria-describedby={hintId}
+              aria-autocomplete="list"
+              aria-controls={menuState.open ? menuId : undefined}
+              aria-activedescendant={activeOption}
             />
             {isDraftEmpty(draft) ? (
               <span className={editorStyles.placeholder} aria-hidden="true">

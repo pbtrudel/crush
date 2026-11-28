@@ -8,6 +8,11 @@ import {
   type LexicalEditor,
 } from 'lexical'
 
+import { detectTrigger } from '../triggers/detect'
+import { registerMenuKeys, type MenuKeys } from '../triggers/menuKeys'
+import { $projectText } from '../triggers/projection'
+import type { TriggerHit } from '../triggers/types'
+
 // extrasMarker is the string the budget check looks for: it must live in
 // a lazy chunk and never in first paint. The root carries it once the
 // chunk has registered, which is also how a test knows it loaded.
@@ -17,10 +22,18 @@ export const extrasMarker = 'crush-lazy:composer-extras'
 // step, DSH's value.
 const historyMergeDelay = 1000
 
+// ExtrasHandlers are the composer's side of the lazy plugins. Both members
+// are stable for the life of one editor, so registering the chunk once
+// never resets the undo history.
+export interface ExtrasHandlers {
+  onTrigger(hit: TriggerHit | null): void
+  menu: MenuKeys
+}
+
 // registerExtras installs the plugins the composer does not need for its
-// first keystroke: the undo history (and, from Task 10, the trigger
-// listener).
-export function registerExtras(editor: LexicalEditor): () => void {
+// first keystroke: the undo history, the trigger listener and the menu
+// keys.
+export function registerExtras(editor: LexicalEditor, handlers: ExtrasHandlers): () => void {
   const history = createEmptyHistoryState()
   // The chunk lands after the composer's first paint, by which time the
   // stored draft is already in the editor. That state is the baseline the
@@ -30,6 +43,13 @@ export function registerExtras(editor: LexicalEditor): () => void {
   editor.getRootElement()?.setAttribute('data-extras', extrasMarker)
   return mergeRegister(
     registerHistory(editor, history, historyMergeDelay),
+    registerMenuKeys(editor, handlers.menu),
+    // Every update re-reads the trigger at the caret; the menu hook drops
+    // an unchanged hit, so a caret blink costs one scan of the draft.
+    editor.registerUpdateListener(({ editorState }) => {
+      const { text, caret } = editorState.read($projectText)
+      handlers.onTrigger(caret === null ? null : detectTrigger(text, caret))
+    }),
     // The composer clears the history when the session changes. Starting
     // again from the new session's draft keeps the first edit in it
     // undoable, and still leaves no step that reaches the session left

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import composerCss from '../composer/Composer.module.css?raw'
 import editorCss from '../composer/editor/Editor.module.css?raw'
+import menuCss from '../composer/triggers/TriggerMenu.module.css?raw'
 import { contrast, rgbOf, vars } from './contrast'
 import app from './app.css?raw'
 import design from './design-platform.css?raw'
@@ -103,5 +104,44 @@ describe('composer toolbar colours', () => {
     const darkSurface = rgbOf(localDark.get('send-bg') ?? '', dark)
     expect(contrast(lightInk, lightSurface)).toBeGreaterThanOrEqual(4.5)
     expect(contrast(darkInk, darkSurface)).toBeGreaterThanOrEqual(4.5)
+  })
+})
+
+describe('trigger menu colours', () => {
+  // The sheet's light block declares the properties; a dark block may
+  // override them, so the dark view is the light block under the dark one.
+  const local = vars(menuCss, 'light')
+  const localDark = new Map([...local, ...vars(menuCss, 'dark')])
+  // The item ink has to clear AA on the menu surface and on the highlight
+  // it sits on, and so does the detail ink.
+  const pairs: [string, string][] = [
+    ['item-fg', 'menu-surface'],
+    ['item-fg', 'menu-highlight'],
+    ['menu-detail-fg', 'menu-surface'],
+    ['menu-detail-fg', 'menu-highlight'],
+  ]
+
+  it('keeps the item, the highlight and the detail at 4.5:1 in the light theme', () => {
+    expect(below(light, local, pairs)).toEqual([])
+  })
+
+  it('keeps them at 4.5:1 in the dark theme', () => {
+    expect(below(dark, localDark, pairs)).toEqual([])
+  })
+
+  // The token sheet's --dsw-specific-menu is a translucent rgba, so the
+  // menu cannot use it: the surface and its highlight are opaque tokens,
+  // and the detail ink is the pinned mix toward the primary ink.
+  it('pins the menu to opaque surface tokens and a mixed detail ink', () => {
+    expect(local.get('menu-surface')).toBe('var(--dsw-alias-bg-layer-2)')
+    expect(localDark.get('menu-surface')).toBe('var(--dsw-alias-bg-layer-2)')
+    expect(local.get('menu-highlight')).toBe('var(--dsw-alias-interactive-bg-hover-solid)')
+    expect(localDark.get('menu-highlight')).toBe('var(--dsw-alias-interactive-bg-hover-solid)')
+    expect(local.get('item-fg')).toBe('var(--dsw-alias-label-primary)')
+    expect(localDark.get('item-fg')).toBe('var(--dsw-alias-label-primary)')
+    expect(local.get('menu-detail-fg')).toBe(
+      'color-mix(in srgb, var(--dsw-alias-label-tertiary) 75%, var(--dsw-alias-label-primary))',
+    )
+    expect(menuCss.replace(/\/\*[\s\S]*?\*\//g, '')).not.toContain('--dsw-specific-menu')
   })
 })

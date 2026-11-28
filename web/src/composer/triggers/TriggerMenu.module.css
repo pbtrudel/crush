@@ -1,0 +1,96 @@
+/*
+ * Adapted from DeepSeek Harness
+ * packages/client/ui-input-trigger/src/client/MenuView.module.css at
+ * 4b399c39a6d1479cd84ca591b4d7c88e24d38a96 (MIT, see
+ * web/THIRD_PARTY_NOTICES.md). Changed: the inline max-height clamp,
+ * the overflow hint, the icon and alias columns and the scrollbar
+ * rebinding are gone; the surface is an opaque bordered layer instead of
+ * an elevation shadow; every ink is pinned for AA.
+ */
+.menu {
+  /* --dsw-specific-menu is a translucent rgba with no fixed contrast, so
+   * the menu sits on an opaque layer and its ink is measured against that
+   * layer, not whatever shows through. */
+  --menu-surface: var(--dsw-alias-bg-layer-2);
+  --menu-highlight: var(--dsw-alias-interactive-bg-hover-solid);
+  --item-fg: var(--dsw-alias-label-primary);
+  /* The plain tertiary ink is 3.71:1 on the light surface: the mix toward
+   * the primary ink clears AA in both themes. */
+  --menu-detail-fg: color-mix(in srgb, var(--dsw-alias-label-tertiary) 75%, var(--dsw-alias-label-primary));
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  left: 0;
+  z-index: 100;
+  box-sizing: border-box;
+  max-height: 320px;
+  overflow: hidden;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--menu-surface);
+}
+
+.announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.viewport {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.sectionTitle {
+  min-height: 23px;
+  padding: 5px 8px 2px;
+  color: var(--menu-detail-fg);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.item {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 34px;
+  padding: 6px 8px;
+  border-radius: var(--dsw-radius-md);
+  color: var(--item-fg);
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.item.active {
+  background: var(--menu-highlight);
+}
+
+.itemName {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.itemDetail {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--menu-detail-fg);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

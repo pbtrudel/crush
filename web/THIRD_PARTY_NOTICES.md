@@ -21,6 +21,12 @@ its header comment and lists what changed:
   (`packages/client/ui-conversation/src/client/input/editor/keymap.ts`).
 - `web/src/composer/editor/Editor.module.css`, the chip treatment
   (`packages/client/ui-conversation/src/client/input/editor/composer-editor.module.css`).
+- `web/src/composer/triggers/detect.ts`
+  (`packages/client/ui-input-trigger/src/core/detect.ts`).
+- `web/src/composer/triggers/menu.ts`
+  (`packages/client/ui-input-trigger/src/core/menu.ts`).
+- `web/src/composer/triggers/TriggerMenu.module.css`
+  (`packages/client/ui-input-trigger/src/client/MenuView.module.css`).
 
 MIT License
 

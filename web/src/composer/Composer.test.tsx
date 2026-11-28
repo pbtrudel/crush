@@ -1,6 +1,13 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { $getRoot, $getSelection, $isRangeSelection, UNDO_COMMAND } from 'lexical'
+import {
+  $getRoot,
+  $getSelection,
+  $isRangeSelection,
+  COMMAND_PRIORITY_CRITICAL,
+  KEY_ARROW_DOWN_COMMAND,
+  UNDO_COMMAND,
+} from 'lexical'
 import { StrictMode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -484,5 +491,227 @@ describe('Composer', () => {
     pressKey(box(), 'ArrowUp')
     expect(readDraft(editorIn(box()))).toEqual(textDraft('look at @a.go'))
     expect(box().querySelector('[data-chip]')).toBeNull()
+  })
+
+  const noteSource = {
+    name: 'actions',
+    title: 'Crush',
+    trigger: '/' as const,
+    fetch: async (query: string) =>
+      ['note', 'export']
+        .filter((id) => id.startsWith(query))
+        .map((id) => ({ id, label: `/${id}`, detail: '', pick: { kind: 'action' as const, action: id as 'note' } })),
+  }
+
+  const parserSource = {
+    name: 'files',
+    title: 'Files',
+    trigger: '@' as const,
+    fetch: async (query: string) =>
+      [
+        {
+          id: 'internal/parser.go',
+          label: 'parser.go',
+          detail: 'internal',
+          pick: { kind: 'mention' as const, path: 'internal/parser.go' },
+        },
+      ].filter((item) => item.label.startsWith(query) || item.detail.startsWith(query)),
+  }
+
+  const twoFiles = {
+    name: 'files',
+    title: 'Files',
+    trigger: '@' as const,
+    fetch: async () => [
+      {
+        id: 'internal/parser.go',
+        label: 'parser.go',
+        detail: 'internal',
+        pick: { kind: 'mention' as const, path: 'internal/parser.go' },
+      },
+      {
+        id: 'internal/parse.ts',
+        label: 'parse.ts',
+        detail: 'internal',
+        pick: { kind: 'mention' as const, path: 'internal/parse.ts' },
+      },
+    ],
+  }
+
+  async function openMenu(text: string) {
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras'))
+    typeText(box(), text)
+    return screen.findByRole('listbox', { name: 'Commands' })
+  }
+
+  it('opens the / menu, moves through it and picks with Enter without sending', async () => {
+    const onPick = vi.fn()
+    const onSubmit = vi.fn(async () => true)
+    render(<Composer {...props({ sources: [noteSource], onPick, onSubmit })} />)
+    const list = await openMenu('/')
+    expect(within(list).getAllByRole('option').map((option) => option.textContent)).toEqual(['/note', '/export'])
+    expect(box()).toHaveAttribute('aria-activedescendant', within(list).getAllByRole('option')[0].id)
+    pressKey(box(), 'ArrowDown')
+    await act(async () => undefined)
+    pressKey(box(), 'Enter')
+    await act(async () => undefined)
+    expect(onPick).toHaveBeenCalledWith({ kind: 'action', action: 'export' }, expect.anything())
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('closes the menu on Escape, keeps the focus and leaves the caret in place', async () => {
+    render(<Composer {...props({ sources: [noteSource] })} />)
+    box().focus()
+    await openMenu('/n')
+    pressKey(box(), 'Escape')
+    await act(async () => undefined)
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(box()).toHaveFocus()
+    typeText(box(), 'x')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('/nx'))
+  })
+
+  it('closes the menu when nothing matches', async () => {
+    render(<Composer {...props({ sources: [noteSource] })} />)
+    await openMenu('/n')
+    typeText(box(), 'zz')
+    await act(async () => undefined)
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('lets a pick swap the typed trigger for a chip', async () => {
+    render(
+      <Composer
+        {...props({
+          sources: [noteSource],
+          onPick: (_pick, editor) => editor.replace({ kind: 'command', id: 'note', label: '/note' }),
+        })}
+      />,
+    )
+    await openMenu('/no')
+    pressKey(box(), 'Enter')
+    await act(async () => undefined)
+    expect(readDraft(editorIn(box())).parts[0]).toEqual({ kind: 'command', id: 'note', label: '/note' })
+  })
+
+  it('opens @ as a Files menu and leaves an inline / as text', async () => {
+    render(<Composer {...props({ sources: [noteSource, parserSource] })} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras'))
+    typeText(box(), 'see @pa')
+    const files = await screen.findByRole('listbox', { name: 'Files' })
+    expect(within(files).getByRole('option')).toHaveTextContent('parser.go')
+    pressKey(box(), 'Escape')
+    await act(async () => undefined)
+    typeText(box(), ' and /no')
+    await act(async () => undefined)
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('does not pick on Enter right after a composition ends', async () => {
+    const onPick = vi.fn()
+    render(<Composer {...props({ sources: [noteSource], onPick })} />)
+    await openMenu('/')
+    const clock = vi.spyOn(performance, 'now')
+    try {
+      clock.mockReturnValue(1000)
+      fireEvent.compositionEnd(box())
+      clock.mockReturnValue(1005)
+      pressKey(box(), 'Enter')
+      await act(async () => undefined)
+      expect(onPick).not.toHaveBeenCalled()
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('keeps Tab from picking during the composition window, then picks', async () => {
+    const onPick = vi.fn()
+    render(<Composer {...props({ sources: [noteSource], onPick })} />)
+    await openMenu('/')
+    const clock = vi.spyOn(performance, 'now')
+    try {
+      clock.mockReturnValue(1000)
+      fireEvent.compositionEnd(box())
+      clock.mockReturnValue(1005)
+      pressKey(box(), 'Tab')
+      await act(async () => undefined)
+      expect(onPick).not.toHaveBeenCalled()
+      expect(screen.getByRole('listbox')).toBeVisible()
+      clock.mockReturnValue(1020)
+      pressKey(box(), 'Tab')
+      await act(async () => undefined)
+      expect(onPick).toHaveBeenCalledTimes(1)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('moves the open menu with the arrows instead of walking history, then recalls once closed', async () => {
+    render(<Composer {...props({ sources: [twoFiles], history: ['look at @pars', 'older prompt'] })} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras'))
+    // The recalled prompt carries a live @ at the caret, so the menu opens
+    // while the recall walk is still active: both handlers want the arrows.
+    pressKey(box(), 'ArrowUp')
+    const list = await screen.findByRole('listbox', { name: 'Files' })
+    const options = within(list).getAllByRole('option')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('look at @pars'))
+    expect(box()).toHaveAttribute('aria-activedescendant', options[0].id)
+    pressKey(box(), 'ArrowDown')
+    await act(async () => undefined)
+    expect(box()).toHaveAttribute('aria-activedescendant', options[1].id)
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('look at @pars'))
+    pressKey(box(), 'ArrowUp')
+    await act(async () => undefined)
+    expect(box()).toHaveAttribute('aria-activedescendant', options[0].id)
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('look at @pars'))
+    pressKey(box(), 'Escape')
+    await act(async () => undefined)
+    expect(screen.queryByRole('listbox')).toBeNull()
+    pressKey(box(), 'ArrowUp')
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('older prompt'))
+  })
+
+  it('loads the extras once across typing and a streamed delta, and undo still works', async () => {
+    // The extras chunk registers the menu's ArrowDown at critical priority;
+    // the recall walk registers its own at high priority. After the chunk
+    // has landed, any new critical registration is a second load.
+    const storage = memoryStorage()
+    const view = render(<Composer {...props({ storage, history: ['one'] })} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    const editor = editorIn(box())
+    const registered = vi.spyOn(editor, 'registerCommand')
+    const extrasRuns = () =>
+      registered.mock.calls.filter(
+        ([command, , priority]) => command === KEY_ARROW_DOWN_COMMAND && priority === COMMAND_PRIORITY_CRITICAL,
+      ).length
+    try {
+      typeText(box(), 'typed before the delta')
+      // A streamed reply re-renders with a new status and a new history
+      // array; neither may rebuild the extras chunk.
+      view.rerender(<Composer {...props({ storage, history: ['one'], status: 'running' })} />)
+      view.rerender(<Composer {...props({ storage, history: ['newest', 'one'], status: 'idle' })} />)
+      await act(async () => undefined)
+      expect(extrasRuns()).toBe(0)
+      // A re-registered history would make the typed edit the baseline and
+      // undo it to nothing.
+      await act(async () => {
+        editor.dispatchCommand(UNDO_COMMAND, undefined)
+      })
+      expect(readDraft(editor).parts).toEqual([])
+    } finally {
+      registered.mockRestore()
+    }
+  })
+
+  it('announces the open menu politely once and not on a refined query', async () => {
+    render(<Composer {...props({ sources: [noteSource] })} />)
+    await openMenu('/')
+    const status = await screen.findByRole('status')
+    expect(status).toHaveTextContent('Commands menu open')
+    typeText(box(), 'n')
+    await act(async () => undefined)
+    expect(screen.getAllByRole('status')).toHaveLength(1)
+    expect(screen.getByRole('status')).toHaveTextContent('Commands menu open')
   })
 })
