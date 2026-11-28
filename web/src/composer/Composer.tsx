@@ -91,6 +91,10 @@ export interface ComposerProps {
   // that arrives from inside the composer (the editor or the card) and that
   // no inner handler (the menu, the argument form) already took.
   onEscape?(): void
+  // focusEditor is a counter the container bumps when a card hid while
+  // another stayed open (the plan handoff over a side answer): the editor
+  // takes the focus back just as it does when the last card closes.
+  focusEditor?: number
 }
 
 // canSend says whether a draft has something to send: text, or a leading
@@ -159,6 +163,7 @@ export default function Composer({
   toolbar,
   above,
   onEscape,
+  focusEditor,
 }: ComposerProps) {
   const { editor, draft, clear, replace, forget } = useComposerEditor(storage, sessionId)
   const toasts = useToasts()
@@ -389,6 +394,19 @@ export default function Composer({
     }
     cardOpen.current = cardOpenNow
   }, [cardOpenNow, editor])
+
+  // A card that hid while another stayed open cannot rely on the effect
+  // above: above is still set. The container's signal focuses the editor
+  // the same way, after the hidden card's focused button has gone.
+  const focusSignal = useRef(focusEditor)
+  useEffect(() => {
+    if (focusEditor === undefined || focusEditor === focusSignal.current) {
+      return
+    }
+    focusSignal.current = focusEditor
+    editor.getRootElement()?.focus()
+    editor.focus()
+  }, [editor, focusEditor])
 
   // The undo history, the trigger listener and the menu keys are one lazy
   // chunk. Each effect run owns its import, so StrictMode's first run,

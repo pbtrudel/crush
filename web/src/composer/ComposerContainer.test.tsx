@@ -1238,6 +1238,105 @@ describe('ComposerContainer', () => {
     expect(screen.queryByRole('region', { name: 'Plan ready' })).toBeNull()
   })
 
+  // Keep planning hides the card, but a new run in the planned session is a
+  // revision: the terminal still reports the same plan id, so the run's own
+  // status is what says the kept plan is being replaced. The card is not
+  // "ready" while that run works, and it shows again when the run settles.
+  it('shows a revised plan again after the planned session runs', async () => {
+    const { client, store } = setup()
+    store.applyFrame({ seq: 3, type: 'plan_ready', payload: { session_id: 's1' } })
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Keep planning' }))
+    expect(screen.queryByRole('region', { name: 'Plan ready' })).toBeNull()
+    act(() =>
+      store.applyFrame({ seq: 4, type: 'session_status', payload: { session_id: 's1', status: 'running' } }),
+    )
+    expect(screen.queryByRole('region', { name: 'Plan ready' })).toBeNull()
+    act(() =>
+      store.applyFrame({ seq: 5, type: 'session_status', payload: { session_id: 's1', status: 'idle' } }),
+    )
+    expect(screen.getByRole('region', { name: 'Plan ready' })).toBeInTheDocument()
+  })
+
+  // The editor's Escape takes the handoff's in-flight guard, not a second
+  // path around it: a failed handoff must keep the card visible.
+  it('holds the editor Escape while a handoff is in flight, and keeps the card when it fails', async () => {
+    const { client, store, toasts, gates } = gated(
+      {
+        'POST /api/sessions/s1/ask': new Response(JSON.stringify({ answer: 'Recursive descent.' }), { status: 200 }),
+        'POST /api/plan/handoff': new Response(
+          JSON.stringify({ code: 'plan_not_ready', error: 'no ready plan to hand off' }),
+          { status: 409 },
+        ),
+      },
+      ['POST /api/plan/handoff'],
+    )
+    store.applyFrame({ seq: 3, type: 'plan_ready', payload: { session_id: 's1' } })
+    const storage = chipDraft('ask', '/ask', ' How?', 's1')
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    pressKey(box(), 'Enter')
+    expect(await screen.findByRole('region', { name: 'Side question' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Start coding' }))
+    const start = screen.getByRole('button', { name: 'Start coding' })
+    expect(start).toHaveAttribute('aria-disabled', 'true')
+    // One target, the topmost: the guarded handoff keeps both cards.
+    pressKey(box(), 'Escape')
+    expect(screen.getByRole('region', { name: 'Plan ready' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Side question' })).toBeInTheDocument()
+    await act(async () => {
+      gates.get('POST /api/plan/handoff')?.release()
+    })
+    await waitFor(() => expect(toasts.get()).toMatchObject([{ tone: 'error', text: 'no ready plan to hand off' }]))
+    expect(screen.getByRole('region', { name: 'Plan ready' })).toBeInTheDocument()
+    // The guard is clear now: the next Escape hides the handoff only.
+    pressKey(box(), 'Escape')
+    expect(screen.queryByRole('region', { name: 'Plan ready' })).toBeNull()
+    expect(screen.getByRole('region', { name: 'Side question' })).toBeInTheDocument()
+  })
+
+  // Keep planning gives the editor back even while another card stays: the
+  // card above the editor hid, and the caret belongs where the person was.
+  it('gives the focus back to the editor after keep planning over a side answer', async () => {
+    const { client, store } = setup({
+      'POST /api/sessions/s1/ask': new Response(JSON.stringify({ answer: 'Recursive descent.' }), { status: 200 }),
+    })
+    store.applyFrame({ seq: 3, type: 'plan_ready', payload: { session_id: 's1' } })
+    const storage = chipDraft('ask', '/ask', ' How?', 's1')
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />)
+    act(() => box().focus())
+    pressKey(box(), 'Enter')
+    expect(await screen.findByRole('region', { name: 'Side question' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Keep planning' }))
+    expect(screen.getByRole('region', { name: 'Side question' })).toBeInTheDocument()
+    await waitFor(() => expect(box()).toHaveFocus())
+  })
+
+  // The card says what Start coding turns off; a mode frame moves the note.
+  it('notes the permission effect of Start coding for a mode that is not Ask', () => {
+    const { client, store } = setup()
+    store.applyFrame({ seq: 3, type: 'plan_ready', payload: { session_id: 's1' } })
+    store.applyFrame({
+      seq: 4,
+      type: 'permission_mode_changed',
+      payload: { type: 'updated', payload: { mode: 'yolo' } },
+    })
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    expect(screen.getByText('Turns auto-approve off.')).toBeInTheDocument()
+    act(() =>
+      store.applyFrame({
+        seq: 5,
+        type: 'permission_mode_changed',
+        payload: { type: 'updated', payload: { mode: 'sysadmin' } },
+      }),
+    )
+    expect(screen.getByText('Leaves sysadmin.')).toBeInTheDocument()
+    expect(screen.queryByText('Turns auto-approve off.')).toBeNull()
+  })
+
   // The mode is the terminal's: a press asks, a frame moves the chip.
   it('moves the Plan chip only when the terminal reports the mode', async () => {
     const { client, store, calls } = setup()

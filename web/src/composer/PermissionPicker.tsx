@@ -3,13 +3,14 @@ import {
   useEffect,
   useId,
   useRef,
-  useState,
+  type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 
 import type { PermissionMode } from './api'
 import { keyCommit, usePopover, useRadioArrows } from './ModelPicker'
 import styles from './Picker.module.css'
+import { usePending } from './usePending'
 
 interface PermissionOption {
   mode: PermissionMode
@@ -51,22 +52,13 @@ export default function PermissionPicker({ mode, onChange }: PermissionPickerPro
   const panelId = useId()
   const group = `${panelId}-mode`
   const arrows = useRadioArrows(group)
-  const [pending, setPending] = useState(false)
-  // pendingRef is the guard a second press reads before the render that
-  // marks the radios aria-disabled has committed.
-  const pendingRef = useRef(false)
+  // One change at a time: the guard a second press reads before the render
+  // that marks the radios aria-disabled has committed.
+  const { pending, holds, start, finish, mounted } = usePending()
   // openRef answers whether the panel is still open when a late answer
   // lands, without making the answer handler depend on a render.
   const openRef = useRef(popover.open)
   openRef.current = popover.open
-  // mounted keeps a route answer from writing into a picker that went away.
-  const mounted = useRef(true)
-  useEffect(() => {
-    mounted.current = true
-    return () => {
-      mounted.current = false
-    }
-  }, [])
 
   // A mode the gateway reports, or a fresh open, retires an arrow preview:
   // the checked radio follows the mode again.
@@ -75,8 +67,9 @@ export default function PermissionPicker({ mode, onChange }: PermissionPickerPro
   }, [arrows.reset, mode, popover.open])
 
   // Opening moves the focus into the panel, onto the checked radio. A
-  // sysadmin radio is disabled (it can be left, never entered), so the panel
-  // itself takes the focus then and the arrows can still reach the others.
+  // sysadmin radio is disabled (it can be left, never entered), so the first
+  // mode the browser can enter takes the focus then; the arrows still reach
+  // the others.
   useEffect(() => {
     if (!popover.open) {
       return
@@ -90,19 +83,20 @@ export default function PermissionPicker({ mode, onChange }: PermissionPickerPro
       return
     }
     const checked = panel.querySelector<HTMLInputElement>('input[type="radio"]:checked')
-    if (checked !== null && !checked.disabled) {
-      checked.focus()
+    const target =
+      checked !== null && !checked.disabled
+        ? checked
+        : panel.querySelector<HTMLInputElement>('input[type="radio"]:not(:disabled)')
+    if (target !== null) {
+      target.focus()
       return
     }
     panel.focus()
   }, [popover.open, popover.panelRef])
 
-  const settle = useCallback(() => {
-    pendingRef.current = false
-    if (!mounted.current) {
-      return
-    }
-    setPending(false)
+  // The panel closes when the answer lands, and a refusal is the caller's
+  // toast; the trigger keeps its mode either way.
+  const closeAfterAnswer = useCallback(() => {
     if (openRef.current) {
       popover.close()
     }
@@ -110,11 +104,10 @@ export default function PermissionPicker({ mode, onChange }: PermissionPickerPro
 
   // choose sends one mode. The request is built only once the guard is
   // clear: a second press that slipped past the marked radios must not reach
-  // the gateway. The panel closes when the answer lands, and a refusal is
-  // the caller's toast; the trigger keeps its mode either way.
+  // the gateway.
   const choose = useCallback(
     (entry: PermissionOption) => {
-      if (pendingRef.current) {
+      if (holds()) {
         return
       }
       arrows.reset()
@@ -122,18 +115,29 @@ export default function PermissionPicker({ mode, onChange }: PermissionPickerPro
         popover.close()
         return
       }
-      pendingRef.current = true
-      setPending(true)
+      if (!start()) {
+        return
+      }
       let request: Promise<unknown>
       try {
         request = Promise.resolve(onChange(entry.mode))
       } catch (cause) {
-        settle()
+        finish()
+        if (mounted()) {
+          closeAfterAnswer()
+        }
         throw cause
       }
-      void request.catch(() => undefined).finally(settle)
+      void request
+        .catch(() => undefined)
+        .finally(() => {
+          finish()
+          if (mounted()) {
+            closeAfterAnswer()
+          }
+        })
     },
-    [arrows.reset, mode, onChange, popover.close, settle],
+    [arrows.reset, closeAfterAnswer, finish, holds, mode, mounted, onChange, popover.close, start],
   )
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -141,11 +145,24 @@ export default function PermissionPicker({ mode, onChange }: PermissionPickerPro
     arrows.onKeyDown(event)
   }
 
+  // A focus that leaves for a real target ends the popover, as the model
+  // picker's does; a focus that moves between the radios keeps it open, and
+  // a null target is the pointer handler's to close.
+  const onBlur = (event: ReactFocusEvent<HTMLDivElement>) => {
+    const next = event.relatedTarget
+    if (!(next instanceof Node) || event.currentTarget.contains(next)) {
+      return
+    }
+    arrows.forget()
+    popover.dismiss()
+  }
+
   return (
     <div
       className={styles.picker}
       onKeyDown={onKeyDown}
       onKeyUp={arrows.onKeyUp}
+      onBlur={onBlur}
       onPointerDown={arrows.forget}
     >
       <button

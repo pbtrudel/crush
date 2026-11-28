@@ -13,6 +13,7 @@ import type { ModelInfo } from '../api/wire'
 import { errorText, useToasts } from '../app/toasts'
 import type { ComposerApi, ModelChoice } from './api'
 import styles from './Picker.module.css'
+import { usePending } from './usePending'
 
 // usePopover is the open state of a toolbar popover: Escape and a press
 // outside close it, and closing hands the focus back to its button when the
@@ -232,10 +233,9 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
   const panelId = useId()
   const [choices, setChoices] = useState<ModelChoice[] | null>(null)
   const [failed, setFailed] = useState(false)
-  const [pending, setPending] = useState(false)
-  // pendingRef is the guard a second change reads before the render that
-  // marks the controls aria-disabled has committed.
-  const pendingRef = useRef(false)
+  // One change at a time: the guard a second press reads before the render
+  // that marks the controls aria-disabled has committed.
+  const { pending, start, finish, mounted } = usePending()
   // The arrows move one group without choosing it. Each group keeps its
   // own armed flag and preview: an arrow on a model is not the effort's.
   const modelArrows = useRadioArrows(`${panelId}-model`)
@@ -244,14 +244,6 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
   // lands, without making the answer handler depend on a render.
   const openRef = useRef(popover.open)
   openRef.current = popover.open
-  // mounted keeps a route answer from writing into a picker that went away.
-  const mounted = useRef(true)
-  useEffect(() => {
-    mounted.current = true
-    return () => {
-      mounted.current = false
-    }
-  }, [])
 
   // A model the gateway names (a frame or a route answer), or a fresh open,
   // retires an arrow preview: the checked radio follows the model again.
@@ -313,13 +305,6 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
     }
   }, [choices, popover.open, popover.panelRef])
 
-  const settle = useCallback((next: boolean) => {
-    pendingRef.current = next
-    if (mounted.current) {
-      setPending(next)
-    }
-  }, [])
-
   // apply sends one change. The request is built only once the guard is
   // clear: a second press that slipped past the marked controls must not
   // reach the gateway. While the change is in flight every control is
@@ -328,14 +313,13 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
   // switch closes the panel only while it is still open.
   const apply = useCallback(
     (request: () => Promise<ModelInfo>, closeAfter: boolean) => {
-      if (pendingRef.current) {
+      if (!start()) {
         return
       }
       const started = generation()
-      settle(true)
       request()
         .then((info) => {
-          if (!mounted.current) {
+          if (!mounted()) {
             return
           }
           if (generation() === started) {
@@ -346,13 +330,13 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
           }
         })
         .catch((cause: unknown) => {
-          if (mounted.current) {
+          if (mounted()) {
             toasts.push('error', errorText(cause))
           }
         })
-        .finally(() => settle(false))
+        .finally(finish)
     },
-    [generation, onModel, popover.close, settle, toasts],
+    [finish, generation, mounted, onModel, popover.close, start, toasts],
   )
 
   const onPickerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {

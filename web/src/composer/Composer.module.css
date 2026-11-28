@@ -249,6 +249,16 @@
   justify-content: flex-end;
 }
 
+/* Start coding carries its permission effect in a line under the button, so
+ * the row aligns on the buttons and the note hangs below without moving
+ * them. */
+.handoffChoice {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+}
+
 /* The side answer is a card above the editor like the argument form: it
  * inherits the panel's opaque surface and ink, and the Markdown inside
  * inherits both as well. */

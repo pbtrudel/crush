@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback } from 'react'
 
 import styles from './Picker.module.css'
+import { usePending } from './usePending'
 
 export interface PlanModeChipProps {
   mode: 'plan' | 'code'
@@ -15,35 +16,15 @@ export interface PlanModeChipProps {
 // request, the terminal may refuse while it is busy, and input_mode_changed
 // is what moves the chip.
 export default function PlanModeChip({ mode, onToggle }: PlanModeChipProps) {
-  const [pending, setPending] = useState(false)
-  // pendingRef is the guard a second press reads before the render that
-  // marks the chip aria-disabled has committed.
-  const pendingRef = useRef(false)
-  // mounted keeps a late answer from writing into a chip that went away.
-  const mounted = useRef(true)
-  useEffect(() => {
-    mounted.current = true
-    return () => {
-      mounted.current = false
-    }
-  }, [])
+  const { pending, start, finish } = usePending()
 
   const toggle = useCallback(() => {
-    if (pendingRef.current) {
+    if (!start()) {
       return
     }
-    pendingRef.current = true
-    setPending(true)
     const request = Promise.resolve(onToggle(mode === 'plan' ? 'code' : 'plan'))
-    void request
-      .catch(() => undefined)
-      .finally(() => {
-        pendingRef.current = false
-        if (mounted.current) {
-          setPending(false)
-        }
-      })
-  }, [mode, onToggle])
+    void request.catch(() => undefined).finally(finish)
+  }, [finish, mode, onToggle, start])
 
   // The picker scope is what declares the trigger inks, the pressed mix
   // included: without it the pressed colour would fall back to the card's.

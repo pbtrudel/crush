@@ -213,23 +213,44 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
   // planReady is the terminal's pending handoff for the session on screen.
   // The card shows only there: another session's plan waits its turn.
   const planReady = sessionId !== null && planReadySessionId === sessionId
+  // planStatus is the planned session's own run state. A browser prompt
+  // does not clear the pending plan at the gateway, so a revision run leaves
+  // the same plan_ready session id in place; the run is how a kept plan
+  // becomes a new one. Clearing the hide on running and holding the card
+  // until the run settles shows the revised plan without claiming it is
+  // ready while the agent still works.
+  const planStatus =
+    planReadySessionId === ''
+      ? undefined
+      : sessions.find((row) => row.id === planReadySessionId)?.status
   // hiddenPlan is the plan the person kept planning. It hides the card
   // while the terminal still reports that same plan; the terminal clears
-  // the plan when it is confirmed or superseded, and the next plan_ready
-  // shows the card again. A frame about anything else is not a new plan.
+  // the plan when it is confirmed or superseded, a run in the planned
+  // session replaces it, and a frame about anything else is not a new plan.
   const [hiddenPlan, setHiddenPlan] = useState<string | null>(null)
   useEffect(() => {
-    if (hiddenPlan !== null && hiddenPlan !== planReadySessionId) {
+    if (hiddenPlan !== null && (hiddenPlan !== planReadySessionId || planStatus === 'running')) {
       setHiddenPlan(null)
     }
-  }, [hiddenPlan, planReadySessionId])
-  const showPlan = planReady && hiddenPlan !== planReadySessionId
-  // keepPlanning hides the card the way the TUI's Escape collapses it: the
-  // plan stays pending in the terminal, and a new one shows the card again.
-  const keepPlanning = useCallback(() => {
-    if (planReady && planReadySessionId !== '') {
-      setHiddenPlan(planReadySessionId)
+  }, [hiddenPlan, planReadySessionId, planStatus])
+  const showPlan = planReady && planStatus !== 'running' && hiddenPlan !== planReadySessionId
+  // focusTick asks the composer to give the editor back after a card hides
+  // while another one stays open; the card-local focus restore cannot reach
+  // the editor from the card.
+  const [focusTick, setFocusTick] = useState(0)
+  // keepHandoff is the card's guarded keep-planning action. The editor's
+  // Escape goes through it, so it cannot hide the card under a handoff in
+  // flight the way a direct hide would.
+  const keepHandoff = useRef<(() => void) | null>(null)
+  // hidePlan hides the card the way the TUI's Escape collapses it: the
+  // plan stays pending in the terminal, and a new run's completion shows the
+  // card again. The handoff card calls it only once its guard is clear.
+  const hidePlan = useCallback(() => {
+    if (!planReady || planReadySessionId === '') {
+      return
     }
+    setHiddenPlan(planReadySessionId)
+    setFocusTick((tick) => tick + 1)
   }, [planReady, planReadySessionId])
 
   // showResult puts an action's result where it belongs. A toast is always
@@ -499,7 +520,14 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
   const above =
     argsRequest === null && shownAnswer === null && shownGoal === null && !showPlan ? null : (
       <>
-        {showPlan ? <PlanHandoff onHandoff={handoffPlan} onKeepPlanning={keepPlanning} /> : null}
+        {showPlan ? (
+          <PlanHandoff
+            permissionMode={permissionMode}
+            keepPlanningRef={keepHandoff}
+            onHandoff={handoffPlan}
+            onKeepPlanning={hidePlan}
+          />
+        ) : null}
         {argsRequest !== null ? <ArgsForm request={argsRequest} onDone={closeArgs} /> : null}
         {shownAnswer !== null ? (
           <SideAnswer
@@ -545,9 +573,12 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
         </>
       }
       above={above}
+      focusEditor={focusTick}
       onEscape={() => {
         if (showPlan) {
-          keepPlanning()
+          // The card's own guard decides: a handoff in flight keeps both
+          // the card and the answer underneath.
+          keepHandoff.current?.()
           return
         }
         setAnswer((current) => (current !== null && current.session === sessionId ? null : current))

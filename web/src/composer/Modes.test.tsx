@@ -36,6 +36,14 @@ describe('PermissionPicker', () => {
     expect(screen.getAllByRole('radio')).toHaveLength(3)
   })
 
+  // The checked sysadmin radio is disabled, so it cannot take the focus the
+  // panel would normally give it; the first mode the browser can enter does.
+  it('focuses the first offered radio when the checked one is disabled', async () => {
+    render(<PermissionPicker mode="sysadmin" onChange={vi.fn()} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Permissions: Sysadmin' }))
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Ask/ })).toHaveFocus())
+  })
+
   it('can leave sysadmin for one of the offered modes', async () => {
     const onChange = vi.fn()
     render(<PermissionPicker mode="sysadmin" onChange={onChange} />)
@@ -106,6 +114,23 @@ describe('PermissionPicker', () => {
     await userEvent.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(button).toHaveFocus()
+  })
+
+  // A focus that leaves for a real target ends the popover, the way the
+  // model picker's does; a focus that stays inside it (the arrows moving
+  // between radios) keeps it open.
+  it('closes when the focus leaves it', async () => {
+    render(
+      <>
+        <PermissionPicker mode="normal" onChange={vi.fn()} />
+        <button type="button">elsewhere</button>
+      </>,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Permissions: Ask' }))
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Ask/ })).toHaveFocus())
+    await userEvent.tab()
+    expect(screen.getByRole('button', { name: 'elsewhere' })).toHaveFocus()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('opens a labelled dialog from a button that names the panel it controls', async () => {
@@ -227,6 +252,46 @@ describe('PlanHandoff', () => {
     const card = screen.getByRole('region', { name: 'Plan ready' })
     expect(fireEvent.keyDown(card, { key: 'Escape' })).toBe(false)
     expect(onKeepPlanning).toHaveBeenCalledTimes(1)
+  })
+
+  // The card's own Escape takes the same in-flight guard as its buttons: a
+  // failure must not leave the card hidden with the plan still pending.
+  it('keeps planning on Escape only when no handoff is in flight', async () => {
+    const gate = deferred<void>()
+    const onHandoff = vi.fn(() => gate.promise)
+    const onKeepPlanning = vi.fn()
+    render(<PlanHandoff onHandoff={onHandoff} onKeepPlanning={onKeepPlanning} />)
+    const card = screen.getByRole('region', { name: 'Plan ready' })
+    await userEvent.click(screen.getByRole('button', { name: 'Start coding' }))
+    fireEvent.keyDown(card, { key: 'Escape' })
+    expect(onKeepPlanning).not.toHaveBeenCalled()
+    await act(async () => {
+      gate.resolve(undefined)
+    })
+    fireEvent.keyDown(card, { key: 'Escape' })
+    expect(onKeepPlanning).toHaveBeenCalledTimes(1)
+  })
+
+  // Start coding turns any mode but Ask off; the card says what, under the
+  // button, without changing its name.
+  it('says what Start coding turns off when the mode is not Ask', () => {
+    const view = render(
+      <PlanHandoff permissionMode="normal" onHandoff={vi.fn()} onKeepPlanning={vi.fn()} />,
+    )
+    const start = () => screen.getByRole('button', { name: 'Start coding' })
+    expect(start()).not.toHaveAttribute('aria-describedby')
+    expect(screen.queryByText('Turns auto-approve off.')).toBeNull()
+    view.rerender(
+      <PlanHandoff permissionMode="yolo" onHandoff={vi.fn()} onKeepPlanning={vi.fn()} />,
+    )
+    expect(start()).toHaveAccessibleDescription('Turns auto-approve off.')
+    expect(screen.getByText('Turns auto-approve off.')).toBeInTheDocument()
+    view.rerender(
+      <PlanHandoff permissionMode="sysadmin" onHandoff={vi.fn()} onKeepPlanning={vi.fn()} />,
+    )
+    expect(start()).toHaveAccessibleDescription('Leaves sysadmin.')
+    expect(screen.getByText('Leaves sysadmin.')).toBeInTheDocument()
+    expect(screen.queryByText('Turns auto-approve off.')).toBeNull()
   })
 
   it('leaves an Escape that ends a composition to the composition', () => {

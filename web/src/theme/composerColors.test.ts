@@ -279,18 +279,24 @@ describe('plan handoff colours', () => {
   // them, so the dark view is the light block under the dark one.
   const local = vars(composerCss, 'light')
   const localDark = new Map([...local, ...vars(composerCss, 'dark')])
+  // The permission note under Start coding reads --field-hint-fg, which is
+  // the composer's --hint-fg; merge the local declarations under the tokens
+  // so the alias resolves the way the browser resolves it.
+  const sheet = new Map([...light, ...local])
+  const sheetDark = new Map([...dark, ...localDark])
   const pairs: [string, string][] = [
     ['field-fg', 'card-above'],
     ['send-fg', 'send-bg'],
     ['var(--dsw-alias-label-primary)', 'card-above'],
+    ['field-hint-fg', 'card-above'],
   ]
 
-  it('keeps the handoff text and buttons at 4.5:1 in the light theme', () => {
-    expect(below(light, local, pairs)).toEqual([])
+  it('keeps the handoff text, hint and buttons at 4.5:1 in the light theme', () => {
+    expect(below(sheet, local, pairs)).toEqual([])
   })
 
   it('keeps them at 4.5:1 in the dark theme', () => {
-    expect(below(dark, localDark, pairs)).toEqual([])
+    expect(below(sheetDark, localDark, pairs)).toEqual([])
   })
 
   // The card must not let the editor under it read through, and each
