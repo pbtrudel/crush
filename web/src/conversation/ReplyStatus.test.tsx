@@ -22,6 +22,11 @@ describe('replyAnnouncement', () => {
     expect(replyAnnouncement('pending_interaction', 'running', null)).toBeNull()
     expect(replyAnnouncement('running', 'pending_interaction', null)).toBeNull()
   })
+
+  it('says nothing when the session row is missing', () => {
+    expect(replyAnnouncement('running', undefined, finish('canceled'))).toBeNull()
+    expect(replyAnnouncement('pending_interaction', undefined, finish('error'))).toBeNull()
+  })
 })
 
 describe('ReplyStatus', () => {
@@ -52,13 +57,36 @@ describe('ReplyStatus', () => {
     expect(status).toHaveTextContent('')
     rerender(<ReplyStatus status="idle" finish={finish('canceled')} />)
     expect(status).toHaveTextContent('Reply canceled.')
-    // The finish of the same turn changing is not a second end.
-    rerender(<ReplyStatus status="idle" finish={finish('end_turn')} />)
-    expect(status).toHaveTextContent('Reply canceled.')
     // A new turn clears it, and its own end is said once.
     rerender(<ReplyStatus status="running" finish={null} />)
     expect(status).toHaveTextContent('')
     rerender(<ReplyStatus status="idle" finish={finish('error')} />)
     expect(status).toHaveTextContent('Reply failed.')
+  })
+
+  it('corrects the word when the finish lands after the end of its turn', () => {
+    const { rerender } = render(<ReplyStatus status="running" finish={null} />)
+    const status = screen.getByRole('status', { name: 'Reply status' })
+    // The status frame can beat the message that carries the finish (the
+    // gateway does not serialize the two brokers), so the first word is a
+    // guess until that message lands.
+    rerender(<ReplyStatus status="idle" finish={null} />)
+    expect(status).toHaveTextContent('Reply finished.')
+    rerender(<ReplyStatus status="idle" finish={finish('canceled')} />)
+    expect(status).toHaveTextContent('Reply canceled.')
+    // Still one region and one sentence for the one turn end.
+    expect(status).toHaveTextContent(/^Reply canceled\.$/)
+    expect(screen.getAllByRole('status', { name: 'Reply status' })).toHaveLength(1)
+  })
+
+  it('renders nothing when the session row is missing', () => {
+    const { rerender } = render(<ReplyStatus status="running" finish={null} />)
+    expect(screen.getByRole('status', { name: 'Reply status' })).toBeInTheDocument()
+    rerender(<ReplyStatus status={undefined} finish={null} />)
+    expect(screen.queryByRole('status', { name: 'Reply status' })).toBeNull()
+    // The row comes back idle: the live turn it remembered has ended, so
+    // the end is still said once.
+    rerender(<ReplyStatus status="idle" finish={finish('canceled')} />)
+    expect(screen.getByRole('status', { name: 'Reply status' })).toHaveTextContent('Reply canceled.')
   })
 })

@@ -224,12 +224,13 @@ function Log({
   // A reader expansion unpins the log before its content grows, so the
   // observer and the layout effect leave the view where the reader is.
   // A short log, or a growth that still fits the view, is at its end all
-  // the same: the next settled frame re-pins it, so the button does not
-  // strand the reader away from the live edge. A reader expansion can land
-  // in more than one commit (a row mounts, then its body lays out), so the
-  // height must hold across two frames before the end is trusted: a
-  // half-grown frame reads as the end of a log that is about to grow past
-  // it, and re-pinning there would follow the very row the reader opened.
+  // the same: a settled frame re-pins it, so the button does not strand
+  // the reader away from the live edge. The click-time height is only the
+  // starting point and counts as no vote: two frames after the click must
+  // agree before the end is trusted, because a row can mount a frame
+  // before its body lays out. A half-grown frame reads as the end of a log
+  // about to grow past it, and re-pinning there would follow the very row
+  // the reader opened.
   useEffect(() => {
     if (followHold === undefined) {
       return
@@ -242,7 +243,7 @@ function Log({
         cancelAnimationFrame(frame)
       }
       let height = log.current?.scrollHeight
-      let still = 1
+      let still = 0
       const check = () => {
         frame = undefined
         const element = log.current

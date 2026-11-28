@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 
 import type { ApiClient } from '../api/http'
 import type { ModelInfo } from '../api/wire'
 import { errorText, useToasts } from '../app/toasts'
 import { isTurnActive } from '../chat/toolStatus'
-import type { AppState, AppStore } from '../store/app'
+import { visibleMessages, type AppState, type AppStore } from '../store/app'
 import { useStore, type Store } from '../store/store'
 import { ActionRefusal, actionSpecs, actionSource, refusal, runAction, type ActionResult } from './actions'
 import ArgsForm from './ArgsForm'
@@ -19,7 +19,7 @@ import PlanHandoff from './PlanHandoff'
 import PlanModeChip from './PlanModeChip'
 import { handlePick, skillFiles, type ArgsRequest } from './picks'
 import { createPending, type Pending } from './pending'
-import { createRecallSelector } from './recall'
+import { createRecallSelector, lastUserPrompt } from './recall'
 import SideAnswer from './SideAnswer'
 import { maxPromptMentions, mentionSource, skippedMentionsText } from './sources/mentions'
 import { commandSource, mcpPromptSource, skillSource } from './sources/slash'
@@ -31,9 +31,15 @@ export interface ComposerContainerProps {
   store: Store<AppState> & AppStore
   storage: Storage
   // onSent reports a prompt the composer delivered, with the session it
-  // went to: the log's retry row resends it when the turn fails. It is the
-  // session the request named, not the one on screen when it landed.
-  onSent?(sessionId: string, text: string): void
+  // went to and the newest user prompt the log held when the send was
+  // made: the log's retry row resends it when the turn fails, unless a
+  // newer prompt has arrived. The session is the one the request named,
+  // not the one on screen when it landed.
+  onSent?(sessionId: string, text: string, after: string | null): void
+  // onRun reports a command, MCP prompt or Crush action starting for the
+  // session: a run is a prompt the gateway delivers too, so the log's retry
+  // must stop offering the tab's last sent text.
+  onRun?(sessionId: string | null): void
   // pending is the per-session guard shared with the log's retry row, so a
   // retry never races a prompt or a run for the same session. A container
   // rendered on its own keeps its own.
@@ -51,6 +57,16 @@ function sessionTitle(store: Store<AppState>, sessionId: string | null): string 
   const title =
     sessionId === null ? undefined : store.get().sessions.find((row) => row.id === sessionId)?.title
   return title === undefined || title === '' ? 'a session' : title
+}
+
+// lastUserId is the newest user prompt in the session's log, pages
+// included, at the moment a send is made.
+function lastUserId(store: Store<AppState>, sessionId: string): string | null {
+  const data = store.get().sessionData[sessionId]
+  if (data === undefined) {
+    return null
+  }
+  return lastUserPrompt(visibleMessages(data.older, data.messages))?.id ?? null
 }
 
 // withoutToken takes one typed trigger out of a stored draft, leaving the
@@ -90,12 +106,17 @@ export default function ComposerContainer({
   store,
   storage,
   onSent,
+  onRun,
   pending: sharedPending,
   editorFocus = 0,
 }: ComposerContainerProps) {
   const api = useMemo(() => createComposerApi(client), [client])
   const [ownPending] = useState(createPending)
   const pending = sharedPending ?? ownPending
+  // The guard's rendered answer drives the composer's aria-busy and Send
+  // button: a send, a run and a retry all hold it, so the form says it is
+  // busy while any of them is in flight.
+  const guardBusy = useSyncExternalStore(pending.subscribe, () => pending.busy(sessionId))
   const toasts = useToasts()
   const status = useStore(store, (state) => state.sessions.find((row) => row.id === sessionId)?.status)
   const queued = useStore(store, (state) =>
@@ -217,32 +238,24 @@ export default function ComposerContainer({
     [sessionId, store],
   )
 
-  // The guard owns "a request is in flight for this session"; runsPending is
-  // its rendered answer for the composer's aria-busy and Send button. A run
-  // is one per session at a time: while one is in flight the composer
-  // refuses a prompt and ignores a second run pick.
-  const [runsPending, setRunsPending] = useState<ReadonlySet<string | null>>(() => new Set())
+  // A run is one per session at a time: while one is in flight the composer
+  // refuses a prompt and ignores a second run pick. The guard also tells
+  // the tab's log that its last sent prompt is not the session's last
+  // prompt any more, since a command or action is a prompt the gateway
+  // runs too.
   const markRun = useCallback(
     (target: string | null, running: boolean) => {
       if (running) {
         if (!pending.hold(target)) {
           return false
         }
-      } else {
-        pending.release(target)
+        onRun?.(target)
+        return true
       }
-      setRunsPending((current) => {
-        const next = new Set(current)
-        if (running) {
-          next.add(target)
-        } else {
-          next.delete(target)
-        }
-        return next
-      })
+      pending.release(target)
       return true
     },
-    [pending],
+    [onRun, pending],
   )
 
   // The cards above the editor, keyed by the session they came from: only
@@ -422,6 +435,9 @@ export default function ComposerContainer({
       if (!pending.hold(sessionId)) {
         return false
       }
+      // The log's newest user prompt at the moment of the send: a later
+      // one outranks the text this tab is about to deliver.
+      const after = sessionId === null ? null : lastUserId(store, sessionId)
       try {
         const id = await ensureOpenSession()
         // A skill travels as the Markdown file the agent reads. A failed
@@ -436,7 +452,7 @@ export default function ComposerContainer({
         })
         // The prompt went through: the log's retry row may now resend it
         // for the session the request named, whichever one is on screen.
-        onSent?.(id, text)
+        onSent?.(id, text, after)
         // A mention the gateway skipped still names the file in the prompt
         // and leaves it for the agent to read. Say which ones, with the
         // session's title when the view moved while the send was in
@@ -624,7 +640,7 @@ export default function ComposerContainer({
       history={history}
       sources={sources}
       onPick={onPick}
-      runPending={runsPending.has(sessionId)}
+      runPending={guardBusy}
       isRunPending={() => pending.busy(sessionId)}
       onSubmit={onSubmit}
       onStop={onStop}

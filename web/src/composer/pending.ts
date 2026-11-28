@@ -12,21 +12,40 @@ export interface Pending {
   // busy reports a request in flight for the session. It is read on every
   // key and click, so it never lags a render.
   busy(sessionId: string | null): boolean
+  // subscribe listens for a guard taken or let go, so a view can render
+  // the busy state the live checks already honour.
+  subscribe(listener: () => void): () => void
 }
 
 export function createPending(): Pending {
   const held = new Set<string | null>()
+  const listeners = new Set<() => void>()
+  const emit = () => {
+    for (const listener of listeners) {
+      listener()
+    }
+  }
   return {
     hold: (sessionId) => {
       if (held.has(sessionId)) {
         return false
       }
       held.add(sessionId)
+      emit()
       return true
     },
     release: (sessionId) => {
-      held.delete(sessionId)
+      if (!held.delete(sessionId)) {
+        return
+      }
+      emit()
     },
     busy: (sessionId) => held.has(sessionId),
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
   }
 }

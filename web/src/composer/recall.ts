@@ -10,6 +10,14 @@ function sameDraft(a: Draft, b: Draft): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
+// promptText is the text of one user prompt: its text parts, joined.
+function promptText(message: WireMessage): string {
+  return messageParts(message)
+    .flatMap((part) => (part.kind === 'text' ? [part.text] : []))
+    .join('\n')
+    .trim()
+}
+
 // recallList is the session's prompts, newest first: the text of each user
 // message, a prompt repeated back to back listed once.
 export function recallList(messages: readonly WireMessage[]): string[] {
@@ -19,15 +27,35 @@ export function recallList(messages: readonly WireMessage[]): string[] {
     if (message.role !== 'user') {
       continue
     }
-    const text = messageParts(message)
-      .flatMap((part) => (part.kind === 'text' ? [part.text] : []))
-      .join('\n')
-      .trim()
+    const text = promptText(message)
     if (text !== '' && out.at(-1) !== text) {
       out.push(text)
     }
   }
   return out
+}
+
+// UserPrompt is one user message the tab can send again.
+export interface UserPrompt {
+  id: string
+  text: string
+}
+
+// lastUserPrompt is the newest user prompt in the log, with its id. The
+// retry row uses the id to tell a prompt newer than the browser's last
+// send from the send itself.
+export function lastUserPrompt(messages: readonly WireMessage[]): UserPrompt | null {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i]
+    if (message.role !== 'user') {
+      continue
+    }
+    const text = promptText(message)
+    if (text !== '') {
+      return { id: message.id, text }
+    }
+  }
+  return null
 }
 
 export interface Recall {

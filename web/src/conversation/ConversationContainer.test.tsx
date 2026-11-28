@@ -8,10 +8,11 @@ import { bootstrapSchema, type ParsedFrame, type SessionRow as SessionRowData } 
 import { memoryStorage } from '../app/storage'
 import { ToastContext, createToasts } from '../app/toasts'
 import { extrasMarker } from '../composer/editor/extras'
+import { createPending } from '../composer/pending'
 import { pressKey, typeText } from '../composer/testing'
 import { createAppStore, emptySessionData, type AppState, type SessionData, type WireMessage } from '../store/app'
 import { stubLayout } from '../test/layout'
-import ConversationContainer from './ConversationContainer'
+import ConversationContainer, { holdRetryUntilSettled, retryHoldMs } from './ConversationContainer'
 
 // jsdom reports a zero-height log, and the virtualizer renders no row in
 // an empty viewport. The stub gives it one, so every row is in view.
@@ -98,21 +99,42 @@ function setup(seed: Partial<AppState>, get: Get = async () => ({ messages: [], 
 interface RetrySetup {
   messages?: WireMessage[]
   storage?: Storage
+  get?: (path: string) => Promise<unknown>
   sendForm?: (path: string, form: FormData) => Promise<unknown>
   send?: (method: string, path: string, body?: unknown) => Promise<unknown>
   error?: boolean
 }
 
+// triggerAnswers is what the / menu's gateway sources read in these tests:
+// empty groups, so the Crush actions are the only entries.
+async function triggerAnswers(path: string): Promise<unknown> {
+  if (path === '/api/commands') {
+    return { commands: [] }
+  }
+  if (path === '/api/mcp/prompts') {
+    return { prompts: [] }
+  }
+  if (path === '/api/skills') {
+    return { skills: [] }
+  }
+  if (path.startsWith('/api/complete/files')) {
+    return { files: [] }
+  }
+  return {}
+}
+
 function retrySetup({
   messages = [message('u1', 'Port the parser', 'user')],
   storage = memoryStorage(),
+  get = triggerAnswers,
   sendForm = async () => ({ accepted: true }),
   send = async () => undefined,
   error = true,
 }: RetrySetup = {}) {
+  const getMock = vi.fn(get)
   const sendFormMock = vi.fn(sendForm)
   const sendMock = vi.fn(send)
-  const client = { get: vi.fn(), send: sendMock, sendForm: sendFormMock } as unknown as ApiClient
+  const client = { get: getMock, send: sendMock, sendForm: sendFormMock } as unknown as ApiClient
   const store = createAppStore(memoryStorage())
   store.applyBootstrap(bootstrap)
   act(() => store.selectSession('s1'))
@@ -130,7 +152,7 @@ function retrySetup({
       <ConversationContainer client={client} store={store} storage={storage} />
     </ToastContext.Provider>,
   )
-  return { client, store, toasts, sendForm: sendFormMock, send: sendMock, view }
+  return { client, store, toasts, get: getMock, sendForm: sendFormMock, send: sendMock, view }
 }
 
 // compose waits for the composer's lazy key binding and answers its
@@ -664,6 +686,117 @@ describe('ConversationContainer', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
     await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
     expect(textbox).toHaveTextContent('my own words')
+  })
+
+  it('forgets the last sent prompt when a command run starts', async () => {
+    const { send, sendForm } = retrySetup({
+      messages: [],
+      send: async () => {
+        throw new HttpError(500, 'summarize_failed', 'the session could not be compacted')
+      },
+    })
+    const textbox = await composerBox()
+    typeText(textbox, 'Prompt A')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(textbox).toHaveTextContent(''))
+    // Until the run starts, the browser's text is the session's last
+    // prompt.
+    expect(screen.getByRole('button', { name: 'Retry the last prompt' })).toBeInTheDocument()
+    typeText(textbox, '/comp')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    // A command is a prompt the gateway runs too: the tab's text is no
+    // longer the last prompt, and no user message is left to retry.
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry the last prompt' })).toBeNull())
+  })
+
+  it('retries a newer prompt from the terminal over the last sent one', async () => {
+    const { store, sendForm } = retrySetup()
+    const textbox = await composerBox()
+    typeText(textbox, 'Sent from the browser')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(textbox).toHaveTextContent(''))
+    act(() => {
+      store.applyFrame(createdFrame(message('u2', 'Typed in the terminal', 'user')))
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
+    expect(sendForm.mock.calls[1][1].get('prompt')).toBe('Typed in the terminal')
+  })
+
+  it('falls back to the last user prompt after a run forgets the browser text', async () => {
+    const { send, sendForm } = retrySetup({
+      send: async () => {
+        throw new HttpError(500, 'summarize_failed', 'the session could not be compacted')
+      },
+    })
+    const textbox = await composerBox()
+    typeText(textbox, 'Prompt A')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(textbox).toHaveTextContent(''))
+    typeText(textbox, '/comp')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
+    // Not "Prompt A": the run's start forgot the browser's text, so the
+    // session's own newest prompt is the one to send again.
+    expect(sendForm.mock.calls[1][1].get('prompt')).toBe('Port the parser')
+  })
+
+  it('holds an accepted retry until the turn shows, so a second click sends once', async () => {
+    const { store, sendForm } = retrySetup({ messages: canceledTurn(), error: false })
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    const form = screen.getByRole('form', { name: 'Composer' })
+    await waitFor(() => expect(form).toHaveAttribute('aria-busy', 'true'))
+    // The 202 has landed while the status is still idle: the row stays
+    // clickable and the held session refuses the second POST.
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    expect(sendForm).toHaveBeenCalledTimes(1)
+    act(() => {
+      store.applyFrame({ seq: 11, type: 'session_status', payload: { session_id: 's1', status: 'running' } })
+    })
+    await waitFor(() => expect(form).toHaveAttribute('aria-busy', 'false'))
+  })
+
+  it('lets a held retry go after the fallback timeout', () => {
+    vi.useFakeTimers()
+    try {
+      const pending = createPending()
+      const store = createAppStore(memoryStorage())
+      pending.hold('s1')
+      holdRetryUntilSettled('s1', '', store, pending)
+      expect(pending.busy('s1')).toBe(true)
+      vi.advanceTimersByTime(retryHoldMs)
+      expect(pending.busy('s1')).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('hides the canceled turn retry behind a summarize failure until it is dismissed', async () => {
+    const { store } = retrySetup({ messages: canceledTurn(), error: false })
+    act(() => {
+      store.applyFrame({
+        seq: 11,
+        type: 'web_error',
+        payload: { session_id: 's1', code: 'summarize_failed', error: 'The session could not be compacted.' },
+      })
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent('The session could not be compacted.')
+    // The error row stands in front of the canceled turn's row; a
+    // compaction failure is not a prompt to retry.
+    expect(screen.queryByRole('button', { name: 'Retry the last prompt' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.getByRole('button', { name: 'Retry the last prompt' })).toBeInTheDocument()
   })
 
   // The row's button is about to unmount, so the focus goes to the editor

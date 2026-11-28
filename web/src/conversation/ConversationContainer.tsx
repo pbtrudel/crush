@@ -2,11 +2,12 @@ import { useCallback, useMemo, useState } from 'react'
 
 import type { ApiClient } from '../api/http'
 import { errorText, useToasts } from '../app/toasts'
+import { finishOf, messageParts } from '../chat/parts'
 import { renderTranscript } from '../chat/Transcript'
 import { createComposerApi } from '../composer/api'
 import ComposerContainer from '../composer/ComposerContainer'
 import { createPending, type Pending } from '../composer/pending'
-import { recallList } from '../composer/recall'
+import { lastUserPrompt } from '../composer/recall'
 import {
   visibleMessages,
   visibleSessionError,
@@ -35,6 +36,81 @@ const messagePageLimit = 100
 // value, so an empty list keeps its identity between renders.
 const noPages: WireMessage[] = []
 
+// retryHoldMs bounds how long an accepted retry keeps the session: a
+// status frame or a new finish normally settles it in a frame or two, and
+// a gateway that never shows the turn must not lock the session forever.
+export const retryHoldMs = 10_000
+
+// SentPrompt is the prompt the composer delivered to a session, with the
+// id of the newest user prompt in that session's log when the send was
+// made. A user prompt with another id is newer than the send (a terminal
+// prompt, or the send's own user message), and outranks the browser's
+// text.
+interface SentPrompt {
+  text: string
+  after: string | null
+}
+
+// finishSignature names the last turn end in a log: the message carrying
+// the finish and the finish itself. An empty log or a turn still running
+// answers ''.
+function finishSignature(messages: readonly WireMessage[]): string {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (message.role !== 'assistant') {
+      continue
+    }
+    const finish = finishOf(messageParts(message))
+    if (finish !== null) {
+      return `${message.id}:${finish.reason}:${finish.time}`
+    }
+  }
+  return ''
+}
+
+// visibleFinishSignature is finishSignature over everything the session's
+// log holds, pages included, read from the store at call time.
+function visibleFinishSignature(store: Store<AppState> & AppStore, sessionId: string): string {
+  const data = store.get().sessionData[sessionId]
+  return data === undefined ? '' : finishSignature(visibleMessages(data.older, data.messages))
+}
+
+// holdRetryUntilSettled keeps the session's guard after a 202 until the new
+// turn shows (a status other than idle, or a new finish) or the fallback
+// timeout lets it go. The store subscription and the timer release the one
+// guard; neither touches React state, so a session switch or an unmount
+// cannot leave the guard locked.
+export function holdRetryUntilSettled(
+  sessionId: string,
+  before: string,
+  store: Store<AppState> & AppStore,
+  pending: Pending,
+): void {
+  let timer: number | undefined
+  let unsubscribe: () => void = () => undefined
+  let done = false
+  const release = () => {
+    if (done) {
+      return
+    }
+    done = true
+    if (timer !== undefined) {
+      window.clearTimeout(timer)
+    }
+    unsubscribe()
+    pending.release(sessionId)
+  }
+  const check = () => {
+    const status = store.get().sessions.find((entry) => entry.id === sessionId)?.status
+    if ((status !== undefined && status !== 'idle') || visibleFinishSignature(store, sessionId) !== before) {
+      release()
+    }
+  }
+  unsubscribe = store.subscribe(check)
+  timer = window.setTimeout(release, retryHoldMs)
+  check()
+}
+
 // ConversationContainer hands the selected session to its own conversation.
 // The log's scroll position belongs to one session, so a new selection
 // renders a new one rather than the old conversation with the new snapshot:
@@ -52,12 +128,29 @@ export default function ConversationContainer({ client, store, storage }: Conver
   // pending is the one per-session guard a prompt, a command run and the
   // log's retry share: none of them starts beside another for the session.
   const [pending] = useState(createPending)
-  // lastSent remembers the prompt the composer delivered to each session.
-  // A prompt that failed before the agent wrote it is only known here, so
+  // lastSent remembers the prompt the composer delivered to each session,
+  // and the newest user prompt the log held when the send was made. A
+  // prompt that failed before the agent wrote it is only known here, so
   // the retry row would have nothing to send otherwise.
-  const [lastSent, setLastSent] = useState<Record<string, string>>({})
-  const onSent = useCallback((sentSession: string, text: string) => {
-    setLastSent((current) => ({ ...current, [sentSession]: text }))
+  const [lastSent, setLastSent] = useState<Record<string, SentPrompt>>({})
+  const onSent = useCallback((sentSession: string, text: string, after: string | null) => {
+    setLastSent((current) => ({ ...current, [sentSession]: { text, after } }))
+  }, [])
+  // A run is a prompt the gateway delivers too: once one starts, the tab's
+  // last sent text is no longer the session's last prompt, so it is
+  // forgotten and the retry falls back to the log's newest user message.
+  const onRun = useCallback((runSession: string | null) => {
+    if (runSession === null) {
+      return
+    }
+    setLastSent((current) => {
+      if (!(runSession in current)) {
+        return current
+      }
+      const next = { ...current }
+      delete next[runSession]
+      return next
+    })
   }, [])
   // A dismissed error hands the focus to the editor: the row's button is
   // about to unmount, and focus would otherwise fall to the body.
@@ -75,7 +168,7 @@ export default function ConversationContainer({ client, store, storage }: Conver
         client={client}
         store={store}
         pending={pending}
-        lastSent={sessionId === null ? null : (lastSent[sessionId] ?? null)}
+        sent={sessionId === null ? null : (lastSent[sessionId] ?? null)}
         onDismissError={dismissError}
       />
       <ComposerContainer
@@ -85,6 +178,7 @@ export default function ConversationContainer({ client, store, storage }: Conver
         storage={storage}
         pending={pending}
         onSent={onSent}
+        onRun={onRun}
         editorFocus={editorFocus}
       />
     </div>
@@ -97,7 +191,7 @@ interface SessionConversationProps {
   client: ApiClient
   store: Store<AppState> & AppStore
   pending: Pending
-  lastSent: string | null
+  sent: SentPrompt | null
   onDismissError(): void
 }
 
@@ -107,7 +201,7 @@ function SessionConversation({
   client,
   store,
   pending,
-  lastSent,
+  sent,
   onDismissError,
 }: SessionConversationProps) {
   const data = useStore(store, (state) => (sessionId === null ? undefined : state.sessionData[sessionId]))
@@ -162,10 +256,13 @@ function SessionConversation({
   const api = useMemo(() => createComposerApi(client), [client])
   const toasts = useToasts()
   const error = useStore(store, visibleSessionError)
-  // The retry sends the prompt the composer last delivered for this session,
-  // or the session's own last prompt when the tab has not sent one.
-  const lastPrompt = useMemo(() => recallList(messages)[0] ?? null, [messages])
-  const retryText = lastSent ?? lastPrompt
+  // The retry sends the prompt the composer last delivered for this
+  // session, or the session's own newest prompt when a user message newer
+  // than that send (a terminal prompt) is in the log, or when the tab has
+  // not sent one at all.
+  const newest = useMemo(() => lastUserPrompt(messages), [messages])
+  const retryText =
+    sent !== null && sent.after === (newest?.id ?? null) ? sent.text : (newest?.text ?? null)
   const retry = useMemo(() => {
     if (sessionId === null || retryText === null) {
       return null
@@ -177,6 +274,9 @@ function SessionConversation({
         return
       }
       const answered = error
+      // The turn end this retry starts from: a new finish means the turn
+      // it asked for has landed.
+      const before = visibleFinishSignature(store, sessionId)
       api
         .sendPrompt(sessionId, { text: retryText, files: [], mentions: [] })
         .then(() => {
@@ -185,9 +285,15 @@ function SessionConversation({
           if (answered !== null && store.get().error === answered) {
             store.dismissError()
           }
+          // A 202 means the gateway accepted the prompt. The tab keeps the
+          // session until the new turn shows, so a second click (or a
+          // refused Enter) cannot send the same prompt twice.
+          holdRetryUntilSettled(sessionId, before, store, pending)
         })
-        .catch((cause: unknown) => toasts.push('error', errorText(cause)))
-        .finally(() => pending.release(sessionId))
+        .catch((cause: unknown) => {
+          toasts.push('error', errorText(cause))
+          pending.release(sessionId)
+        })
     }
   }, [api, error, pending, retryText, sessionId, store, toasts])
   const endOfTurn = useMemo(

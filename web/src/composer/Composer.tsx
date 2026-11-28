@@ -66,13 +66,14 @@ export interface ComposerProps {
   sources?: readonly TriggerSource[]
   // onPick acts on a picked item; editor swaps the typed trigger.
   onPick?(pick: ComposerPick, editor: PickEditor): void
-  // runPending is the rendered answer to "is a command or MCP run in flight
-  // for this session": it drives aria-busy and the Send button. The guard
-  // itself reads isRunPending, which is authoritative between renders.
+  // runPending is the rendered answer to "is a request in flight for this
+  // session": a prompt, a command run or the log's retry. It drives
+  // aria-busy and the Send button. The guard itself reads isRunPending,
+  // which is authoritative between renders.
   runPending?: boolean
   // isRunPending answers the same question from live state. It is read on
   // every key, so a key that arrives before the next render still sees the
-  // run that just started.
+  // request that just started.
   isRunPending?(): boolean
   onSubmit(submission: Submission): Promise<boolean>
   onStop(): void

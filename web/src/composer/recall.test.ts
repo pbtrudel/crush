@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { WireMessage } from '../store/app'
 import { textDraft } from './draft'
-import { createRecall, createRecallSelector, maxRecall, recallList } from './recall'
+import { createRecall, createRecallSelector, lastUserPrompt, maxRecall, recallList } from './recall'
 
 function user(id: string, text: string): WireMessage {
   return { id, role: 'user', session_id: 's1', parts: [{ type: 'text', data: { text } }], created_at: 1, updated_at: 1 }
@@ -22,6 +22,18 @@ describe('recallList', () => {
     const many = Array.from({ length: maxRecall + 5 }, (_, i) => user(`u${i}`, `prompt ${i}`))
     const reply: WireMessage = { ...user('a1', 'not mine'), role: 'assistant' }
     expect(recallList([...many, reply, user('u-blank', '  ')])).toHaveLength(maxRecall)
+  })
+})
+
+describe('lastUserPrompt', () => {
+  it('answers the newest user prompt with its id, skipping blank ones', () => {
+    const list = [user('u1', 'first'), assistant('a1', 'reply'), user('u2', 'second'), user('u3', '  ')]
+    expect(lastUserPrompt(list)).toEqual({ id: 'u2', text: 'second' })
+  })
+
+  it('answers null when the log holds no prompt', () => {
+    expect(lastUserPrompt([])).toBeNull()
+    expect(lastUserPrompt([assistant('a1', 'a reply')])).toBeNull()
   })
 })
 

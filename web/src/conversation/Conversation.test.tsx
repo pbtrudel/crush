@@ -626,6 +626,12 @@ describe('Conversation', () => {
     fireEvent.scroll(log)
     fireEvent.click(screen.getByRole('button', { name: /Bash/ }))
     expect(screen.getByRole('button', { name: 'Back to bottom' })).toBeInTheDocument()
+    // The click-time height is not evidence: the first post-click frame
+    // only casts the first of the two agreeing votes.
+    act(() => {
+      vi.advanceTimersToNextFrame()
+    })
+    expect(screen.getByRole('button', { name: 'Back to bottom' })).toBeInTheDocument()
     act(() => {
       vi.advanceTimersToNextFrame()
     })
@@ -660,10 +666,9 @@ describe('Conversation', () => {
     scrollState(log, { scrollTop: 4400, scrollHeight: 5000, clientHeight: 600 })
     fireEvent.scroll(log)
     fireEvent.click(screen.getByRole('button', { name: /Bash/ }))
-    // The row mounts before its body lays out: half grown, the log still
-    // reads as its end. That frame must not re-pin, or the log follows the
+    // The first frame still reads the click-time height: the body has not
+    // laid out yet. That frame must not re-pin, or the log follows the
     // very growth the reader asked to see.
-    ;(log as { scrollHeight: number }).scrollHeight = 5010
     act(() => {
       vi.advanceTimersToNextFrame()
     })
