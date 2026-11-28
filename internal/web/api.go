@@ -354,7 +354,12 @@ func attachmentMime(data []byte) string {
 }
 
 func (g *Gateway) handleCancel(w http.ResponseWriter, r *http.Request) {
-	g.ws.AgentCancel(r.PathValue("sid"))
+	sid := r.PathValue("sid")
+	g.ws.AgentCancel(sid)
+	// Cancelling drops the session's queued prompts, and a prompt without
+	// a run id raises no event the pump sees, so the route refreshes it
+	// itself.
+	g.refreshSessionQueue(sid)
 	w.WriteHeader(http.StatusNoContent)
 }
 

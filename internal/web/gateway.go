@@ -674,8 +674,9 @@ func (g *Gateway) pump(events <-chan any, last string) {
 			if sessionID != "" {
 				// The same events start a queued prompt or end the run
 				// that drains the queue. The refresh follows the event's
-				// own frame: the new queue is a consequence of the
-				// message, so it must never reach a tab before it.
+				// own frame, which keeps the first live frame after a
+				// snapshot predictable; either order is a one-frame
+				// transient.
 				g.refreshSessionQueue(sessionID)
 			}
 		case <-ticker.C:

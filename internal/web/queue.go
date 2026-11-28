@@ -15,16 +15,14 @@ type queuePayload struct {
 // routes that can queue work and the event pump both call this, and the
 // dedupe keeps the frame rare. The read and the publish happen under
 // queueMu, so two refreshes cannot publish an older queue after a newer
-// one. A session seen for the first time always publishes: its snapshot
-// may hold a queue the gateway never published.
+// one. The startup seed records the sessions that already existed, so
+// their first event publishes nothing while the queue is unchanged; a
+// session the seed never saw always publishes, since its snapshot may
+// hold a queue the gateway never published.
 func (g *Gateway) refreshSessionQueue(sessionID string) {
 	g.queueMu.Lock()
 	defer g.queueMu.Unlock()
-	queued := g.ws.AgentQueuedPromptsList(sessionID)
-	if queued == nil {
-		// The frontend's schema reads a null array as a contract break.
-		queued = []string{}
-	}
+	queued := g.queuedPrompts(sessionID)
 	if last, ok := g.queues[sessionID]; ok && slices.Equal(last, queued) {
 		return
 	}
@@ -33,6 +31,16 @@ func (g *Gateway) refreshSessionQueue(sessionID string) {
 		SessionID: sessionID,
 		Queued:    queued,
 	})
+}
+
+// queuedPrompts reads one session's queue as a never-nil slice: the
+// frontend's schema reads a null array as a contract break.
+func (g *Gateway) queuedPrompts(sessionID string) []string {
+	queued := g.ws.AgentQueuedPromptsList(sessionID)
+	if queued == nil {
+		return []string{}
+	}
+	return queued
 }
 
 // forgetSessionQueue drops a deleted session's last queue, so a later

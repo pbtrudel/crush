@@ -5,6 +5,7 @@ import (
 	"context"
 	"mime/multipart"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -147,4 +148,46 @@ func TestSessionQueueReachesOnlySubscribers(t *testing.T) {
 			return
 		}
 	}
+}
+
+// TestSeededQueuePublishesNoFirstFrame pins the startup seed: a session
+// whose queue was empty at start publishes no session_queue for its first
+// event, so a tab's first live frame after the snapshot stays predictable.
+func TestSeededQueuePublishesNoFirstFrame(t *testing.T) {
+	t.Parallel()
+	g, fake := startTest(t)
+	c := dialStream(t, g, "")
+	subscribeStream(t, c, "s1")
+
+	fake.Emit(msgEvent("m1", "s1", "hello"))
+	fake.Emit(msgEvent("m2", "s1", "again"))
+	// The second message is the sentinel: the pump handles one event at a
+	// time, so a queue frame for the first is delivered before it.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for {
+		f := nextFrameOfType(ctx, t, c, "")
+		require.NotEqual(t, frameSessionQueue, f.Type)
+		if f.Type == "message" && strings.Contains(string(f.Payload), `"id":"m2"`) {
+			return
+		}
+	}
+}
+
+// TestCancelRefreshesTheQueue pins the route: a cancel re-reads the queue
+// after the run stops, so a queue that changed without an event reaches
+// the tab.
+func TestCancelRefreshesTheQueue(t *testing.T) {
+	t.Parallel()
+	g, fake := startTest(t)
+	c := dialStream(t, g, "")
+	subscribeStream(t, c, "s1")
+	// The queue changed with no gateway refresh; the cancel route is the
+	// next point the gateway reads it.
+	fake.SetSessionQueued("s1", []string{"later"})
+	rsp, _ := doJSON(t, authedClient(t, g), http.MethodPost, g.URL()+"/api/sessions/s1/cancel", "")
+	rsp.Body.Close()
+	require.Equal(t, http.StatusNoContent, rsp.StatusCode)
+	f := nextQueueFrame(t, c)
+	require.JSONEq(t, `{"session_id":"s1","queued":["later"]}`, string(f.Payload))
 }
