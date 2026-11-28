@@ -70,6 +70,15 @@ export default function Composer({
   // session it belongs to, not the one on screen.
   const currentSession = useRef(sessionId)
   currentSession.current = sessionId
+  // mounted guards the success handler: a composer that unmounted while its
+  // send was in flight must not write to the editor it left behind.
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
 
   const submitRef = useRef<() => void>(() => undefined)
   submitRef.current = () => {
@@ -88,7 +97,7 @@ export default function Composer({
         if (!sent) {
           return
         }
-        if (currentSession.current === target) {
+        if (mounted.current && currentSession.current === target) {
           // Clear only what the send delivered: text typed while it was in
           // flight stays where it is.
           if (sameDraft(readDraft(editor), submitted)) {
@@ -97,8 +106,8 @@ export default function Composer({
           editor.focus()
           return
         }
-        // The switch already flushed the submitted draft under its own id;
-        // drop it there, so going back to that session starts clean.
+        // The switch or the unmount already flushed the submitted draft
+        // under its own id; drop it there, so that session starts clean.
         if (sameDraft(loadDraft(storage, target), submitted)) {
           saveDraft(storage, target, emptyDraft)
         }

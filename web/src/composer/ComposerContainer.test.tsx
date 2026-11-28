@@ -2,7 +2,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ApiClient } from '../api/http'
-import type { Bootstrap } from '../api/wire'
+import type { Bootstrap, ParsedFrame } from '../api/wire'
 import { memoryStorage } from '../app/storage'
 import { ToastContext, createToasts } from '../app/toasts'
 import { createAppStore } from '../store/app'
@@ -39,6 +39,57 @@ function setup(answers: Record<string, Response> = {}) {
   store.applyBootstrap(bootstrap)
   const toasts = createToasts()
   return { client, store, toasts, calls }
+}
+
+// scripted answers every create with a fresh id (s9, s10, ...) and refuses
+// every prompt: two first sends can only share a session by reusing one.
+function scripted() {
+  const calls: { method: string; path: string; body: unknown }[] = []
+  let next = 9
+  const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input)
+    const method = init?.method ?? 'GET'
+    calls.push({ method, path, body: init?.body })
+    if (method === 'POST' && path === '/api/sessions') {
+      const id = `s${next}`
+      next += 1
+      return new Response(JSON.stringify({ id, title: 'New Session' }), { status: 201 })
+    }
+    if (path.endsWith('/prompt')) {
+      return new Response(
+        JSON.stringify({ code: 'agent_starting', error: 'Crush is still starting' }),
+        { status: 503 },
+      )
+    }
+    return new Response(JSON.stringify({ accepted: true }), { status: 202 })
+  })
+  const client = new ApiClient({ storage: memoryStorage({ 'crush.token': 't' }), fetchImpl })
+  const store = createAppStore(memoryStorage())
+  store.applyBootstrap(bootstrap)
+  const toasts = createToasts()
+  return { client, store, toasts, calls }
+}
+
+function createdFrame(id: string): ParsedFrame {
+  return {
+    seq: 9,
+    type: 'session',
+    payload: {
+      type: 'created',
+      payload: { id, parent_session_id: '', title: 'New Session', message_count: 0, updated_at: 2, status: 'idle' },
+    },
+  }
+}
+
+function deletedFrame(id: string): ParsedFrame {
+  return {
+    seq: 10,
+    type: 'session',
+    payload: {
+      type: 'deleted',
+      payload: { id, parent_session_id: '', title: 'New Session', message_count: 0, updated_at: 2, status: 'idle' },
+    },
+  }
 }
 
 function box(): HTMLElement {
@@ -195,6 +246,46 @@ describe('ComposerContainer', () => {
     })
     expect(store.get().selectedSessionId).toBe('s1')
     await waitFor(() => expect(loadDraft(storage, null)).toEqual(emptyDraft))
+  })
+
+  it('starts a new session after leaving a failed new session', async () => {
+    const storage = memoryStorage()
+    const { client, store, calls } = scripted()
+    store.set({ selectedSessionId: null })
+    render(<Bound client={client} store={store} storage={storage} />)
+    const prompts = (id: string) =>
+      calls.filter((call) => call.path === `/api/sessions/${id}/prompt`)
+    typeText(box(), 'try once')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(prompts('s9')).toHaveLength(1))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled())
+    act(() => store.selectSession('s1'))
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s1'))
+    act(() => store.set({ selectedSessionId: null }))
+    await waitFor(() => expect(box()).toHaveTextContent('try once'))
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(prompts('s10')).toHaveLength(1))
+    expect(calls.filter((call) => call.path === '/api/sessions')).toHaveLength(2)
+  })
+
+  it('starts a new session after the failed one is deleted', async () => {
+    const storage = memoryStorage()
+    const { client, store, calls } = scripted()
+    store.set({ selectedSessionId: null })
+    render(<Bound client={client} store={store} storage={storage} />)
+    const prompts = (id: string) =>
+      calls.filter((call) => call.path === `/api/sessions/${id}/prompt`)
+    typeText(box(), 'gone soon')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(prompts('s9')).toHaveLength(1))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled())
+    act(() => store.applyFrame(createdFrame('s9')))
+    await waitFor(() => expect(store.get().sessions.some((row) => row.id === 's9')).toBe(true))
+    act(() => store.applyFrame(deletedFrame('s9')))
+    await waitFor(() => expect(store.get().sessions.some((row) => row.id === 's9')).toBe(false))
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(prompts('s10')).toHaveLength(1))
+    expect(calls.filter((call) => call.path === '/api/sessions')).toHaveLength(2)
   })
 
   it('keeps the selected session draft before its row arrives', () => {

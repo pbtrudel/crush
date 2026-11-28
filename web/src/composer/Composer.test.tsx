@@ -4,7 +4,7 @@ import { $getSelection, $isRangeSelection } from 'lexical'
 import { describe, expect, it, vi } from 'vitest'
 
 import { memoryStorage } from '../app/storage'
-import { textDraft } from './draft'
+import { emptyDraft, textDraft } from './draft'
 import { readDraft } from './editor/editor'
 import { loadDraft, saveDraft } from './drafts'
 import Composer, { type ComposerProps } from './Composer'
@@ -105,6 +105,19 @@ describe('Composer', () => {
     view.rerender(<Composer {...props({ storage, sessionId: 's1', onSubmit })} />)
     expect(readDraft(editorIn(box())).parts).toEqual([])
     expect(loadDraft(storage, 's2')).toEqual(textDraft('second session'))
+  })
+
+  it('clears the stored draft when a send finishes after the composer unmounts', async () => {
+    let finish: (sent: boolean) => void = () => undefined
+    const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => (finish = resolve)))
+    const storage = memoryStorage()
+    const view = render(<Composer {...props({ storage, onSubmit })} />)
+    typeText(box(), 'sent before leaving')
+    pressKey(box(), 'Enter')
+    view.unmount()
+    expect(loadDraft(storage, 's1')).toEqual(textDraft('sent before leaving'))
+    await act(async () => finish(true))
+    expect(loadDraft(storage, 's1')).toEqual(emptyDraft)
   })
 
   it('sends from another session while one send is pending', async () => {

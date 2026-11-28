@@ -35,11 +35,39 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
   // refused prompt sends to that same session instead of leaving an empty
   // one behind for every attempt; a success clears it.
   const created = useRef<string | null>(null)
+  // createdListed says the created session reached the session list, so a
+  // later absence means it was deleted rather than not announced yet.
+  const createdListed = useRef(false)
   // view follows the selection; the success below compares against it, so a
   // send made from the new-session view never opens its session while the
   // person is reading another one.
   const view = useRef(sessionId)
   view.current = sessionId
+
+  // A session the person opened ends the reuse: the next new-session send
+  // starts a session of its own.
+  useEffect(() => {
+    if (sessionId !== null) {
+      created.current = null
+      createdListed.current = false
+    }
+  }, [sessionId])
+
+  // A created session that reached the list and then left it was deleted;
+  // the next send must not keep writing into it.
+  useEffect(() => {
+    if (sessions.length === 0 || created.current === null) {
+      return
+    }
+    if (sessions.some((row) => row.id === created.current)) {
+      createdListed.current = true
+      return
+    }
+    if (createdListed.current) {
+      created.current = null
+      createdListed.current = false
+    }
+  }, [sessions])
 
   // An empty list means the session list failed to load, not that every
   // session is gone, the same rule the seen marks follow. The selected
@@ -62,6 +90,7 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
     }
     if (created.current === null) {
       created.current = await api.createSession()
+      createdListed.current = false
     }
     return created.current
   }, [api, sessionId])
@@ -76,6 +105,7 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
           mentions: draftMentions(draft),
         })
         created.current = null
+        createdListed.current = false
         if (sessionId === null && view.current === null) {
           // The session opens only now, after the send went through, and
           // only while the new-session view is still the one on screen.
