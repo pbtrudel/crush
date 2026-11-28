@@ -145,3 +145,53 @@ describe('trigger menu colours', () => {
     expect(menuCss.replace(/\/\*[\s\S]*?\*\//g, '')).not.toContain('--dsw-specific-menu')
   })
 })
+
+describe('argument form colours', () => {
+  // The sheet's light block declares the properties; a dark block may
+  // override them, so the dark view is the light block under the dark one.
+  const local = vars(composerCss, 'light')
+  const localDark = new Map([...local, ...vars(composerCss, 'dark')])
+  // The hint reads --hint-fg, which the composer sheet declares in terms of
+  // the token sheet: merge the local declarations under the tokens so the
+  // alias resolves the way the browser resolves it.
+  const sheet = new Map([...light, ...local])
+  const sheetDark = new Map([...dark, ...localDark])
+  // The field text sits in the input, which has its own fill; the hint and
+  // the error sit on the panel.
+  const pairs: [string, string][] = [
+    ['field-fg', 'field-bg'],
+    ['field-hint-fg', 'card-above'],
+    ['field-error-fg', 'card-above'],
+  ]
+
+  it('keeps the field text, the hints and the error at 4.5:1 in the light theme', () => {
+    expect(below(sheet, local, pairs)).toEqual([])
+  })
+
+  it('keeps them at 4.5:1 in the dark theme', () => {
+    expect(below(sheetDark, localDark, pairs)).toEqual([])
+  })
+
+  // The panel must be opaque: the editor and the log sit behind it. The
+  // token sheet's error red is 4.50:1 on the light panel, just under AA, and
+  // 4.77:1 on the dark one, so the mix is pinned as well.
+  it('pins the panel to an opaque surface and a mixed error ink', () => {
+    expect(local.get('card-above')).toBe('var(--dsw-alias-bg-layer-1)')
+    expect(localDark.get('card-above')).toBe('var(--dsw-alias-bg-layer-1)')
+    expect(local.get('field-bg')).toBe('var(--dsw-alias-bg-base)')
+    expect(local.get('field-fg')).toBe('var(--dsw-alias-label-primary)')
+    expect(local.get('field-hint-fg')).toBe('var(--hint-fg)')
+    expect(local.get('field-error-fg')).toBe(
+      'color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-900))',
+    )
+    expect(localDark.get('field-error-fg')).toBe(
+      'color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100))',
+    )
+    const lightInk = rgbOf(local.get('field-error-fg') ?? '', light)
+    const lightSurface = rgbOf(local.get('card-above') ?? '', light)
+    const darkInk = rgbOf(localDark.get('field-error-fg') ?? '', dark)
+    const darkSurface = rgbOf(localDark.get('card-above') ?? '', dark)
+    expect(contrast(lightInk, lightSurface)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(darkInk, darkSurface)).toBeGreaterThanOrEqual(4.5)
+  })
+})

@@ -1,0 +1,95 @@
+import { errorText, type Toasts } from '../app/toasts'
+import type { CommandArgument, ComposerApi } from './api'
+import type { ComposerPick, PickEditor } from './triggers/types'
+
+// ArgsRequest asks the argument form for a command's values, and runs it
+// with them.
+export interface ArgsRequest {
+  title: string
+  args: CommandArgument[]
+  run(values: Record<string, string>): Promise<void>
+}
+
+export interface PickDeps {
+  api: ComposerApi
+  // ensureSession answers the open session, creating one when none is.
+  ensureSession(): Promise<string>
+  toasts: Toasts
+  askArgs(request: ArgsRequest): void
+  // opened reports a run that went through. A session a first run had to
+  // create is opened only now, never before: a refused run leaves the
+  // person where they were.
+  opened(sessionId: string): void
+}
+
+// runOrAsk runs a command at once, or asks for its arguments first. A
+// refusal is a toast: the gateway's sentence names the missing argument or
+// the reason it could not start.
+function runOrAsk(
+  deps: PickDeps,
+  editor: PickEditor,
+  title: string,
+  args: CommandArgument[],
+  run: (sessionId: string, values: Record<string, string>) => Promise<void>,
+) {
+  const go = async (values: Record<string, string>) => {
+    try {
+      const sessionId = await deps.ensureSession()
+      await run(sessionId, values)
+      // The trigger leaves the draft only once the run went through, so a
+      // refused run leaves the person's draft as they wrote it. False says
+      // the span is gone already; the draft then stays untouched.
+      editor.replace(null)
+      deps.opened(sessionId)
+    } catch (cause) {
+      deps.toasts.push('error', errorText(cause))
+    }
+  }
+  if (args.length === 0) {
+    void go({})
+    return
+  }
+  deps.askArgs({ title, args, run: go })
+}
+
+// handlePick does what a picked / or @ item asks for.
+export function handlePick(pick: ComposerPick, editor: PickEditor, deps: PickDeps): void {
+  switch (pick.kind) {
+    case 'skill':
+      editor.replace({ kind: 'skill', name: pick.name })
+      return
+    case 'mention':
+      editor.replace({ kind: 'mention', path: pick.path })
+      return
+    case 'command':
+      runOrAsk(deps, editor, `/${pick.command.title}`, pick.command.args, (sessionId, values) =>
+        deps.api.runCommand(sessionId, pick.command.id, values),
+      )
+      return
+    case 'mcp':
+      runOrAsk(
+        deps,
+        editor,
+        `/${pick.prompt.client_id}:${pick.prompt.prompt_id}`,
+        pick.prompt.args,
+        (sessionId, values) => deps.api.runMcpPrompt(sessionId, pick.prompt, values),
+      )
+      return
+    case 'action':
+      // The Crush actions arrive with their source in Task 12.
+      return
+  }
+}
+
+// skillFiles reads each skill chip as the Markdown file the agent gets, the
+// same content the TUI attaches. A failure rejects the whole send: a prompt
+// must not leave without the skill the person attached.
+export async function skillFiles(api: ComposerApi, names: string[]): Promise<File[]> {
+  return Promise.all(
+    names.map(async (name) => {
+      const attachment = await api.attachSkill(name)
+      const fileName = attachment.name.endsWith('.md') ? attachment.name : `${attachment.name}.md`
+      return new File([attachment.content], fileName, { type: attachment.mime_type })
+    }),
+  )
+}

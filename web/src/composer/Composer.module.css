@@ -5,6 +5,16 @@
   --send-fg: #ffffff;
   --hint-fg: var(--dsw-alias-label-tertiary);
   --queue-fg: var(--dsw-alias-label-secondary);
+  /* The argument form sits over the editor, so its surface is opaque. The
+   * token sheet's error red is 4.50:1 on the light panel, just under AA, and
+   * 4.77:1 on the dark one; the ink mixes toward the higher-contrast end of
+   * its own ramp in both themes, as the toast error does, so a token change
+   * cannot quietly drop either theme under. */
+  --card-above: var(--dsw-alias-bg-layer-1);
+  --field-bg: var(--dsw-alias-bg-base);
+  --field-fg: var(--dsw-alias-label-primary);
+  --field-hint-fg: var(--hint-fg);
+  --field-error-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-900));
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
@@ -19,6 +29,7 @@
 [data-ds-theme='dark'] .composer {
   --send-bg: var(--dsw-alias-state-business-primary);
   --send-fg: color-mix(in srgb, var(--dsw-static-deepseek-800) 50%, var(--dsw-static-deepseek-900));
+  --field-error-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100));
 }
 
 .form {
@@ -150,4 +161,61 @@
   font: inherit;
   text-decoration: underline;
   cursor: pointer;
+}
+
+/* The argument form sits over the editor. Its surface is opaque, so the
+ * text below it can never read through the panel. */
+.cardAbove {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--card-above);
+  color: var(--field-fg);
+  font-size: 13px;
+}
+
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.field label {
+  color: var(--field-fg);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.field input {
+  padding: 4px 8px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--field-bg);
+  color: var(--field-fg);
+  font: inherit;
+}
+
+.fieldHint {
+  color: var(--field-hint-fg);
+  font-size: 12px;
+}
+
+.fieldError {
+  color: var(--field-error-fg);
+  font-size: 12px;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
 }

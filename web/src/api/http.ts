@@ -21,6 +21,12 @@ export interface ApiClientOptions {
   storage?: Storage
 }
 
+// RequestOptions carries what a caller may add to one request. Signal lets
+// a menu cancel a list it no longer shows.
+export interface RequestOptions {
+  signal?: AbortSignal
+}
+
 export function readTokenFromHash(hash: string): string | null {
   const match = /(?:^#|&)t=([^&]+)/.exec(hash)
   if (!match) {
@@ -83,16 +89,16 @@ export class ApiClient {
     this.setToken(token)
   }
 
-  async get<T>(path: string): Promise<T> {
-    return this.send<T>('GET', path)
+  async get<T>(path: string, options: RequestOptions = {}): Promise<T> {
+    return this.send<T>('GET', path, undefined, options)
   }
 
-  async send<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async send<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
     if (this.token === null) {
       throw new HttpError(401, 'unauthorized', 'the tab has no token')
     }
     const headers: Record<string, string> = { Authorization: `Bearer ${this.token}` }
-    const init: RequestInit = { method, headers }
+    const init: RequestInit = { method, headers, signal: options.signal }
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json'
       init.body = JSON.stringify(body)

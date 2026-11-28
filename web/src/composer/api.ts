@@ -77,13 +77,13 @@ export interface ComposerApi {
   sendPrompt(sessionId: string, payload: PromptPayload): Promise<PromptResponse>
   cancel(sessionId: string): Promise<void>
   clearQueue(sessionId: string): Promise<void>
-  listCommands(): Promise<CommandInfo[]>
+  listCommands(signal?: AbortSignal): Promise<CommandInfo[]>
   runCommand(sessionId: string, id: string, args: Record<string, string>): Promise<void>
-  listMcpPrompts(): Promise<McpPromptInfo[]>
+  listMcpPrompts(signal?: AbortSignal): Promise<McpPromptInfo[]>
   runMcpPrompt(sessionId: string, prompt: McpPromptInfo, args: Record<string, string>): Promise<void>
-  listSkills(): Promise<SkillInfo[]>
+  listSkills(signal?: AbortSignal): Promise<SkillInfo[]>
   attachSkill(name: string): Promise<SkillAttachment>
-  completeFiles(query: string): Promise<string[]>
+  completeFiles(query: string, signal?: AbortSignal): Promise<string[]>
   providers(): Promise<ModelChoice[]>
   selectModel(provider: string, model: string): Promise<ModelInfo>
   setReasoning(change: { effort: string } | { think: boolean }): Promise<ModelInfo>
@@ -132,13 +132,17 @@ export function createComposerApi(client: ApiClient): ComposerApi {
     clearQueue: async (sessionId) => {
       await client.send('DELETE', session(sessionId, 'queue'))
     },
-    listCommands: async () =>
-      z.object({ commands: z.array(commandSchema) }).parse(await client.get('/api/commands')).commands,
+    listCommands: async (signal) =>
+      z
+        .object({ commands: z.array(commandSchema) })
+        .parse(await client.get('/api/commands', { signal })).commands,
     runCommand: async (sessionId, id, args) => {
       await client.send('POST', '/api/commands/run', { session_id: sessionId, id, args })
     },
-    listMcpPrompts: async () =>
-      z.object({ prompts: z.array(mcpPromptSchema) }).parse(await client.get('/api/mcp/prompts')).prompts,
+    listMcpPrompts: async (signal) =>
+      z
+        .object({ prompts: z.array(mcpPromptSchema) })
+        .parse(await client.get('/api/mcp/prompts', { signal })).prompts,
     runMcpPrompt: async (sessionId, prompt, args) => {
       await client.send('POST', '/api/mcp/prompts/run', {
         session_id: sessionId,
@@ -147,15 +151,18 @@ export function createComposerApi(client: ApiClient): ComposerApi {
         args,
       })
     },
-    listSkills: async () => z.object({ skills: z.array(skillSchema) }).parse(await client.get('/api/skills')).skills,
+    listSkills: async (signal) =>
+      z
+        .object({ skills: z.array(skillSchema) })
+        .parse(await client.get('/api/skills', { signal })).skills,
     attachSkill: async (name) =>
       z
         .object({ attachment: skillAttachmentSchema })
         .parse(await client.send('POST', `/api/skills/${encodeURIComponent(name)}/attach`)).attachment,
-    completeFiles: async (query) =>
+    completeFiles: async (query, signal) =>
       z
         .object({ files: z.array(z.string()) })
-        .parse(await client.get(`/api/complete/files?q=${encodeURIComponent(query)}`)).files,
+        .parse(await client.get(`/api/complete/files?q=${encodeURIComponent(query)}`, { signal })).files,
     providers: async () =>
       z.object({ choices: z.array(modelChoiceSchema) }).parse(await client.get('/api/providers')).choices,
     selectModel: async (provider, model) =>

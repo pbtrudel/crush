@@ -1,4 +1,5 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { $getRoot } from 'lexical'
 import { Profiler } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -500,5 +501,148 @@ describe('ComposerContainer', () => {
     act(() => editorIn(box()).update(() => $getRoot().selectEnd(), { discrete: true }))
     pressKey(box(), 'ArrowDown')
     expect(readDraft(editorIn(box())).parts).toEqual([])
+  })
+
+  it('attaches a skill chip as Markdown when the prompt is sent', async () => {
+    const { client, store, calls } = setup({
+      'POST /api/skills/go-tests/attach': new Response(
+        JSON.stringify({ attachment: { name: 'go-tests.md', mime_type: 'text/markdown', content: '# Go tests' } }),
+        { status: 200 },
+      ),
+    })
+    const storage = memoryStorage({ 'crush.drafts': JSON.stringify({ s1: [{ kind: 'skill', name: 'go-tests' }, { kind: 'text', text: ' run them' }] }) })
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />)
+    pressKey(screen.getByRole('textbox', { name: 'Message' }), 'Enter')
+    await waitFor(() => expect(calls.some((call) => call.path === '/api/sessions/s1/prompt')).toBe(true))
+    const form = calls.find((call) => call.path === '/api/sessions/s1/prompt')?.body as FormData
+    expect(form.get('prompt')).toBe('run them')
+    expect((form.getAll('attachments')[0] as File).name).toBe('go-tests.md')
+  })
+
+  it('keeps the draft and sends nothing when a skill cannot be attached', async () => {
+    const { client, store, toasts, calls } = setup({
+      'POST /api/skills/go-tests/attach': new Response(
+        JSON.stringify({ code: 'unknown_skill', error: 'no such skill' }),
+        { status: 404 },
+      ),
+    })
+    const storage = memoryStorage({ 'crush.drafts': JSON.stringify({ s1: [{ kind: 'skill', name: 'go-tests' }, { kind: 'text', text: ' run them' }] }) })
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(toasts.get()).toHaveLength(1))
+    expect(toasts.get()[0]).toMatchObject({ tone: 'error', text: 'no such skill' })
+    expect(calls.some((call) => call.path === '/api/sessions/s1/prompt')).toBe(false)
+    expect(box()).toHaveTextContent('run them')
+  })
+
+  const fixCommand = {
+    id: 'user:fix',
+    title: 'user:fix',
+    description: '',
+    kind: 'custom',
+    args: [{ id: 'FILE', title: 'File', description: 'The file to fix', required: true }],
+  }
+  const helloCommand = { id: 'user:hello', title: 'user:hello', description: '', kind: 'custom', args: [] }
+
+  // commandSetup answers the command list the menu reads; the composer
+  // still has to be rendered by the test itself.
+  function commandSetup(commands: object[], extra: Record<string, Response> = {}) {
+    return setup({
+      'GET /api/commands': new Response(JSON.stringify({ commands }), { status: 200 }),
+      ...extra,
+    })
+  }
+
+  it('asks for a command argument over the editor and runs it', async () => {
+    const { client, store, calls } = commandSetup([fixCommand])
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/fix')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(box(), 'Enter')
+    const file = await screen.findByRole('textbox', { name: 'File (required)' })
+    await userEvent.type(file, 'parser.go{Enter}')
+    await waitFor(() => expect(calls.some((call) => call.path === '/api/commands/run')).toBe(true))
+    const call = calls.find((entry) => entry.path === '/api/commands/run')
+    expect(call?.method).toBe('POST')
+    expect(JSON.parse(String(call?.body))).toEqual({
+      session_id: 's1',
+      id: 'user:fix',
+      args: { FILE: 'parser.go' },
+    })
+    await waitFor(() => expect(readDraft(editorIn(box()))).toEqual(emptyDraft))
+    expect(screen.queryByRole('form', { name: 'Arguments for /user:fix' })).toBeNull()
+  })
+
+  it('cancels the argument form on Escape and gives the focus back', async () => {
+    const { client, store, calls } = commandSetup([fixCommand])
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/fix')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(box(), 'Enter')
+    const form = await screen.findByRole('form', { name: 'Arguments for /user:fix' })
+    expect(form).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('form', { name: 'Arguments for /user:fix' })).toBeNull()
+    await waitFor(() => expect(box()).toHaveFocus())
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('/fix'))
+    expect(calls.some((call) => call.path === '/api/commands/run')).toBe(false)
+  })
+
+  it('opens the session a first pick created once the run went through', async () => {
+    const storage = memoryStorage()
+    const { client, store, calls } = commandSetup([helloCommand], {
+      'POST /api/sessions': new Response(JSON.stringify({ id: 's9', title: 'New Session' }), { status: 201 }),
+    })
+    store.set({ selectedSessionId: null })
+    render(<Bound client={client} store={store} storage={storage} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/hello')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    // The ~new draft is really stored before the pick, so the clear below is
+    // the run's doing and not an empty storage that never held it.
+    await waitFor(() => expect(loadDraft(storage, null)).toEqual(textDraft('/hello')))
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s9'))
+    const run = calls.find((call) => call.path === '/api/commands/run')
+    expect(JSON.parse(String(run?.body)).session_id).toBe('s9')
+    await waitFor(() => expect(loadDraft(storage, null)).toEqual(emptyDraft))
+  })
+
+  it('keeps the new-session view and the draft when the first run fails', async () => {
+    const storage = memoryStorage()
+    const { client, store, toasts, calls } = commandSetup([helloCommand], {
+      'POST /api/sessions': new Response(JSON.stringify({ id: 's9', title: 'New Session' }), { status: 201 }),
+      'POST /api/commands/run': new Response(
+        JSON.stringify({ code: 'agent_starting', error: 'Crush is still starting' }),
+        { status: 503 },
+      ),
+    })
+    store.set({ selectedSessionId: null })
+    render(
+      <ToastContext.Provider value={toasts}>
+        <Bound client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/hello')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(toasts.get()).toHaveLength(1))
+    expect(toasts.get()[0]).toMatchObject({ tone: 'error', text: 'Crush is still starting' })
+    expect(store.get().selectedSessionId).toBeNull()
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('/hello'))
+    cleanup()
+    expect(loadDraft(storage, null)).toEqual(textDraft('/hello'))
+    expect(calls.some((call) => call.path === '/api/commands/run')).toBe(true)
   })
 })

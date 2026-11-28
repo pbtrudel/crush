@@ -69,12 +69,14 @@ export function useTriggerMenu(sources: readonly TriggerSource[]) {
           // A menu that closed because its answers left nothing to show is
           // a dismissal too. The trigger, start and query are remembered,
           // so a selection update cannot churn the source; the mode
-          // decides whether a changed query is a retry.
+          // decides whether a changed query is a retry. An empty query
+          // latches nothing: every query starts with it, so it would shut
+          // the token for good.
           if (previous.open && previous.hit !== null) {
             const { trigger, start, query } = previous.hit
             if (event.type === 'failed') {
               dismissed.current = { mode: 'failed', trigger, start, query }
-            } else if (event.type === 'settled') {
+            } else if (event.type === 'settled' && query !== '') {
               dismissed.current = { mode: 'empty', trigger, start, query }
             }
           }

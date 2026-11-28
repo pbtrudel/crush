@@ -8,6 +8,7 @@ interface Call {
   path: string
   method: string
   body: unknown
+  signal: AbortSignal | null | undefined
 }
 
 // fake answers each request from a table keyed by "METHOD path" and
@@ -19,7 +20,7 @@ function fake(answers: Record<string, unknown>) {
     const path = String(input)
     const method = init?.method ?? 'GET'
     const body = init?.body instanceof FormData ? init.body : init?.body ? JSON.parse(String(init.body)) : undefined
-    calls.push({ path, method, body })
+    calls.push({ path, method, body, signal: init?.signal })
     const answer = answers[`${method} ${path}`]
     if (answer instanceof Response) {
       return answer
@@ -57,6 +58,26 @@ describe('createComposerApi', () => {
     expect(await api.listMcpPrompts()).toEqual([])
     expect(await api.completeFiles('pa r')).toEqual(['internal/parser.go'])
     expect((await api.providers())[0].effort_levels).toEqual([])
+  })
+
+  it('passes an abort signal to the request it starts', async () => {
+    const { api, calls } = fake({
+      'GET /api/commands': { commands: [] },
+      'GET /api/skills': { skills: [] },
+      'GET /api/mcp/prompts': { prompts: [] },
+      'GET /api/complete/files?q=': { files: [] },
+    })
+    const controller = new AbortController()
+    await api.listCommands(controller.signal)
+    await api.listSkills(controller.signal)
+    await api.listMcpPrompts(controller.signal)
+    await api.completeFiles('', controller.signal)
+    expect(calls.map((call) => call.signal)).toEqual([
+      controller.signal,
+      controller.signal,
+      controller.signal,
+      controller.signal,
+    ])
   })
 
   it('answers what the action routes return', async () => {

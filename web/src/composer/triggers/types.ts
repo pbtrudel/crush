@@ -40,9 +40,10 @@ export interface TriggerSource {
 }
 
 // PickEditor is what a pick handler may do to the draft: swap the typed
-// trigger for a chip, or remove it.
+// trigger for a chip, or remove it. It answers false when the span the menu
+// saw is gone, so a pick that ran after an edit leaves the draft alone.
 export interface PickEditor {
-  replace(part: DraftPart | null): void
+  replace(part: DraftPart | null): boolean
 }
 
 // optionId names one menu option, for the textbox's

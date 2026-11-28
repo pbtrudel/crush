@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { ApiClient } from '../api/http'
 import { errorText, useToasts } from '../app/toasts'
 import type { AppState, AppStore } from '../store/app'
 import { useStore, type Store } from '../store/store'
+import ArgsForm from './ArgsForm'
 import { createComposerApi } from './api'
 import Composer, { type Submission } from './Composer'
-import { draftMentions, draftText } from './draft'
+import { draftMentions, draftSkills, draftText } from './draft'
 import { pruneDrafts } from './drafts'
+import { handlePick, skillFiles, type ArgsRequest } from './picks'
 import { createRecallSelector } from './recall'
+import { commandSource, mcpPromptSource, skillSource } from './sources/slash'
+import type { ComposerPick, PickEditor } from './triggers/types'
 
 export interface ComposerContainerProps {
   sessionId: string | null
@@ -39,15 +43,15 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
   const history = useStore(store, (state) =>
     selectHistory(sessionId === null ? undefined : state.sessionData[sessionId]?.messages),
   )
-  // created is the session a first send had to make. A retry after a
-  // refused prompt sends to that same session instead of leaving an empty
-  // one behind for every attempt; a success clears it.
+  // created is the session a first send or run had to make. A retry after
+  // a refusal writes into that same session instead of leaving an empty one
+  // behind for every attempt; a success clears it.
   const created = useRef<string | null>(null)
   // createdListed says the created session reached the session list, so a
   // later absence means it was deleted rather than not announced yet.
   const createdListed = useRef(false)
-  // view follows the selection; the success below compares against it, so a
-  // send made from the new-session view never opens its session while the
+  // view follows the selection; a success compares against it, so a send or
+  // run made from the new-session view never opens its session while the
   // person is reading another one.
   const view = useRef(sessionId)
   view.current = sessionId
@@ -91,8 +95,10 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
     pruneDrafts(storage, live)
   }, [sessions, sessionId, storage])
 
-  // ensureSession answers the open session, creating one when none is.
-  const ensureSession = useCallback(async () => {
+  // ensureOpenSession answers the open session, creating one when none is.
+  // It never opens what it created: the caller opens the session through
+  // opened once its send or run went through.
+  const ensureOpenSession = useCallback(async () => {
     if (sessionId !== null) {
       return sessionId
     }
@@ -106,29 +112,65 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
     return created.current
   }, [api, sessionId, store])
 
+  // openedAfterSuccess runs a send or a run that went through. A session
+  // the new-session view had to create opens only now, and only while that
+  // view is still the one on screen; the draft cleared is the one that was
+  // delivered (the composer's own success does that for a prompt, the
+  // pick's trigger removal for a run), never text typed in flight.
+  const openedAfterSuccess = useCallback(
+    (id: string) => {
+      created.current = null
+      createdListed.current = false
+      if (sessionId === null && view.current === null) {
+        store.selectSession(id)
+      }
+    },
+    [sessionId, store],
+  )
+
   const onSubmit = useCallback(
     async ({ draft, files }: Submission) => {
       try {
-        const id = await ensureSession()
+        const id = await ensureOpenSession()
+        // A skill travels as the Markdown file the agent reads. A failed
+        // attach fails the send: the draft, chips and all stay where they
+        // are, and the toast names the reason.
+        const skills = await skillFiles(api, draftSkills(draft))
         await api.sendPrompt(id, {
           text: draftText(draft),
-          files,
+          files: [...files, ...skills],
           mentions: draftMentions(draft),
         })
-        created.current = null
-        createdListed.current = false
-        if (sessionId === null && view.current === null) {
-          // The session opens only now, after the send went through, and
-          // only while the new-session view is still the one on screen.
-          store.selectSession(id)
-        }
+        openedAfterSuccess(id)
         return true
       } catch (cause) {
         toasts.push('error', errorText(cause))
         return false
       }
     },
-    [api, ensureSession, sessionId, store, toasts],
+    [api, ensureOpenSession, openedAfterSuccess, toasts],
+  )
+
+  const sources = useMemo(
+    () => [commandSource(api), skillSource(api), mcpPromptSource(api)],
+    [api],
+  )
+  const [argsRequest, setArgsRequest] = useState<ArgsRequest | null>(null)
+  const closeArgs = useCallback(() => setArgsRequest(null), [])
+
+  // onPick does what a / or @ menu entry asks for. A run that needs a
+  // session starts in the one created for it, but the tab opens it only
+  // after the run succeeded.
+  const onPick = useCallback(
+    (pick: ComposerPick, editor: PickEditor) =>
+      handlePick(pick, editor, {
+        api,
+        ensureSession: ensureOpenSession,
+        toasts,
+        askArgs: setArgsRequest,
+        opened: openedAfterSuccess,
+      }),
+    [api, ensureOpenSession, openedAfterSuccess, toasts],
   )
 
   const onStop = useCallback(() => {
@@ -151,9 +193,12 @@ export default function ComposerContainer({ sessionId, client, store, storage }:
       agentReady={agentReady}
       storage={storage}
       history={history}
+      sources={sources}
+      onPick={onPick}
       onSubmit={onSubmit}
       onStop={onStop}
       onClearQueue={onClearQueue}
+      above={argsRequest !== null ? <ArgsForm request={argsRequest} onDone={closeArgs} /> : null}
     />
   )
 }

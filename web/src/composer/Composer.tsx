@@ -121,7 +121,19 @@ export default function Composer({
         return
       }
       onPickRef.current?.(item.pick, {
-        replace: (part) => editor.update(() => void $replaceTrigger(hit, part), { discrete: true }),
+        replace: (part) => {
+          // Lexical's update answers nothing, so the span guard's answer is
+          // carried out of the update by hand: a pick handler that awaits
+          // needs to know whether its trigger is still there.
+          let replaced = false
+          editor.update(
+            () => {
+              replaced = $replaceTrigger(hit, part)
+            },
+            { discrete: true },
+          )
+          return replaced
+        },
       })
     },
     [editor, close, stateRef],
@@ -160,6 +172,20 @@ export default function Composer({
     recall.reset()
     editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined)
   }, [editor, recall, sessionId])
+
+  // A card that closes (the argument form's Run, Cancel or Escape) gives
+  // the focus back to the editor: the pick started there, and the caret
+  // must not fall to the page. The root takes the DOM focus first, then
+  // Lexical restores the selection it held while the card was open.
+  const cardOpenNow = above != null
+  const cardOpen = useRef(cardOpenNow)
+  useEffect(() => {
+    if (cardOpen.current && !cardOpenNow) {
+      editor.getRootElement()?.focus()
+      editor.focus()
+    }
+    cardOpen.current = cardOpenNow
+  }, [cardOpenNow, editor])
 
   // The undo history, the trigger listener and the menu keys are one lazy
   // chunk. Each effect run owns its import, so StrictMode's first run,

@@ -1064,4 +1064,59 @@ describe('Composer', () => {
     expect(within(files).getByRole('option', { name: 'parser.go, internal' })).toBeVisible()
   })
 
+  it('searches again after a bare trigger came back empty', async () => {
+    const fetches: string[] = []
+    const source = {
+      name: 'commands',
+      title: 'Commands',
+      trigger: '/' as const,
+      fetch: async (query: string) => {
+        fetches.push(query)
+        return query === 'co'
+          ? [
+              {
+                id: 'command:compile',
+                label: '/compile',
+                detail: '',
+                pick: { kind: 'action' as const, action: 'note' as const },
+              },
+            ]
+          : []
+      },
+    }
+    render(<Composer {...props({ sources: [source] })} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/')
+    await waitFor(() => expect(fetches).toEqual(['']))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(screen.queryByRole('listbox')).toBeNull()
+    // The empty answer latched nothing: the next character is a new search,
+    // not an extension of the empty one.
+    typeText(box(), 'co')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    expect(within(list).getByRole('option', { name: '/compile' })).toBeVisible()
+    expect(fetches).toEqual(['', 'co'])
+  })
+
+  it('tells a pick whether its trigger was still there', async () => {
+    let replaced: boolean | null = null
+    render(
+      <Composer
+        {...props({
+          sources: [noteSource],
+          onPick: (_pick, editor) => {
+            act(() => writeDraft(editorIn(box()), textDraft('gone')))
+            replaced = editor.replace({ kind: 'command', id: 'note', label: '/note' })
+          },
+        })}
+      />,
+    )
+    await openMenu('/no')
+    pressKey(box(), 'Enter')
+    await act(async () => undefined)
+    expect(replaced).toBe(false)
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('gone'))
+  })
 })
