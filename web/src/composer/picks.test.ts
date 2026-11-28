@@ -9,6 +9,7 @@ function deps(api: Partial<ComposerApi>, askArgs = vi.fn(), pending = () => fals
   const runStarted = vi.fn()
   const runSettled = vi.fn()
   const toasts = createToasts()
+  const runAction = vi.fn()
   const pick: PickDeps = {
     api: api as ComposerApi,
     ensureSession: async () => 's1',
@@ -18,8 +19,9 @@ function deps(api: Partial<ComposerApi>, askArgs = vi.fn(), pending = () => fals
     runPending: pending,
     runStarted,
     runSettled,
+    runAction,
   }
-  return { ...pick, toasts, opened, runStarted, runSettled }
+  return { ...pick, toasts, opened, runStarted, runSettled, runAction }
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -173,6 +175,17 @@ describe('handlePick', () => {
     const chip = editor(false)
     handlePick({ kind: 'skill', name: 'go-tests' }, chip, deps({}))
     expect(chip.replace).toHaveBeenCalledWith({ kind: 'skill', name: 'go-tests' })
+  })
+
+  it('puts a text-taking action in a leading chip and runs the others at once', () => {
+    const runAction = vi.fn()
+    const editor = { replace: vi.fn() }
+    const d = { ...deps({}), runAction }
+    handlePick({ kind: 'action', action: 'note' }, editor, d)
+    expect(editor.replace).toHaveBeenLastCalledWith({ kind: 'command', id: 'note', label: '/note' })
+    handlePick({ kind: 'action', action: 'export' }, editor, d)
+    expect(editor.replace).toHaveBeenLastCalledWith(null)
+    expect(runAction).toHaveBeenCalledWith('export', '')
   })
 
   it('creates the session only after the run succeeds', async () => {

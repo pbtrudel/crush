@@ -14,7 +14,7 @@ import {
 } from 'react'
 
 import type { SessionStatus } from '../api/wire'
-import { draftText, emptyDraft, isDraftEmpty, type Draft } from './draft'
+import { draftText, emptyDraft, isDraftEmpty, leadingCommand, type Draft } from './draft'
 import { loadDraft, saveDraft } from './drafts'
 import { ContentEditable } from './editor/ContentEditable'
 import editorStyles from './editor/Editor.module.css'
@@ -78,14 +78,16 @@ export interface ComposerProps {
   above?: ReactNode
 }
 
-// canSend says whether a draft has something to send. The gateway refuses
-// a prompt with no text, so a draft of blanks, or only a skill chip, waits.
+// canSend says whether a draft has something to send: text, or a leading
+// command chip (a lone /goal asks for the goal's status). The gateway
+// refuses a prompt with no text, so a draft of blanks or a lone skill
+// waits.
 function canSend(draft: Draft): boolean {
-  return !isDraftEmpty(draft) && draftText(draft) !== ''
+  return leadingCommand(draft) !== null || (!isDraftEmpty(draft) && draftText(draft) !== '')
 }
 
-// isRunPick says a pick starts a turn (or would, once Task 12 adds the
-// actions) rather than editing the draft in place. A run keeps its typed
+// isRunPick says a pick starts a turn (a command, an MCP prompt or a Crush
+// action) rather than editing the draft in place. A run keeps its typed
 // trigger until it succeeds, so its token stays shut.
 function isRunPick(pick: ComposerPick): boolean {
   return pick.kind === 'command' || pick.kind === 'mcp' || pick.kind === 'action'

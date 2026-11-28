@@ -219,3 +219,42 @@
   gap: 8px;
   justify-content: flex-end;
 }
+
+/* The side answer is a card above the editor like the argument form: it
+ * inherits the panel's opaque surface and ink, and the Markdown inside
+ * inherits both as well. */
+.answerHead {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.answerQuestion {
+  margin: 0;
+  font-weight: 600;
+}
+
+.answer {
+  max-height: 30vh;
+  overflow-y: auto;
+}
+
+/* The goal strip is one row over the editor. Its surface is the queue's
+ * opaque layer-2 token, so the log below can never read through it, and
+ * its ink is the queue's pinned secondary label. */
+.goal {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 6px 10px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--queue-fg);
+  font-size: 12px;
+}
+
+.goalText {
+  flex: 1;
+  margin: 0;
+}

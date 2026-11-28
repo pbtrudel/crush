@@ -195,3 +195,37 @@ describe('argument form colours', () => {
     expect(contrast(darkInk, darkSurface)).toBeGreaterThanOrEqual(4.5)
   })
 })
+
+describe('composer card colours', () => {
+  // The side answer sits on the same opaque panel as the argument form;
+  // its question, its Close button and its Markdown inherit the panel ink.
+  // The goal strip is the queue's surface and ink, one row high.
+  const local = vars(composerCss, 'light')
+  const localDark = new Map([...local, ...vars(composerCss, 'dark')])
+  const sheet = new Map([...light, ...local])
+  const sheetDark = new Map([...dark, ...localDark])
+  const pairs: [string, string][] = [
+    ['field-fg', 'card-above'],
+    ['queue-fg', 'var(--dsw-alias-bg-layer-2)'],
+  ]
+
+  it('keeps the side answer and the goal strip at 4.5:1 in the light theme', () => {
+    expect(below(sheet, local, pairs)).toEqual([])
+  })
+
+  it('keeps them at 4.5:1 in the dark theme', () => {
+    expect(below(sheetDark, localDark, pairs)).toEqual([])
+  })
+
+  // Both cards sit over the editor and the log, so neither may show them
+  // through. The goal strip's surface is the opaque layer-2 token; a
+  // translucent token would let the text below change its contrast.
+  it('pins both cards to opaque surfaces', () => {
+    expect(local.get('card-above')).toBe('var(--dsw-alias-bg-layer-1)')
+    expect(localDark.get('card-above')).toBe('var(--dsw-alias-bg-layer-1)')
+    const sheetText = composerCss.replace(/\/\*[\s\S]*?\*\//g, '')
+    const goal = /\.goal\s*\{([^}]*)\}/.exec(sheetText)
+    expect(goal?.[1]).toContain('background: var(--dsw-alias-bg-layer-2)')
+    expect(sheetText).not.toMatch(/rgba?\(/)
+  })
+})

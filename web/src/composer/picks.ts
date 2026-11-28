@@ -1,6 +1,7 @@
 import { errorText, type Toasts } from '../app/toasts'
+import { actionSpecs } from './actions'
 import type { CommandArgument, ComposerApi } from './api'
-import type { ComposerPick, PickEditor } from './triggers/types'
+import type { ActionId, ComposerPick, PickEditor } from './triggers/types'
 
 // ArgsRequest asks the argument form for a command's values, and runs it
 // with them.
@@ -30,6 +31,8 @@ export interface PickDeps {
   // composer can refuse a prompt and close the menu while it is in flight.
   runStarted(): void
   runSettled(): void
+  // runAction runs a Crush action that takes no text, on the pick.
+  runAction(id: ActionId, text: string): void
 }
 
 // runOrAsk runs a command at once, or asks for its arguments first. A
@@ -104,9 +107,22 @@ export function handlePick(pick: ComposerPick, editor: PickEditor, deps: PickDep
         (sessionId, values) => deps.api.runMcpPrompt(sessionId, pick.prompt, values),
       )
       return
-    case 'action':
-      // The Crush actions arrive with their source in Task 12.
+    case 'action': {
+      // A text-taking action leaves a leading chip; Enter dispatches the
+      // text after it. The others run on the pick, with nothing to type.
+      const spec = actionSpecs.find((entry) => entry.id === pick.action)
+      if (spec === undefined) {
+        editor.replace(null)
+        return
+      }
+      if (spec.takesText) {
+        editor.replace({ kind: 'command', id: spec.id, label: spec.label })
+        return
+      }
+      editor.replace(null)
+      deps.runAction(spec.id, '')
       return
+    }
   }
 }
 

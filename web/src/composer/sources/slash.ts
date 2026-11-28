@@ -139,7 +139,7 @@ export function skillSource(api: ComposerApi): TriggerSource {
     trigger: '/',
     fetch: async (query, signal) =>
       (await list(signal))
-        .filter((skill) => !skill.disabled && matches(query, skill.name, skill.description))
+        .filter((skill) => !skill.disabled && matches(query, skill.name))
         .slice(0, maxMenuItems)
         .map(
           (skill): MenuItem => ({
@@ -162,7 +162,7 @@ export function mcpPromptSource(api: ComposerApi): TriggerSource {
     trigger: '/',
     fetch: async (query, signal) =>
       (await list(signal))
-        .filter((prompt) => matches(query, prompt.client_id, prompt.prompt_id, prompt.title))
+        .filter((prompt) => matches(query, prompt.client_id, prompt.prompt_id))
         .slice(0, maxMenuItems)
         .map(
           (prompt): MenuItem => ({
