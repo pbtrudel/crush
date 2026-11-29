@@ -110,3 +110,37 @@ test('the composer has no serious accessibility violations, model picker open', 
   expect(await seriousViolations(page)).toEqual([])
   expect(violations, 'the model picker broke the content security policy').toEqual([])
 })
+
+// darkTheme switches through the banner's own control, so the scan runs on
+// the tokens the app paints, with no rule exclusions.
+async function darkTheme(page: Page) {
+  await page.getByRole('combobox', { name: 'Theme' }).selectOption('dark')
+  await expect(page.locator('html')).toHaveAttribute('data-ds-theme', 'dark')
+}
+
+test('the composer menu has no serious violations in the dark theme', async ({ page, composerApp }) => {
+  const violations = await watchCsp(page)
+  await openComposer(page, composerApp.launchUrl)
+  await darkTheme(page)
+  await page.getByRole('textbox', { name: 'Message' }).click()
+  await page.keyboard.type('/')
+  const menu = page.getByRole('listbox', { name: 'Commands' })
+  await expect(menu).toBeVisible()
+  await expect(menu.getByRole('option').first()).toBeVisible()
+  await page.getByRole('button', { name: /^Model:/ }).focus()
+
+  expect(await seriousViolations(page)).toEqual([])
+  expect(violations, 'the dark composer menu broke the content security policy').toEqual([])
+})
+
+test('the model picker has no serious violations in the dark theme', async ({ page, composerApp }) => {
+  const violations = await watchCsp(page)
+  await openComposer(page, composerApp.launchUrl)
+  await darkTheme(page)
+  await page.getByRole('button', { name: /^Model:/ }).click()
+  const panel = page.getByRole('dialog', { name: 'Model' })
+  await expect(panel.getByRole('radio', { name: 'Model One' })).toBeVisible()
+
+  expect(await seriousViolations(page)).toEqual([])
+  expect(violations, 'the dark model picker broke the content security policy').toEqual([])
+})

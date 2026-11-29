@@ -112,6 +112,30 @@ test('sends a prompt, follows the reply and announces its end', async ({ page, c
   await expect(replyStatus(page)).toHaveText('Reply finished.')
 })
 
+// Shift+Enter is a line break, not a send. The second Enter sends the whole
+// two-line prompt once, so a request count of one proves the first key did
+// not send.
+test('inserts a newline with Shift+Enter instead of sending', async ({ page, composerApp }) => {
+  const prompts: string[] = []
+  page.on('request', (request) => {
+    if (request.url().endsWith('/prompt')) {
+      prompts.push(request.postData() ?? '')
+    }
+  })
+  await page.goto(composerApp.launchUrl)
+  await openSession(page, 'Compose a prompt')
+  await editor(page).click()
+  await page.keyboard.type('first line')
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.type('second line')
+  await expect(editor(page).locator('br')).toHaveCount(1)
+  expect(await editor(page).innerText()).toContain('first line\nsecond line')
+  expect(prompts, 'Shift+Enter sent the prompt').toEqual([])
+
+  await page.keyboard.press('Enter')
+  await expect.poll(() => prompts.length).toBe(1)
+})
+
 test('keeps a draft per session across a switch and a reload', async ({ page, composerApp }) => {
   await page.goto(composerApp.launchUrl)
   await openSession(page, 'Compose a prompt')
@@ -165,6 +189,37 @@ test('runs /note from a leading chip and toasts it', async ({ page, composerApp 
   await page.keyboard.press('Enter')
   await expect(toasts(page).getByText('Note added.')).toBeVisible()
   await expect(editor(page)).toHaveText('')
+})
+
+// /compact and /export run without the agent. Each toast is read by its
+// presence; the export toast names the file it wrote, so it must carry the
+// Markdown extension.
+test('compacts the session and exports it to a Markdown file', async ({ page, composerApp }) => {
+  await page.goto(composerApp.launchUrl)
+  await openSession(page, 'Compose a prompt')
+  await type(page, '/compact')
+  await expect(commands(page).getByRole('option', { name: /^\/compact,/ })).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(toasts(page).getByText('Compacting the session.')).toBeVisible()
+
+  await type(page, '/export')
+  await expect(commands(page).getByRole('option', { name: /^\/export,/ })).toBeVisible()
+  await page.keyboard.press('Enter')
+  const exported = toasts(page).getByText(/^Exported to /)
+  await expect(exported).toBeVisible()
+  await expect(exported).toContainText('.md')
+})
+
+// The whole / menu names its groups. Skills is its own group, seeded with
+// the go-tests skill the composer e2e uses.
+test('lists the Skills group with go-tests in the slash menu', async ({ page, composerApp }) => {
+  await page.goto(composerApp.launchUrl)
+  await openSession(page, 'Compose a prompt')
+  await type(page, '/')
+  const skills = commands(page).getByRole('group', { name: 'Skills' })
+  await expect(skills).toBeVisible()
+  await expect(skills.getByRole('option', { name: /^\/go-tests,/ })).toBeVisible()
+  await expect(skills.getByRole('option', { name: /Run the Go tests/ })).toBeVisible()
 })
 
 // The menu's listbox is in the tab order for Axe's
@@ -245,6 +300,20 @@ const onePixelPng = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
   'base64',
 )
+
+// The client refuses a file over the 5 MiB per-file cap before any request:
+// an info toast names it and nothing reaches the rail.
+test('refuses a file over the 5 MiB cap and keeps the rail empty', async ({ page, composerApp }) => {
+  await page.goto(composerApp.launchUrl)
+  await openSession(page, 'Compose a prompt')
+  await page.getByLabel('Attach files').setInputFiles({
+    name: 'huge.bin',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.alloc(6 * 1024 * 1024),
+  })
+  await expect(toasts(page).getByText('huge.bin is over the 5 MB file limit.')).toBeVisible()
+  await expect(page.getByRole('list', { name: 'Attachments' })).toHaveCount(0)
+})
 
 test('shows an image thumbnail from a blob URL and removes it', async ({ page, composerApp }) => {
   await page.goto(composerApp.launchUrl)
