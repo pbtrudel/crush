@@ -894,6 +894,31 @@ describe('ConversationContainer', () => {
     await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
   })
 
+  // A failure that lands after the tab moved on is a notice for the toaster,
+  // not the error slot, so the hold has to hear about it on its own: the
+  // session's guard lets go at once instead of waiting the fallback out.
+  it('lets a held retry go when the failed session is off screen', async () => {
+    const { store, sendForm } = retrySetup({ messages: canceledTurn(), error: false })
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByRole('form', { name: 'Composer' })).toHaveAttribute('aria-busy', 'true'))
+    act(() => store.set({ sessions: [...store.get().sessions, row({ id: 's2', title: 'Tests', updated_at: 5 })] }))
+    act(() => store.selectSession('s2'))
+    act(() => {
+      store.applyFrame({
+        seq: 11,
+        type: 'web_error',
+        payload: { session_id: 's1', code: 'prompt_failed', error: 'The prompt could not run.' },
+      })
+    })
+    act(() => store.selectSession('s1'))
+    // The 202's hold is gone already, so the row's Retry sends a second time
+    // rather than being refused by the held session.
+    await waitFor(() => expect(screen.getByRole('form', { name: 'Composer' })).toHaveAttribute('aria-busy', 'false'))
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
+  })
+
   it('lets a held retry go after the fallback timeout', () => {
     vi.useFakeTimers()
     try {

@@ -3,12 +3,14 @@ import { describe, expect, it } from 'vitest'
 import { bootstrapSchema, type Bootstrap, type ParsedFrame } from '../api/wire'
 import { memoryStorage } from '../app/storage'
 import {
+  backgroundErrorCodes,
   connectionNotice,
   createAppStore,
   emptySessionData,
   isUnread,
   isUnreadRow,
   maxKnownChildren,
+  maxNotices,
   maxSubscriptions,
   reduceBootstrap,
   reduceFrame,
@@ -89,7 +91,8 @@ describe('reduceBootstrap', () => {
 
   it('clears the last web_error', () => {
     const store = createAppStore(memoryStorage())
-    store.applyFrame(frame('web_error', { session_id: '', code: 'gateway', error: 'the gateway is busy' }, 7))
+    store.set({ selectedSessionId: 's1' })
+    store.applyFrame(frame('web_error', { session_id: 's1', code: 'gateway', error: 'the gateway is busy' }, 7))
     expect(store.get().error).not.toBeNull()
     // A bootstrap is the gateway saying it is alive now: an error from the
     // previous connection must not outlive it.
@@ -637,7 +640,8 @@ describe('the connection notice', () => {
 describe('AppStore.dismissError', () => {
   it('clears the last web_error', () => {
     const store = createAppStore(memoryStorage())
-    store.applyFrame(frame('web_error', { session_id: '', code: 'gateway', error: 'the gateway is busy' }, 7))
+    store.set({ selectedSessionId: 's1' })
+    store.applyFrame(frame('web_error', { session_id: 's1', code: 'agent_busy', error: 'busy' }, 7))
     expect(store.get().error).not.toBeNull()
     store.dismissError()
     expect(store.get().error).toBeNull()
@@ -669,19 +673,22 @@ describe('wantedSubscriptions', () => {
 })
 
 describe('web_error frames', () => {
-  it('keeps a global error whichever session is selected', () => {
+  it('keeps a global error as a notice whichever session is selected', () => {
     const start = reduceBootstrap(createAppStore(memoryStorage()).get(), bootstrap)
     const next = reduceFrame(start, frame('web_error', { session_id: '', code: 'gateway', error: 'the gateway is busy' }, 7))
-    expect(next.error?.error).toBe('the gateway is busy')
-    // It belongs to the whole tab, so it is never a session row's error.
+    expect(next.notices.map((notice) => notice.error.error)).toEqual(['the gateway is busy'])
+    // It belongs to the whole tab, so it is never the slot a session row's
+    // error comes from.
+    expect(next.error).toBeNull()
     expect(visibleSessionError({ ...next, selectedSessionId: 's2' })).toBeNull()
   })
 
   it('shows a session error only while that session is selected', () => {
     const start = reduceBootstrap(createAppStore(memoryStorage()).get(), bootstrap)
-    const next = reduceFrame(start, frame('web_error', { session_id: 's2', code: 'agent_busy', error: 'busy' }, 7))
-    expect(visibleSessionError(next)).toBeNull()
-    expect(visibleSessionError({ ...next, selectedSessionId: 's2' })?.error).toBe('busy')
+    const shown = { ...start, selectedSessionId: 's2' }
+    const next = reduceFrame(shown, frame('web_error', { session_id: 's2', code: 'agent_busy', error: 'busy' }, 7))
+    expect(visibleSessionError(next)?.error).toBe('busy')
+    expect(visibleSessionError({ ...next, selectedSessionId: 's1' })).toBeNull()
   })
 
   it('has no session error to show before one arrives', () => {
@@ -710,7 +717,7 @@ describe('web_error frames', () => {
     store.applyBootstrap(bootstrap)
     store.applyFrame(frame('web_error', { session_id: '', code: 'gateway', error: 'the gateway is busy' }, 7))
     store.selectSession('s2')
-    expect(store.get().error?.error).toBe('the gateway is busy')
+    expect(store.get().notices.map((notice) => notice.error.error)).toEqual(['the gateway is busy'])
   })
 
   it('drops a per-session error when a bootstrap moves the selection', () => {
@@ -1276,5 +1283,76 @@ describe('composer state', () => {
     store.applyBootstrap(bootstrap)
     store.applyModel({ ...bootstrap.model, id: 'm2', name: 'Model Two' })
     expect(store.get().bootstrap?.model.name).toBe('Model Two')
+  })
+})
+
+describe('error notices', () => {
+  function twoSessions() {
+    const store = createAppStore(memoryStorage())
+    store.set({
+      sessions: [
+        { id: 's1', parent_session_id: '', title: 'Parser refactor', message_count: 2, updated_at: 20, status: 'idle' },
+        { id: 's2', parent_session_id: '', title: 'Tests', message_count: 0, updated_at: 10, status: 'idle' },
+      ],
+      selectedSessionId: 's1',
+    })
+    return store
+  }
+  const own = { session_id: 's1', code: 'prompt_failed', error: 'The prompt could not run.' }
+
+  it("keeps the selected session's error when a background one lands", () => {
+    const store = twoSessions()
+    store.applyFrame(frame('web_error', own))
+    store.applyFrame(frame('web_error', { session_id: 's2', code: 'prompt_failed', error: 'The prompt could not run.' }, 2))
+    expect(store.get().error).toEqual(own)
+    expect(store.takeNotices('error').map((notice) => notice.error.session_id)).toEqual(['s2'])
+    expect(store.get().notices).toEqual([])
+  })
+
+  it('keeps it when a global one lands', () => {
+    const store = twoSessions()
+    store.applyFrame(frame('web_error', own))
+    store.applyFrame(frame('web_error', { session_id: '', code: 'mcp_auth_failed', error: 'The MCP server could not be authorised.' }, 2))
+    expect(store.get().error).toEqual(own)
+    expect(store.takeNotices('error')).toHaveLength(1)
+  })
+
+  it('drops a refusal for a session the tab is not showing', () => {
+    const store = twoSessions()
+    store.applyFrame(frame('web_error', own))
+    store.applyFrame(frame('web_error', { session_id: 's2', code: 'unknown_session', error: 'no such session' }, 2))
+    expect(store.get().error).toEqual(own)
+    expect(store.get().notices).toEqual([])
+  })
+
+  it('keeps the newest notices only', () => {
+    const store = twoSessions()
+    for (let index = 0; index < maxNotices + 3; index += 1) {
+      store.applyFrame(frame('web_error', { session_id: '', code: 'x', error: `e${index}` }, index + 1))
+    }
+    const notices = store.takeNotices('error')
+    expect(notices).toHaveLength(maxNotices)
+    expect(notices[0].error.error).toBe('e3')
+  })
+
+  it('keeps the queued notices across a bootstrap', () => {
+    const store = twoSessions()
+    store.applyFrame(frame('web_error', { session_id: 's2', code: 'prompt_failed', error: 'The prompt could not run.' }, 2))
+    store.applyBootstrap(bootstrap)
+    expect(store.takeNotices('error').map((notice) => notice.error.session_id)).toEqual(['s2'])
+  })
+
+  it('treats a compaction that found the agent starting as background news', () => {
+    expect(backgroundErrorCodes.has('summarize_starting')).toBe(true)
+  })
+
+  it('writes nothing when there is nothing to take', () => {
+    const store = twoSessions()
+    let calls = 0
+    store.subscribe(() => {
+      calls += 1
+    })
+    expect(store.takeNotices('error')).toEqual([])
+    expect(calls).toBe(0)
   })
 })

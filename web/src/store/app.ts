@@ -81,10 +81,18 @@ export interface AppState {
   // the child's last turn is still being written.
   childStatuses: Record<string, SessionStatus>
   lastSeen: Record<string, number>
-  // error is the last web_error frame the gateway sent. The frame is global,
-  // so session_id names the session it concerns and an empty one concerns
-  // the whole tab.
+  // error is the failure the session on screen shows as its end-of-log row,
+  // or a watched subagent's, which its agent row names. A global failure and
+  // a failure of another top-level session are notices instead, so neither
+  // can take the slot the open session's row reads.
   error: WebError | null
+  // notices are the announcements waiting for the toaster, oldest first.
+  notices: Notice[]
+  // failures counts the web_error frames each session has drawn. A
+  // background failure is drained by the toaster as a notice, so a reader
+  // that needs to know one landed (the retry's hold) cannot look at the
+  // error slot; a counter it can compare before and after is what says so.
+  failures: Record<string, number>
   // gatewayClosing records the gateway_closing frame: Crush is shutting down
   // and no reconnect can succeed until the terminal hands out a new link.
   gatewayClosing: boolean
@@ -114,6 +122,36 @@ export const emptySessionData: SessionData = {
 // unknownSessionCode is the gateway's answer to a subscribe for a session it
 // does not have (internal/web/stream.go handleSubscribe).
 export const unknownSessionCode = 'unknown_session'
+
+// Notice is something the tab announces once and forgets: a toast's
+// content waiting for the toaster. Errors that are not the session on
+// screen's are notices, so they never take the slot its inline row reads.
+export type Notice = { kind: 'error'; error: WebError }
+
+// maxNotices bounds the queue: a burst keeps its newest entries.
+export const maxNotices = 16
+
+// backgroundErrorCodes are the failures raised for a top-level session
+// the tab is not showing that become toasts naming the session: a prompt
+// that never ran, an agent that was still starting, and a compaction that
+// failed or found the agent starting. A subscribe refusal is the stream's
+// own concern and is dropped.
+export const backgroundErrorCodes: ReadonlySet<string> = new Set([
+  'prompt_failed',
+  'agent_starting',
+  'summarize_failed',
+  'summarize_starting',
+])
+
+// pushNotice appends one notice, keeping the newest maxNotices.
+function pushNotice(notices: Notice[], notice: Notice): Notice[] {
+  return [...notices, notice].slice(-maxNotices)
+}
+
+// countFailure records that the gateway raised an error for a session.
+function countFailure(failures: Record<string, number>, sessionID: string): Record<string, number> {
+  return { ...failures, [sessionID]: (failures[sessionID] ?? 0) + 1 }
+}
 
 // noMessages is the one empty list, so an empty page keeps its identity.
 const noMessages: WireMessage[] = []
@@ -152,6 +190,8 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
     childStatuses: {},
     lastSeen: readSeen(storage),
     error: null,
+    notices: [],
+    failures: {},
     gatewayClosing: false,
     permissionMode: 'normal',
     inputMode: 'code',
@@ -183,6 +223,18 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
     applyModel: (info: ModelInfo) =>
       store.set((state) => (state.bootstrap === null ? {} : { bootstrap: { ...state.bootstrap, model: info } })),
     dismissError: () => store.set({ error: null }),
+    // takeNotices hands over the notices of one kind and forgets them. It
+    // writes nothing when there are none, so a listener that calls it
+    // from inside a store update cannot loop.
+    takeNotices: <K extends Notice['kind']>(kind: K): Extract<Notice, { kind: K }>[] => {
+      const all = store.get().notices
+      const taken = all.filter((notice): notice is Extract<Notice, { kind: K }> => notice.kind === kind)
+      if (taken.length === 0) {
+        return []
+      }
+      store.set({ notices: all.filter((notice) => notice.kind !== kind) })
+      return taken
+    },
     selectSession: (sessionID: string) => {
       const before = store.get().lastSeen
       store.set((state) => ({
@@ -288,6 +340,7 @@ export interface AppStore {
   releaseSession(sessionID: string): void
   forgetSession(sessionID: string): void
   dismissError(): void
+  takeNotices<K extends Notice['kind']>(kind: K): Extract<Notice, { kind: K }>[]
   beginOlderPage(sessionID: string): OlderPageTicket | null
   applyOlderPage(ticket: OlderPageTicket, page: MessagesPage): void
   failOlderPage(ticket: OlderPageTicket, error: string): void
@@ -501,8 +554,21 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
     }
     case 'web_error': {
       const error = frame.payload as WebError
+      if (error.session_id === '') {
+        return { ...state, notices: pushNotice(state.notices, { kind: 'error', error }) }
+      }
+      const failures = countFailure(state.failures, error.session_id)
+      // A subagent's id joins its parent message and call ids with "$$".
+      const child = state.watchedChildren.includes(error.session_id) || error.session_id.includes('$')
+      if (!child && error.session_id !== state.selectedSessionId) {
+        // A top-level session the tab is not showing: its failure is a
+        // toast or nothing, never the slot the session on screen owns.
+        return backgroundErrorCodes.has(error.code)
+          ? { ...state, failures, notices: pushNotice(state.notices, { kind: 'error', error }) }
+          : state
+      }
       if (error.code !== unknownSessionCode || !state.watchedChildren.includes(error.session_id)) {
-        return { ...state, error }
+        return { ...state, error, failures }
       }
       // The gateway does not have the child's session (yet). The watch has to
       // go, or the later frame that announces the child could never take it
@@ -514,6 +580,7 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
       return {
         ...state,
         error,
+        failures,
         sessionData,
         watchedChildren: state.watchedChildren.filter((id) => id !== error.session_id),
         knownChildren: withoutId(state.knownChildren, error.session_id),
@@ -679,6 +746,7 @@ function dropSession(state: AppState, sessionID: string): AppState {
     childStatuses: withoutStatus(state.childStatuses, sessionID),
     selectedSessionId,
     lastSeen: withoutKey(state.lastSeen, sessionID),
+    failures: withoutKey(state.failures, sessionID),
     error: errorForSelection(state.error, selectedSessionId),
   }
 }

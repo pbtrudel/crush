@@ -1,7 +1,6 @@
 import { createContext, useContext } from 'react'
 
 import { HttpError } from '../api/http'
-import type { WebError } from '../api/wire'
 import type { AppState, AppStore } from '../store/app'
 import type { Store } from '../store/store'
 
@@ -110,51 +109,19 @@ export function errorText(cause: unknown): string {
   return 'Crush could not be reached. Try again.'
 }
 
-// backgroundErrorCodes are the failures raised for a session the tab is not
-// showing: a prompt that never ran, an agent that was still starting, and a
-// compaction that failed. Each becomes a toast that names its session, so a
-// send made in the background cannot fail silently. A subscribe refusal says
-// the tab cannot follow a session, which is the stream's own concern, and a
-// subagent's session has a row that names its error.
-const backgroundErrorCodes = new Set(['prompt_failed', 'agent_starting', 'summarize_failed'])
-
-// backgroundErrorText answers the toast a failure raised for another
-// session describes, or null when the error is not one the toaster carries.
-// A subagent's id joins its parent message and call ids with "$$", and the
-// session on screen has its inline row.
-function backgroundErrorText(state: AppState, error: WebError): string | null {
-  if (
-    error.session_id === state.selectedSessionId ||
-    error.session_id.includes('$') ||
-    !backgroundErrorCodes.has(error.code)
-  ) {
-    return null
-  }
-  const title = state.sessions.find((row) => row.id === error.session_id)?.title
-  return `${title === undefined || title === '' ? 'a session' : title}: ${error.error}`
-}
-
-// forwardGlobalErrors moves the errors the shell shows as toasts out of the
-// store: a global web_error, and a prompt, start or compact failure raised
-// for a session other than the one on screen. A session's own error stays in
-// the store, where the conversation shows it inline; a subagent's stays on
-// its agent row.
+// forwardGlobalErrors turns the store's error notices into toasts: a global
+// web_error as it is, and a background prompt, start or compact failure
+// named after its session. A session's own error stays in the store, where
+// the conversation shows it inline; a subagent's stays on its agent row.
 export function forwardGlobalErrors(store: Store<AppState> & AppStore, toasts: Toasts): () => void {
   const check = () => {
-    const state = store.get()
-    const error = state.error
-    if (error === null) {
-      return
-    }
-    if (error.session_id === '') {
-      toasts.push('error', error.error)
-      store.dismissError()
-      return
-    }
-    const text = backgroundErrorText(state, error)
-    if (text !== null) {
-      toasts.push('error', text)
-      store.dismissError()
+    for (const { error } of store.takeNotices('error')) {
+      if (error.session_id === '') {
+        toasts.push('error', error.error)
+        continue
+      }
+      const title = store.get().sessions.find((row) => row.id === error.session_id)?.title
+      toasts.push('error', `${title === undefined || title === '' ? 'a session' : title}: ${error.error}`)
     }
   }
   check()
