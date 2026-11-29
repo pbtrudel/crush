@@ -145,12 +145,20 @@ func readMention(dir *os.Root, realRoot, rel, sent string) (message.Attachment, 
 	if !insideRoot(realRoot, resolved) {
 		return message.Attachment{}, "", errBadMention
 	}
-	// O_NONBLOCK keeps a FIFO from waiting for a writer; f.Stat refuses
-	// it right after, and the handle guards against a swap between the
-	// resolve above and this open.
-	f, err := dir.OpenFile(rel, os.O_RDONLY|mentionOpenFlag, 0)
+	// Open the resolved target by its path relative to the root. os.Root
+	// refuses an absolute symlink even when it stays inside the
+	// workspace, so the original link would be skipped as missing; the
+	// resolved path is a real file there, and a link swapped after the
+	// check cannot redirect this read.
+	target, err := filepath.Rel(realRoot, resolved)
 	if err != nil {
-		return message.Attachment{}, openSkipReason(dir, rel), nil
+		return message.Attachment{}, mentionMissing, nil
+	}
+	// O_NONBLOCK keeps a FIFO from waiting for a writer; f.Stat refuses
+	// it right after.
+	f, err := dir.OpenFile(target, os.O_RDONLY|mentionOpenFlag, 0)
+	if err != nil {
+		return message.Attachment{}, openSkipReason(dir, target), nil
 	}
 	defer f.Close()
 	info, err := f.Stat()

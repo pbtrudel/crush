@@ -382,8 +382,9 @@ func (g *Gateway) handleCancel(w http.ResponseWriter, r *http.Request) {
 	sid := r.PathValue("sid")
 	g.ws.AgentCancel(sid)
 	// Cancelling drops the session's queued prompts, and a prompt without
-	// a run id raises no event the pump sees, so the route refreshes it
-	// itself.
+	// a run id raises no event the pump sees, so the route refreshes the
+	// queue and the status it decides itself.
+	g.refreshSessionStatus(sid)
 	g.refreshSessionQueue(sid)
 	w.WriteHeader(http.StatusNoContent)
 }

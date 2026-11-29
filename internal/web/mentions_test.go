@@ -398,3 +398,23 @@ func TestPromptRefusesTooManyMentions(t *testing.T) {
 	require.Equal(t, "too_many_mentions", envelope.Code)
 	require.NotContains(t, fake.CallLog(), "AgentRun:s1:read them")
 }
+
+// TestMentionAttachmentsAttachesAnInsideAbsoluteSymlink pins the case an
+// os.Root refuses on its own: a link whose target is written as an
+// absolute path. The resolve already proved the target stays inside, so
+// the read goes through the resolved path relative to the root instead of
+// the link.
+func TestMentionAttachmentsAttachesAnInsideAbsoluteSymlink(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "real", "file.txt"), "inside\n")
+	require.NoError(t, os.Symlink(filepath.Join(root, "real", "file.txt"), filepath.Join(root, "link.txt")))
+
+	atts, skipped, err := mentionAttachments(root, []string{"link.txt"}, 0)
+	require.NoError(t, err)
+	require.Empty(t, skipped)
+	require.Len(t, atts, 1)
+	require.Equal(t, "link.txt", atts[0].FilePath)
+	require.Equal(t, "link.txt", atts[0].FileName)
+	require.Equal(t, "inside\n", string(atts[0].Content))
+}
