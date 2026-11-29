@@ -1,0 +1,119 @@
+import { describe, expect, it } from 'vitest'
+
+import approvalCss from '../interactions/ApprovalCard.module.css?raw'
+import diffCss from '../tools/DiffView.module.css?raw'
+import { contrast, rgbOf, vars } from './contrast'
+import app from './app.css?raw'
+import design from './design-platform.css?raw'
+
+const light = new Map([...vars(design, 'light'), ...vars(app, 'light')])
+const dark = new Map([...vars(design, 'dark'), ...vars(app, 'dark')])
+
+// below answers every ink of pairs under 4.5:1 on its surface. A pair names
+// custom properties of the local sheet or a literal token.
+export function below(sheet: Map<string, string>, local: Map<string, string>, pairs: [string, string][]) {
+  return pairs
+    .map(([ink, surface]) => {
+      const ratio = contrast(rgbOf(local.get(ink) ?? ink, sheet), rgbOf(local.get(surface) ?? surface, sheet))
+      return { ink, surface, ratio: Number(ratio.toFixed(2)) }
+    })
+    .filter((entry) => entry.ratio < 4.5)
+}
+
+// themes reads a sheet's light block, and its dark block on top of it.
+export function themes(css: string) {
+  const lightLocal = vars(css, 'light')
+  return { lightLocal, darkLocal: new Map([...lightLocal, ...vars(css, 'dark')]) }
+}
+
+// rule reads one property of one rule, so a test can pin which token a
+// selector spends.
+function rule(sheet: string, selector: string, property: string): string | null {
+  let found: string | null = null
+  const source = sheet.replace(/\/\*[\s\S]*?\*\//g, '')
+  for (const block of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selectors = block[1].split(',').map((entry) => entry.trim())
+    if (!selectors.includes(selector)) {
+      continue
+    }
+    const value = new RegExp(`${property}:\\s*([^;]+);`).exec(block[2])
+    if (value) {
+      found = value[1].trim()
+    }
+  }
+  return found
+}
+
+describe('approval card colours', () => {
+  const pairs: [string, string][] = [
+    ['approval-fg', 'approval-surface'],
+    ['approval-detail-fg', 'approval-surface'],
+    ['approval-strip-fg', 'approval-strip-bg'],
+    ['approval-danger-fg', 'approval-surface'],
+    ['approval-allow-fg', 'approval-allow-bg'],
+  ]
+  const { lightLocal, darkLocal } = themes(approvalCss)
+
+  it('keeps every ink at 4.5:1 in the light theme', () => {
+    expect(below(light, lightLocal, pairs)).toEqual([])
+  })
+
+  it('keeps every ink at 4.5:1 in the dark theme', () => {
+    expect(below(dark, darkLocal, pairs)).toEqual([])
+  })
+
+  // The warning token is 1.99:1 on its own tint in the light theme, so the
+  // strip ink is mixed halfway toward the deep end of the amber ramp
+  // (5.02:1); the dark theme's amber-500 is 7.20:1 on amber-900 as it is.
+  it('pins the strip and danger inks', () => {
+    expect(lightLocal.get('approval-strip-fg')).toBe(
+      'color-mix(in srgb, var(--dsw-static-amber-500) 50%, var(--dsw-static-amber-900))',
+    )
+    expect(darkLocal.get('approval-strip-fg')).toBe('var(--dsw-static-amber-500)')
+    expect(lightLocal.get('approval-danger-fg')).toBe(
+      'color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-900))',
+    )
+    expect(darkLocal.get('approval-danger-fg')).toBe(
+      'color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100))',
+    )
+  })
+
+  // A card is only legible if nothing behind it shows through, in either
+  // theme. The token itself is the theme's input surface, never a tint.
+  it('paints the card on an opaque surface', () => {
+    expect(lightLocal.get('approval-surface')).toBe('var(--dsw-specific-input-major)')
+    expect(rgbOf(lightLocal.get('approval-surface') ?? '', light)).toEqual([255, 255, 255])
+    expect(rgbOf(darkLocal.get('approval-surface') ?? '', dark)).toEqual([44, 44, 46])
+  })
+
+  // A flagged request denies on Enter and paints its approving buttons in
+  // the error ink: the surface pair above is what the transparent button
+  // shows through.
+  it('paints the approving buttons of a flagged request in the error ink', () => {
+    expect(rule(approvalCss, '.danger .approve', 'color')).toBe('var(--approval-danger-fg)')
+    expect(rule(approvalCss, '.danger .approve', 'background')).toBe('transparent')
+  })
+})
+
+describe('the diff inside a card', () => {
+  // DiffView paints its own layer-2 rows, so the sheet it shares with the
+  // log is the one to measure. The light deletion ink is mixed toward
+  // red-900 (4.62 on its wash); in the dark theme the error token is
+  // 3.65:1 on the red wash, so it mixes toward red-100 (4.60).
+  const pairs: [string, string][] = [
+    ['diff-add-fg', 'diff-add-bg'],
+    ['diff-del-fg', 'diff-del-bg'],
+  ]
+  const { lightLocal, darkLocal } = themes(diffCss)
+
+  it('keeps the additions and deletions at 4.5:1 in both themes', () => {
+    expect(below(light, lightLocal, pairs)).toEqual([])
+    expect(below(dark, darkLocal, pairs)).toEqual([])
+  })
+
+  it('pins the dark deletion ink', () => {
+    expect(darkLocal.get('diff-del-fg')).toBe(
+      'color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100))',
+    )
+  })
+})

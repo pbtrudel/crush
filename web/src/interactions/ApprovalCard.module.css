@@ -1,0 +1,157 @@
+/* Adapted from DeepSeek Harness
+ * packages/client/ui-approval/src/client/ApprovalPanel.module.css at
+ * 4b399c39a6d1479cd84ca591b4d7c88e24d38a96 (MIT; see
+ * web/THIRD_PARTY_NOTICES.md). Changed: the warning popover, the subject
+ * row and the --dsh-* layout variables are gone (the card sits in the
+ * conversation column at its width); the shadow token Crush lacks is
+ * dropped; every ink is a local property pinned by
+ * theme/interactionColors.test.ts: the strip ink mixes toward amber-900 in
+ * the light theme (the warning token is 1.99:1 on its tint), the detail
+ * text is label-secondary (label-tertiary is 3.71:1 on white), and a
+ * flagged request paints its approving buttons in a mixed error ink. */
+.root {
+  --approval-surface: var(--dsw-specific-input-major);
+  --approval-fg: var(--dsw-alias-label-primary);
+  --approval-detail-fg: var(--dsw-alias-label-secondary);
+  --approval-strip-bg: var(--dsw-alias-state-warn-tertiary);
+  --approval-strip-fg: color-mix(in srgb, var(--dsw-static-amber-500) 50%, var(--dsw-static-amber-900));
+  --approval-danger-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-900));
+  --approval-allow-bg: color-mix(in srgb, var(--dsw-static-deepseek-500) 70%, var(--dsw-static-deepseek-900));
+  --approval-allow-fg: #ffffff;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 16px 12px;
+}
+
+[data-ds-theme='dark'] .root {
+  --approval-strip-fg: var(--dsw-static-amber-500);
+  --approval-danger-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100));
+  --approval-allow-bg: var(--dsw-alias-state-business-primary);
+  --approval-allow-fg: color-mix(in srgb, var(--dsw-static-deepseek-800) 50%, var(--dsw-static-deepseek-900));
+}
+
+.root:focus-visible {
+  outline: none;
+}
+
+.root:focus-visible .card {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
+.card {
+  overflow: hidden;
+  border: 1px solid var(--dsw-alias-state-warn-secondary);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--approval-surface);
+  color: var(--approval-fg);
+}
+
+.danger {
+  border-color: var(--approval-danger-fg);
+}
+
+.strip {
+  margin: 0;
+  padding: 10px 16px;
+  background: var(--approval-strip-bg);
+  color: var(--approval-strip-fg);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 40vh;
+  overflow-y: auto;
+  padding: 12px 16px 0;
+}
+
+.headline {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 24px;
+}
+
+.warning {
+  margin: 0;
+  color: var(--approval-danger-fg);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.description,
+.note {
+  margin: 0;
+  color: var(--approval-detail-fg);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.path,
+.command {
+  margin: 0;
+  color: var(--approval-detail-fg);
+  font-family: var(--ds-font-family-code);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 16px 4px;
+}
+
+.button,
+.allow {
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--approval-fg);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.allow {
+  border-color: transparent;
+  background: var(--approval-allow-bg);
+  color: var(--approval-allow-fg);
+}
+
+.danger .approve {
+  border-color: var(--approval-danger-fg);
+  background: transparent;
+  color: var(--approval-danger-fg);
+}
+
+.button[aria-disabled='true'],
+.allow[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.7;
+}
+
+@media (hover: hover) {
+  .reject:hover:not([aria-disabled='true']) {
+    background: var(--dsw-alias-interactive-bg-hover-danger);
+  }
+}
+
+.hint {
+  margin: 0;
+  padding: 0 16px 12px;
+  color: var(--approval-detail-fg);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: right;
+}

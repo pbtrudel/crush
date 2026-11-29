@@ -15,35 +15,41 @@ export interface Resolver {
 // createResolver is the one answer path the cards share. A request answered
 // elsewhere is closed with a note; any other failure is toasted and thrown,
 // so the card lets the person try again. Each waiting request is sent once,
-// however many clicks land: the guard is read when the call arrives and
-// released once the answer settles, in a finally.
+// however many calls land: the second call gets the first answer's promise,
+// so both callers see the same outcome, and the guard is released once the
+// answer settles, in a finally.
 export function createResolver(api: InteractionApi, store: Store<AppState> & AppStore, toasts: Toasts): Resolver {
   // answering keys on the waiting request, not the method: an answer and a
   // dismiss of the same batch are the same decision.
-  const answering = new Set<string>()
-  const settle = async (key: string, request: () => Promise<void>, drop: () => void) => {
-    if (answering.has(key)) {
-      // A second click is the same answer already on its way, so there is
-      // nothing left to send.
-      return
+  const answering = new Map<string, Promise<void>>()
+  const settle = (key: string, request: () => Promise<void>, drop: () => void): Promise<void> => {
+    const existing = answering.get(key)
+    if (existing !== undefined) {
+      return existing
     }
-    answering.add(key)
-    try {
-      await request()
-      drop()
-    } catch (cause) {
-      if (isNotPending(cause)) {
+    const running = (async () => {
+      try {
+        await request()
         drop()
-        toasts.push('info', answeredElsewhereText)
-        return
+      } catch (cause) {
+        if (isNotPending(cause)) {
+          drop()
+          toasts.push('info', answeredElsewhereText)
+          return
+        }
+        // A timeout or an abort is not an answer from elsewhere: errorText
+        // says which failure happened, and the card stays for another try.
+        toasts.push('error', errorText(cause))
+        throw cause
       }
-      // A timeout or an abort is not an answer from elsewhere: errorText
-      // says which failure happened, and the card stays for another try.
-      toasts.push('error', errorText(cause))
-      throw cause
-    } finally {
+    })()
+    answering.set(key, running)
+    // The guard is released once the answer settles, however it settled.
+    const release = () => {
       answering.delete(key)
     }
+    running.then(release, release)
+    return running
   }
   return {
     permission: (request, action) =>

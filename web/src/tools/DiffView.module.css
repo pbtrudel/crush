@@ -5,9 +5,11 @@
  * red 3.91:1 on the wash a deletion row paints. The light values below are
  * mixes of the same token with its darkest neighbour, keeping each hue and
  * reaching WCAG AA (4.5:1) on the surface each row paints: added 5.33,
- * removed 4.62. The dark card is rgb(44, 44, 46), where the tokens
- * themselves are legible, so the dark block names them directly.
- * diff.test.ts pins the light pair.
+ * removed 4.62. The dark card is rgb(44, 44, 46), where the success token
+ * is legible as it is (6.89:1); the error token is 3.65:1 on the wash its
+ * row paints, so it mixes toward red-100 (lighter) and reaches 4.60.
+ * theme/interactionColors.test.ts pins the dark deletion mix and measures
+ * every pair in both themes.
  *
  * The deletion wash is a color-mix rather than the token sheet's
  * --dsw-static-red-400-a12: an alpha colour composites over whatever sits
@@ -32,7 +34,7 @@
 
 :global(html[data-ds-theme='dark']) .diff {
   --diff-add-fg: var(--dsw-alias-state-success-primary);
-  --diff-del-fg: var(--dsw-alias-state-error-primary);
+  --diff-del-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100));
 }
 
 .view {

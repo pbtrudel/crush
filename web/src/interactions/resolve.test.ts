@@ -108,6 +108,29 @@ describe('createResolver', () => {
     expect(grant).toHaveBeenCalledTimes(2)
   })
 
+  // A second call is the same answer already on its way, so it gets that
+  // answer's promise: both callers see the same outcome, and a failure is
+  // toasted once.
+  it('returns the answer already in flight to a second call', async () => {
+    let refuse!: (cause: unknown) => void
+    const grant = vi.fn(
+      () =>
+        new Promise<void>((_, reject) => {
+          refuse = reject
+        }),
+    )
+    const { store, toasts, resolver } = setup({ grant })
+    const first = resolver.permission(request, 'allow')
+    const second = resolver.permission(request, 'deny')
+    expect(grant).toHaveBeenCalledTimes(1)
+    const cause = new TypeError('Failed to fetch')
+    refuse(cause)
+    await expect(second).rejects.toBe(cause)
+    await expect(first).rejects.toBe(cause)
+    expect(store.get().permissions).toHaveLength(1)
+    expect(toasts.get()).toHaveLength(1)
+  })
+
   it('sends one request for an answer and a dismiss of the same batch', async () => {
     let release!: () => void
     const answerQuestions = vi.fn(
