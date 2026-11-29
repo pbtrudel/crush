@@ -101,4 +101,24 @@ describe('ConversationContainer re-renders', () => {
     expect(counters.environments).toHaveLength(3)
     expect(new Set(counters.environments).size).toBe(1)
   })
+
+  // A shell run streams a chunk every 100 ms. The card reads its own run, and
+  // the log's selectors see nothing move, so the stream never redraws a row
+  // of the conversation above it.
+  it('re-renders no tool row when a shell chunk lands', () => {
+    const store = setup([message('m1', [toolCall('tc-1', 'bash')])])
+    expect(counters.rows).toEqual({ 'tc-1': 1 })
+    act(() =>
+      store.applyFrame({
+        seq: 9,
+        type: 'shell_output',
+        sessionId: 's1',
+        payload: { run_id: 'r1', session_id: 's1', chunk: 'out\n' },
+      }),
+    )
+    expect(counters.rows).toEqual({ 'tc-1': 1 })
+    expect(counters.environments).toHaveLength(1)
+    // The card itself did follow the chunk.
+    expect(screen.getByRole('region', { name: 'Shell command' })).toHaveTextContent('out')
+  })
 })

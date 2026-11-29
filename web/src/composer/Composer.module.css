@@ -19,6 +19,14 @@
   --field-fg: var(--dsw-alias-label-primary);
   --field-hint-fg: var(--hint-fg);
   --field-error-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-900));
+  /* A ! draft is a shell command, and the badge and the card's border reuse
+   * the warning ramp the TUI's bang prompt evokes. amber-500 is 1.99:1 on
+   * its tint, so the inks mix halfway toward amber-900, as the approval
+   * strip's does; the light border is 5.42:1 on the card, past the 3:1 bar
+   * a non-text boundary carries. */
+  --shell-badge-bg: var(--dsw-alias-state-warn-tertiary);
+  --shell-badge-fg: color-mix(in srgb, var(--dsw-static-amber-500) 50%, var(--dsw-static-amber-900));
+  --shell-border: color-mix(in srgb, var(--dsw-static-amber-500) 50%, var(--dsw-static-amber-900));
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
@@ -35,6 +43,15 @@
   --send-fg: color-mix(in srgb, var(--dsw-static-deepseek-800) 50%, var(--dsw-static-deepseek-900));
   --field-error-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100));
   --drop-border: var(--dsw-alias-state-business-primary);
+  /* The dark card's amber-400 is 8.21:1 against it, so the border needs
+   * no mix; the pale badge ink is the stock amber-500. */
+  --shell-badge-fg: var(--dsw-static-amber-500);
+  --shell-border: var(--dsw-alias-state-warn-secondary);
+}
+
+/* A card stands in for the composer; the editor stays mounted under it. */
+.concealed {
+  display: none;
 }
 
 .form {
@@ -60,13 +77,31 @@
   border-color: var(--dsw-alias-state-business-primary);
 }
 
+/* A ! draft is a shell command: the card says so with its border. The
+ * compound selector stands after the focused card's, so shell mode's edge
+ * shows while the editor holds the focus it was typed in. */
+.card.shell {
+  border-color: var(--shell-border);
+}
+
 /* A file dragged over the composer: the state is the class alone, so no
  * inline style ever reaches the card. The compound selector outranks the
- * focused card's brand border, so the pinned drop colour shows while the
- * editor has the focus the drop is about to leave. */
+ * focused card's brand border, and it stands after the shell rule, so the
+ * pinned drop colour shows while the editor has the focus the drop is
+ * about to leave, even over a ! draft. */
 .card.dropping {
   border-style: dashed;
   border-color: var(--drop-border);
+}
+
+.shellBadge {
+  align-self: center;
+  padding: 1px 6px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--shell-badge-bg);
+  color: var(--shell-badge-fg);
+  font-size: 11px;
+  font-weight: 500;
 }
 
 /* The editor gives way first on a short window; the action row below it

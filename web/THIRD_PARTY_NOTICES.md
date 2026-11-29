@@ -27,6 +27,10 @@ its header comment and lists what changed:
   (`packages/client/ui-input-trigger/src/core/menu.ts`).
 - `web/src/composer/triggers/TriggerMenu.module.css`
   (`packages/client/ui-input-trigger/src/client/MenuView.module.css`).
+- `web/src/interactions/ApprovalCard.module.css`
+  (`packages/client/ui-approval/src/client/ApprovalPanel.module.css`).
+- `web/src/interactions/QuestionCard.module.css`
+  (`packages/client/ui-user-questions/src/client/QuestionComposer.module.css`).
 
 MIT License
 

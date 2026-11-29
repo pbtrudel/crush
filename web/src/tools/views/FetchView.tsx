@@ -40,7 +40,7 @@ function FetchBody({ call, input, result }: ToolBodyProps) {
     return <OutputBlock text={result.content} revealKey={`${call.id}:source`} />
   }
   return (
-    <div className={styles.document}>
+    <div className={styles.document} role="group" tabIndex={0} aria-label="Fetched page">
       <Markdown source={format === 'markdown' ? unwrapMarkdown(result.content) : result.content} />
     </div>
   )

@@ -894,6 +894,31 @@ describe('ConversationContainer', () => {
     await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
   })
 
+  // A failure that lands after the tab moved on is a notice for the toaster,
+  // not the error slot, so the hold has to hear about it on its own: the
+  // session's guard lets go at once instead of waiting the fallback out.
+  it('lets a held retry go when the failed session is off screen', async () => {
+    const { store, sendForm } = retrySetup({ messages: canceledTurn(), error: false })
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByRole('form', { name: 'Composer' })).toHaveAttribute('aria-busy', 'true'))
+    act(() => store.set({ sessions: [...store.get().sessions, row({ id: 's2', title: 'Tests', updated_at: 5 })] }))
+    act(() => store.selectSession('s2'))
+    act(() => {
+      store.applyFrame({
+        seq: 11,
+        type: 'web_error',
+        payload: { session_id: 's1', code: 'prompt_failed', error: 'The prompt could not run.' },
+      })
+    })
+    act(() => store.selectSession('s1'))
+    // The 202's hold is gone already, so the row's Retry sends a second time
+    // rather than being refused by the held session.
+    await waitFor(() => expect(screen.getByRole('form', { name: 'Composer' })).toHaveAttribute('aria-busy', 'false'))
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
+  })
+
   it('lets a held retry go after the fallback timeout', () => {
     vi.useFakeTimers()
     try {
@@ -932,6 +957,39 @@ describe('ConversationContainer', () => {
     const { store } = retrySetup()
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(store.get().error).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus()
+  })
+  // The live run stands between the log and the cards below it: a permission
+  // request is not modal, and neither is the shell card.
+  it('draws the running shell command between the log and the dock, and stops it', async () => {
+    const { store, send } = retrySetup({ error: false })
+    act(() => store.startShellRun('r1', 's1', 'go test ./...'))
+    const card = screen.getByRole('region', { name: 'Shell command' })
+    expect(card).toHaveTextContent('go test ./...')
+    const log = screen.getByTestId('conversation-log')
+    const dock = document.querySelector('[data-interactions]')
+    expect(dock).not.toBeNull()
+    expect(log.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(card.compareDocumentPosition(dock as Element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Stop the command' }))
+    expect(send).toHaveBeenCalledWith('DELETE', '/api/shell/r1', undefined, expect.anything())
+  })
+
+  // The run's end takes the card, and the button that held the focus with
+  // it: the editor takes the focus instead of the body (Ruling M6).
+  it('gives the editor the focus when the live shell card ends under it', () => {
+    const { store } = retrySetup({ error: false })
+    act(() => store.startShellRun('r1', 's1', 'go test ./...'))
+    screen.getByRole('button', { name: 'Stop the command' }).focus()
+    act(() => {
+      store.applyFrame({
+        seq: 12,
+        type: 'shell_output',
+        sessionId: 's1',
+        payload: { run_id: 'r1', session_id: 's1', done: true, exit_code: 130 },
+      })
+    })
+    expect(screen.queryByRole('region', { name: 'Shell command' })).toBeNull()
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus()
   })
 })

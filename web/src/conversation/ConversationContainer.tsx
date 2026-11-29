@@ -8,7 +8,14 @@ import { createComposerApi } from '../composer/api'
 import ComposerContainer from '../composer/ComposerContainer'
 import { createPending, type Pending } from '../composer/pending'
 import { lastUserPrompt } from '../composer/recall'
+import { stopTurn } from '../composer/stop'
+import { createInteractionApi } from '../interactions/api'
+import GlobalNotices from '../interactions/GlobalNotices'
+import InteractionDock from '../interactions/InteractionDock'
+import { createResolver } from '../interactions/resolve'
 import {
+  permissionFor,
+  questionFor,
   visibleMessages,
   visibleSessionError,
   type AppState,
@@ -21,6 +28,7 @@ import { ToolEnvironmentProvider } from '../tools/environment'
 import Conversation from './Conversation'
 import styles from './ConversationContainer.module.css'
 import { createFollowHold } from './followHold'
+import LiveShell from './LiveShell'
 
 export interface ConversationContainerProps {
   client: ApiClient
@@ -80,12 +88,15 @@ function visibleFinishSignature(store: Store<AppState> & AppStore, sessionId: st
 // turn shows (a status other than idle, or a new finish) or the fallback
 // timeout lets it go. The store subscription and the timer release the one
 // guard; neither touches React state, so a session switch or an unmount
-// cannot leave the guard locked.
+// cannot leave the guard locked. A failure that lands while the tab is on
+// another session is a notice the toaster drains, not the error slot, so the
+// session's failure count is the tell that the retry failed.
 export function holdRetryUntilSettled(
   sessionId: string,
   before: string,
   store: Store<AppState> & AppStore,
   pending: Pending,
+  failuresBefore: number = store.get().failures[sessionId] ?? 0,
 ): void {
   let timer: number | undefined
   let unsubscribe: () => void = () => undefined
@@ -108,6 +119,7 @@ export function holdRetryUntilSettled(
     if (
       (status !== undefined && status !== 'idle') ||
       (error !== null && error.session_id === sessionId) ||
+      (state.failures[sessionId] ?? 0) !== failuresBefore ||
       visibleFinishSignature(store, sessionId) !== before
     ) {
       release()
@@ -156,6 +168,25 @@ export default function ConversationContainer({ client, store, storage }: Conver
     setEditorFocus((tick) => tick + 1)
     store.dismissError()
   }, [store])
+  const toasts = useToasts()
+  // The one answer path the approval and question cards share.
+  const resolver = useMemo(
+    () => createResolver(createInteractionApi(client), store, toasts),
+    [client, store, toasts],
+  )
+  // The live shell card only stops a run; the composer's ! draft starts one.
+  const composerApi = useMemo(() => createComposerApi(client), [client])
+  // A card for the session on screen stands in for the composer.
+  const concealed = useStore(
+    store,
+    (state) => permissionFor(state, sessionId) !== null || questionFor(state, sessionId) !== null,
+  )
+  // giveEditorFocus is the dock's hand-back: the last card left while it
+  // held the focus, so the editor that was hidden under it takes it again.
+  const giveEditorFocus = useCallback(() => setEditorFocus((tick) => tick + 1), [])
+  // stopRun is the dock's Stop: the composer that carried the turn's own is
+  // concealed with the card, and both use the one helper.
+  const stopRun = useCallback(() => stopTurn(client, sessionId, toasts), [client, sessionId, toasts])
   return (
     <div className={styles.column}>
       <SessionConversation
@@ -168,6 +199,15 @@ export default function ConversationContainer({ client, store, storage }: Conver
         sent={sessionId === null ? null : (lastSent[sessionId] ?? null)}
         onDismissError={dismissError}
       />
+      <LiveShell sessionId={sessionId} store={store} api={composerApi} onClosed={giveEditorFocus} />
+      <GlobalNotices store={store} />
+      <InteractionDock
+        sessionId={sessionId}
+        store={store}
+        resolver={resolver}
+        onCardClosed={giveEditorFocus}
+        onStop={stopRun}
+      />
       <ComposerContainer
         sessionId={sessionId}
         client={client}
@@ -177,6 +217,7 @@ export default function ConversationContainer({ client, store, storage }: Conver
         onSent={onSent}
         onRun={onRun}
         editorFocus={editorFocus}
+        concealed={concealed}
       />
     </div>
   )
@@ -280,8 +321,11 @@ function SessionConversation({
       }
       const answered = error
       // The turn end this retry starts from: a new finish means the turn
-      // it asked for has landed.
+      // it asked for has landed. The session's failure count is read here,
+      // not when the hold begins, so a failure of this very send cannot
+      // slip in between the answer and the subscription.
       const before = visibleFinishSignature(store, sessionId)
+      const failuresBefore = store.get().failures[sessionId] ?? 0
       api
         .sendPrompt(sessionId, { text: retryText, files: [], mentions: [] })
         .then(() => {
@@ -293,7 +337,7 @@ function SessionConversation({
           // A 202 means the gateway accepted the prompt. The tab keeps the
           // session until the new turn shows, so a second click (or a
           // refused Enter) cannot send the same prompt twice.
-          holdRetryUntilSettled(sessionId, before, store, pending)
+          holdRetryUntilSettled(sessionId, before, store, pending, failuresBefore)
         })
         .catch((cause: unknown) => {
           toasts.push('error', errorText(cause))

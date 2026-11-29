@@ -58,3 +58,17 @@ func TestWriteWorkspaceErrorMapsReconnecting(t *testing.T) {
 		})
 	}
 }
+
+// TestSummarizeFailureNamesTheCompaction keeps a compaction that found the
+// agent starting from reading as a failed prompt, which the tab would offer
+// to retry as one.
+func TestSummarizeFailureNamesTheCompaction(t *testing.T) {
+	t.Parallel()
+	p := summarizeFailure("s1", fmt.Errorf("summarize: %w", workspace.ErrAgentNotInitialized))
+	require.Equal(t, map[string]string{
+		"session_id": "s1",
+		"code":       "summarize_starting",
+		"error":      "Crush is starting the agent; compact the session again in a moment",
+	}, p)
+	require.Equal(t, "summarize_failed", summarizeFailure("s1", errors.New("boom"))["code"])
+}

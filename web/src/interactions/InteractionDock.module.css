@@ -1,0 +1,14 @@
+/* The dock stands in the composer's place: the card pads itself, so the
+ * dock adds no gutter of its own, only the row the Stop sits in. */
+.dock {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 16px 12px;
+}

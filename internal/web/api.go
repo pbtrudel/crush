@@ -346,8 +346,22 @@ func (g *Gateway) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, "read_mentions", err)
 		return
 	}
+	// The tab may have given up while the mentions were read: a run it
+	// cannot see would hold the session it has already freed.
+	if requestAbandoned(r) {
+		return
+	}
 	g.runDetached(sid, prompt, append(atts, mentioned...)...)
 	writeJSON(w, http.StatusAccepted, promptResponse{Accepted: true, Skipped: skipped})
+}
+
+// requestAbandoned reports whether the tab gave up on the request before
+// its run started: its deadline fired or its tab closed, which cancels the
+// context. The run would outlive the request that started it, so the route
+// starts none and the session the tab has freed stays free for its next
+// attempt.
+func requestAbandoned(r *http.Request) bool {
+	return r.Context().Err() != nil
 }
 
 // runDetached starts text in sessionID without waiting for it, the way the

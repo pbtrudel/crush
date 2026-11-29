@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -72,9 +73,12 @@ func main() {
 	// with the basename of this path, so an unpinned root would make every
 	// baseline depend on the folder name.
 	scenario := os.Getenv("WEBFAKE_SCENARIO")
-	m3 := scenario == "m3"
-	m4b := scenario == "m4b"
-	m4 := scenario == "m4" || m4b
+	// m4 is the interactions scenario: the m3 composer seeds plus every
+	// request waiting at once. m4b keeps the old web mode's seeds.
+	interactions := scenario == "m4"
+	m3 := scenario == "m3" || interactions
+	legacyM4 := scenario == "m4b"
+	signIn := interactions || legacyM4
 	projectDir := os.Getenv("WEBFAKE_PROJECT_DIR")
 	if projectDir == "" && m3 {
 		dir, err := os.MkdirTemp("", "webfake-project-")
@@ -139,29 +143,23 @@ func main() {
 		Now: now,
 	}
 	// The m3 scenario carries the M3 seeds and the plan handoff the terminal
-	// would confirm; the m4 scenario adds the sign-in and secure prompt
-	// surfaces on top of the same seeds. The default scenario stays exactly
-	// as it was.
+	// would confirm; the m4 scenario adds the interactions requests on top
+	// of the same seeds, and m4b keeps the old web mode's seeds. The default
+	// scenario stays exactly as it was.
 	planRequests := make(chan struct{}, 8)
 	// signinDone releases a flow still waiting when the server shuts down.
 	signinDone := make(chan struct{})
 	defer close(signinDone)
 	var seams webtest.M4Seams
-	if m4b {
+	if legacyM4 {
 		seams, err = webtest.SeedM4b(fake, signinDone, clock)
-	} else if m4 {
-		seams, err = webtest.SeedM4(fake, signinDone, clock)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "webfake:", err)
 		cleanup()
 		os.Exit(1)
 	}
-	if m4 {
-		opts.KnownProviders = seams.KnownProviders
-		opts.TestAPIKey = seams.TestAPIKey
-	}
-	if m4b {
+	if legacyM4 {
 		// WEBFAKE_DOCKER_MCP=0 exercises the unavailable Docker MCP state.
 		opts.DockerMCPAvailable = func() bool {
 			return os.Getenv("WEBFAKE_DOCKER_MCP") != "0" && seams.DockerMCPAvailable()
@@ -182,19 +180,25 @@ func main() {
 		fake.OnRun = webtest.ComposerRun(fake, webtest.Scripted(fake))
 		opts.OnAutomation = fake.ComposerAutomation
 	}
-	if m3 || m4 {
-		opts.LoadCommands = func(*config.Config) ([]commands.CustomCommand, error) {
-			return webtest.M3Commands(), nil
-		}
-		opts.OnPlanHandoff = func(string, bool) { planRequests <- struct{}{} }
+	if interactions {
+		seams = webtest.SignInSeams(fake, signinDone)
+		webtest.SeedInteractions(fake, clock)
 	}
-	if m4 {
+	if signIn {
+		opts.KnownProviders = seams.KnownProviders
+		opts.TestAPIKey = seams.TestAPIKey
 		ms, ok := signinMS()
 		if !ok {
 			cleanup()
 			os.Exit(1)
 		}
 		opts.SignInFlow = signInFlow(seams.SignInFlow, ms)
+	}
+	if m3 || legacyM4 {
+		opts.LoadCommands = func(*config.Config) ([]commands.CustomCommand, error) {
+			return webtest.M3Commands(), nil
+		}
+		opts.OnPlanHandoff = func(string, bool) { planRequests <- struct{}{} }
 	}
 	// The terminal has no agent until it has a model, which the browser
 	// shows as the starting state on every route that needs one.
@@ -246,7 +250,7 @@ func main() {
 			g.SetInputMode(plan)
 		}
 	}()
-	if m3 || m4 {
+	if m3 || legacyM4 {
 		go func() {
 			for range planRequests {
 				g.SetPlanReady("")
@@ -258,18 +262,47 @@ func main() {
 			}
 		}()
 	}
-	if m3 {
+	// Only the m3 scenario opens in plan mode with a ready plan: m4 is the
+	// interactions scenario and boots in code mode, so its sessions never
+	// show the plan handoff.
+	if scenario == "m3" {
 		// The terminal reports a ready plan only in plan mode.
 		fake.SetPlanMode(true)
 		g.SetInputMode(true)
 		g.SetPlanReady(webtest.ComposerPlanSession)
 	}
-	if m4 {
+	if signIn {
 		if kind := os.Getenv("WEBFAKE_SECURE_PROMPT"); kind != "" {
 			go playSecurePrompt(runCtx, fake, kind)
 		}
 		if os.Getenv("WEBFAKE_AWS_SSO") == "1" {
-			go playAWSSSO(runCtx, fake)
+			go playAWSSSO(runCtx, fake, os.Getenv("WEBFAKE_AWS_SSO_LONG") == "1")
+		}
+	}
+	if interactions {
+		webtest.PlayInteractions(fake)
+		// The "Approve later" request waits for the spec's file, so it
+		// lands on a page that already holds a draft there.
+		if file := os.Getenv("WEBFAKE_M4_PERMISSION_ON_FILE"); file != "" {
+			go func() {
+				if waitForFile(runCtx, file) {
+					webtest.PlayLaterPermission(fake)
+				}
+			}()
+		}
+		// A re-authentication request is a one-shot event, so a page that
+		// has not connected yet would never see it. WEBFAKE_REAUTH_ON_FILE
+		// hands the moment to the spec, which writes the file once its page
+		// is open; WEBFAKE_REAUTH=1 keeps the timer a person watching the
+		// dev server gets.
+		if file := os.Getenv("WEBFAKE_REAUTH_ON_FILE"); file != "" {
+			go func() {
+				if waitForFile(runCtx, file) {
+					webtest.PlayReauth(fake)
+				}
+			}()
+		} else if os.Getenv("WEBFAKE_REAUTH") == "1" {
+			time.AfterFunc(500*time.Millisecond, func() { webtest.PlayReauth(fake) })
 		}
 	}
 	if os.Getenv("WEBFAKE_PLAN_READY") == "1" {
@@ -412,14 +445,22 @@ func playSecurePrompt(ctx context.Context, fake *webtest.Fake, kind string) {
 
 // playAWSSSO runs one AWS SSO refresh: the command first, then its
 // verification URL 200 ms later. Nothing resolves it, so the card stays
-// open for the reader.
-func playAWSSSO(ctx context.Context, fake *webtest.Fake) {
+// open for the reader. A long refresh carries a profile name and a host the
+// card has to wrap instead of widening past its column.
+func playAWSSSO(ctx context.Context, fake *webtest.Fake, long bool) {
+	command := "aws sso login --profile dev"
+	address := "https://device.sso.us-east-1.amazonaws.com/?user_code=ABCD"
+	if long {
+		command = "aws sso login --profile " + strings.Repeat("a-very-long-profile-", 5) + "dev"
+		address = "https://" + strings.Repeat("a-very-long-subdomain.", 8) +
+			"example.test/start?user_code=" + strings.Repeat("ABCDEFGH", 10)
+	}
 	emit := func(n notify.Notification) {
 		fake.Emit(pubsub.Event[notify.Notification]{Type: pubsub.CreatedEvent, Payload: n})
 	}
 	emit(notify.Notification{
 		Type: notify.TypeAWSSSOAuth, ProviderID: "amazon-bedrock",
-		AWSSOCommand: "aws sso login --profile dev",
+		AWSSOCommand: command,
 	})
 	select {
 	case <-ctx.Done():
@@ -428,8 +469,8 @@ func playAWSSSO(ctx context.Context, fake *webtest.Fake) {
 	}
 	emit(notify.Notification{
 		Type: notify.TypeAWSSSOAuth, ProviderID: "amazon-bedrock",
-		AWSSOCommand: "aws sso login --profile dev",
-		AWSSOURL:     "https://device.sso.us-east-1.amazonaws.com/?user_code=ABCD",
+		AWSSOCommand: command,
+		AWSSOURL:     address,
 	})
 }
 

@@ -318,19 +318,20 @@
     "seq": 1,
     "type": "permission_request",
     "payload": {
-      "type": "created",
       "payload": {
-        "id": "p-1",
-        "session_id": "s1",
-        "tool_call_id": "tc-2",
-        "tool_name": "bash",
-        "description": "Run tests",
         "action": "execute",
+        "description": "Run tests",
+        "id": "p-1",
         "params": {
           "command": "go test ./..."
         },
-        "path": ""
-      }
+        "path": "",
+        "root_session_id": "s1",
+        "session_id": "s1",
+        "tool_call_id": "tc-2",
+        "tool_name": "bash"
+      },
+      "type": "created"
     }
   },
   "plan_ready": {
@@ -355,11 +356,8 @@
     "seq": 1,
     "type": "question_batch_request",
     "payload": {
-      "type": "created",
       "payload": {
         "id": "q-1",
-        "session_id": "s1",
-        "tool_call_id": "tc-3",
         "questions": [
           {
             "id": "flavor",
@@ -372,8 +370,12 @@
               }
             ]
           }
-        ]
-      }
+        ],
+        "root_session_id": "s1",
+        "session_id": "s1",
+        "tool_call_id": "tc-3"
+      },
+      "type": "created"
     }
   },
   "run_complete": {

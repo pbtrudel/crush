@@ -70,6 +70,150 @@ export type ModelInfo = z.infer<typeof modelInfoSchema>
 
 export const serverInfoSchema = z.object({ state: z.string() }).passthrough()
 
+// signInStateSchema is the payload of a signin frame. Only the flow is
+// always there: the gateway omits every field it has nothing to say about,
+// and a flow that ended says why in the fields beside it.
+export const signInStateSchema = z
+  .object({
+    flow_id: z.string(),
+    provider: z.string().optional(),
+    provider_name: z.string().optional(),
+    state: z.string().optional(),
+    kind: z.string().optional(),
+    user_code: z.string().optional(),
+    verification_url: z.string().optional(),
+    expires_at: z.number().optional(),
+    code_entry: z.boolean().optional(),
+    error: z.string().optional(),
+    model_applied: z.boolean().optional(),
+    imported: z.boolean().optional(),
+  })
+  .passthrough()
+export type SignInState = z.infer<typeof signInStateSchema>
+
+// rowsOf reads a list row by row: one unreadable entry must not cost the
+// tab every entry beside it, so a row that fails is dropped instead of
+// failing the whole bootstrap or frame. Neither the row nor the parse error
+// is logged, because both can carry the session's content.
+export function rowsOf<T extends ZodTypeAny>(schema: T) {
+  return z.array(z.unknown()).transform((rows) => {
+    const out: z.output<T>[] = []
+    for (const row of rows) {
+      const parsed = schema.safeParse(row)
+      if (parsed.success) {
+        out.push(parsed.data)
+      } else {
+        console.warn('web: dropping a row the client cannot read')
+      }
+    }
+    return out
+  })
+}
+
+// permissionRequestSchema is one tool asking to run. session_id names the
+// session that asked, a subagent's own when one did; root_session_id is the
+// top-level session the card shows on (Task 1 of M4). params is the tool's
+// own shape, read per tool by the card.
+export const permissionRequestSchema = z
+  .object({
+    id: z.string(),
+    session_id: z.string(),
+    tool_call_id: z.string().optional().default(''),
+    tool_name: z.string(),
+    description: z.string().optional().default(''),
+    action: z.string().optional().default(''),
+    params: z.unknown().optional(),
+    path: z.string().optional().default(''),
+    danger: z.string().optional().default(''),
+    root_session_id: z.string().optional().default(''),
+  })
+  .passthrough()
+export type PermissionRequest = z.infer<typeof permissionRequestSchema>
+
+export const permissionNotificationSchema = z
+  .object({
+    session_id: z.string(),
+    tool_call_id: z.string(),
+    granted: z.boolean().optional().default(false),
+    denied: z.boolean().optional().default(false),
+    cancelled: z.boolean().optional().default(false),
+  })
+  .passthrough()
+export type PermissionNotification = z.infer<typeof permissionNotificationSchema>
+
+export const questionTypeSchema = z.enum(['yes_no', 'single_choice', 'multi_choice', 'free_text'])
+export type QuestionType = z.infer<typeof questionTypeSchema>
+
+const questionChoiceSchema = z
+  .object({ id: z.string(), label: z.string(), description: z.string().optional().default('') })
+  .passthrough()
+
+// questionItemSchema is one question of a batch. A type a later Crush adds
+// reads as free text, the one answer every question can take.
+export const questionItemSchema = z
+  .object({
+    id: z.string(),
+    type: questionTypeSchema.catch('free_text'),
+    label: z.string().optional().default(''),
+    question: z.string(),
+    description: z.string().optional().default(''),
+    choices: z.array(questionChoiceSchema).optional().default([]),
+  })
+  .passthrough()
+export type QuestionItem = z.infer<typeof questionItemSchema>
+
+export const questionBatchSchema = z
+  .object({
+    id: z.string(),
+    session_id: z.string(),
+    tool_call_id: z.string().optional().default(''),
+    questions: z.array(questionItemSchema),
+    confirm_title: z.string().optional().default(''),
+    confirm_description: z.string().optional().default(''),
+    root_session_id: z.string().optional().default(''),
+  })
+  .passthrough()
+export type QuestionBatch = z.infer<typeof questionBatchSchema>
+
+export const questionNotificationSchema = z
+  .object({ batch_id: z.string(), session_id: z.string() })
+  .passthrough()
+
+// securePromptSchema is one GPG or SSH prompt. It never carries a secret:
+// the answer goes out in a request body and comes back nowhere.
+export const securePromptSchema = z
+  .object({
+    source: z.enum(['pinentry', 'ssh']),
+    id: z.string(),
+    kind: z.string(),
+    title: z.string(),
+    message: z.string(),
+    details: z.array(z.string()).optional().default([]),
+    retry: z.string().optional().default(''),
+  })
+  .passthrough()
+export type SecurePrompt = z.infer<typeof securePromptSchema>
+
+export const awsSsoSchema = z
+  .object({ command: z.string(), url: z.string().optional().default('') })
+  .passthrough()
+export type AwsSso = z.infer<typeof awsSsoSchema>
+
+// agentEventSchema reads the agent notifications the tab acts on:
+// re_authenticate names a provider, aws_sso_auth carries the refresh
+// command and later its URL, and aws_sso_auth_result its failure text.
+export const agentEventSchema = z
+  .object({
+    type: z.string(),
+    session_id: z.string().optional().default(''),
+    provider_id: z.string().optional().default(''),
+    aws_sso_command: z.string().optional().default(''),
+    aws_sso_url: z.string().optional().default(''),
+    error: z.string().optional().default(''),
+  })
+  .passthrough()
+export type AgentEvent = z.infer<typeof agentEventSchema>
+
 export const bootstrapSchema = z
   .object({
     version: z.string(),
@@ -85,6 +229,12 @@ export const bootstrapSchema = z
     lsp: z.record(z.string(), serverInfoSchema),
     mcp: z.record(z.string(), serverInfoSchema),
     agent_runs: agentRunsSchema,
+    // The interactions waiting for the person when the tab connects.
+    permissions: rowsOf(permissionRequestSchema).optional().default([]),
+    questions: rowsOf(questionBatchSchema).optional().default([]),
+    secure_prompts: rowsOf(securePromptSchema).optional().default([]),
+    signin: signInStateSchema.optional(),
+    aws_sso: awsSsoSchema.optional(),
   })
   .passthrough()
 export type Bootstrap = z.infer<typeof bootstrapSchema>
@@ -128,27 +278,6 @@ export const webErrorSchema = z
   .object({ session_id: z.string(), code: z.string(), error: z.string() })
   .passthrough()
 export type WebError = z.infer<typeof webErrorSchema>
-
-// signInStateSchema is the payload of a signin frame. Only the flow is
-// always there: the gateway omits every field it has nothing to say about,
-// and a flow that ended says why in the fields beside it.
-export const signInStateSchema = z
-  .object({
-    flow_id: z.string(),
-    provider: z.string().optional(),
-    provider_name: z.string().optional(),
-    state: z.string().optional(),
-    kind: z.string().optional(),
-    user_code: z.string().optional(),
-    verification_url: z.string().optional(),
-    expires_at: z.number().optional(),
-    code_entry: z.boolean().optional(),
-    error: z.string().optional(),
-    model_applied: z.boolean().optional(),
-    imported: z.boolean().optional(),
-  })
-  .passthrough()
-export type SignInState = z.infer<typeof signInStateSchema>
 
 // sessionStatusPayloadSchema is the payload of a session_status frame: the
 // row's run state, which is the one place the tab reads it from.
@@ -194,7 +323,7 @@ export const payloadSchemas: Record<string, ZodTypeAny> = {
   model_changed: modelInfoSchema,
   gateway_closing: z.object({ reason: z.string() }).passthrough(),
   web_error: webErrorSchema,
-  secure_prompt: z.object({ prompts: z.array(z.unknown()) }).passthrough(),
+  secure_prompt: z.object({ prompts: rowsOf(securePromptSchema) }).passthrough(),
   signin: signInStateSchema,
   // A shell run streams chunks and then one end frame of the same type, so
   // the schema accepts either shape. Only an end frame carries the fixed
@@ -215,12 +344,12 @@ export const payloadSchemas: Record<string, ZodTypeAny> = {
   file: eventEnvelope(z.object({ session_id: z.string(), path: z.string() }).passthrough()),
   run_complete: eventEnvelope(z.object({ session_id: z.string(), message_id: z.string() }).passthrough()),
   session: sessionEventSchema,
-  permission_request: eventEnvelope(z.object({ session_id: z.string() }).passthrough()),
-  permission_notification: eventEnvelope(z.object({ session_id: z.string() }).passthrough()),
+  permission_request: eventEnvelope(permissionRequestSchema),
+  permission_notification: eventEnvelope(permissionNotificationSchema),
   permission_mode_changed: eventEnvelope(z.object({ mode: z.string() }).passthrough()),
-  question_batch_request: eventEnvelope(z.object({ session_id: z.string() }).passthrough()),
-  question_batch_notification: eventEnvelope(z.object({ session_id: z.string() }).passthrough()),
-  agent_event: eventEnvelope(z.unknown()),
+  question_batch_request: eventEnvelope(questionBatchSchema),
+  question_batch_notification: eventEnvelope(questionNotificationSchema),
+  agent_event: eventEnvelope(agentEventSchema),
   lsp_event: eventEnvelope(z.unknown()),
   mcp_event: eventEnvelope(z.unknown()),
   config_stale: eventEnvelope(z.unknown()),

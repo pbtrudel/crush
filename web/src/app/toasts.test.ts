@@ -1,3 +1,5 @@
+import { act, render } from '@testing-library/react'
+import { createElement, StrictMode, useEffect } from 'react'
 import { describe, expect, it } from 'vitest'
 
 import { HttpError } from '../api/http'
@@ -44,6 +46,16 @@ describe('createToasts', () => {
     expect(toasts.get()).toHaveLength(3)
   })
 
+  it('keeps the action of the newest repeat', () => {
+    const toasts = createToasts()
+    const first = { label: 'Sign in', run: () => undefined }
+    const second = { label: 'Sign in', run: () => undefined }
+    toasts.push('error', 'anthropic asked you to sign in again.', first)
+    toasts.push('error', 'anthropic asked you to sign in again.', second)
+    expect(toasts.get()).toHaveLength(1)
+    expect(toasts.get()[0].action).toBe(second)
+  })
+
   it('gives up an info toast before an error when the stack overflows', () => {
     const toasts = createToasts()
     toasts.push('error', 'refused 0')
@@ -81,7 +93,7 @@ function backgroundStore(): Store<AppState> & AppStore {
 }
 
 describe('forwardGlobalErrors', () => {
-  it('turns a global web_error into a toast and clears it from the store', () => {
+  it('turns a global web_error into a toast, leaving no error behind', () => {
     const store = createAppStore(memoryStorage())
     const toasts = createToasts()
     const stop = forwardGlobalErrors(store, toasts)
@@ -151,8 +163,51 @@ describe('forwardGlobalErrors', () => {
       const stop = forwardGlobalErrors(store, toasts)
       store.applyFrame({ seq: 1, type: 'web_error', payload: { session_id: 's1', code, error: 'the session could not be followed' } })
       expect(toasts.get(), code).toEqual([])
-      expect(store.get().error?.code, code).toBe(code)
+      expect(store.get().error, code).toBeNull()
       stop()
     }
+  })
+
+  it("keeps the session on screen's inline error when a background one is toasted", () => {
+    const store = backgroundStore()
+    const toasts = createToasts()
+    const stop = forwardGlobalErrors(store, toasts)
+    const own = { session_id: 's2', code: 'prompt_failed', error: 'The prompt could not run.' }
+    store.applyFrame({ seq: 1, type: 'web_error', payload: own })
+    store.applyFrame({ seq: 2, type: 'web_error', payload: { session_id: 's1', code: 'summarize_starting', error: 'Crush is starting the agent; compact the session again in a moment' } })
+    expect(toasts.get()).toMatchObject([
+      { tone: 'error', text: 'Parser refactor: Crush is starting the agent; compact the session again in a moment' },
+    ])
+    expect(store.get().error).toEqual(own)
+    stop()
+  })
+
+  // StrictMode runs the shell's effect twice. The queue is what makes the
+  // two runs safe: the first drains the notice and toasts it once, and the
+  // second finds nothing left to say.
+  it('toasts a queued notice once when the effect mounts twice under StrictMode', () => {
+    const store = backgroundStore()
+    const toasts = createToasts()
+    store.applyFrame({ seq: 1, type: 'web_error', payload: { session_id: 's1', code: 'prompt_failed', error: 'The prompt could not run.' } })
+    function Errors() {
+      useEffect(() => forwardGlobalErrors(store, toasts), [])
+      return null
+    }
+    act(() => {
+      render(createElement(StrictMode, null, createElement(Errors)))
+    })
+    expect(toasts.get()).toMatchObject([{ tone: 'error', text: 'Parser refactor: The prompt could not run.' }])
+  })
+
+  it('does not lose a notice queued while the effect is not mounted', () => {
+    const store = backgroundStore()
+    const toasts = createToasts()
+    // StrictMode's cleanup runs between the two mounts; a failure that lands
+    // in that gap waits in the queue for the subscribing run.
+    forwardGlobalErrors(store, toasts)()
+    store.applyFrame({ seq: 1, type: 'web_error', payload: { session_id: 's1', code: 'prompt_failed', error: 'The prompt could not run.' } })
+    const stop = forwardGlobalErrors(store, toasts)
+    expect(toasts.get()).toMatchObject([{ tone: 'error', text: 'Parser refactor: The prompt could not run.' }])
+    stop()
   })
 })

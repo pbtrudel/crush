@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent } from 'react'
 
+import { topDialog } from '../interactions/focus'
 import { toastLifetime, type Toast, type Toasts } from './toasts'
 import styles from './Toaster.module.css'
 
@@ -7,10 +8,15 @@ export interface ToasterProps {
   toasts: Toasts
 }
 
-// focusMain moves focus to the shell's content region when a dismissed
-// toast had it: the dismiss button is about to unmount and focus would
-// otherwise fall to the body.
+// focusMain hands the focus a dismissed toast held back to the page: the
+// dialog on top when one stands, because the shell behind it is inert and
+// cannot take it, or the shell's content region otherwise.
 function focusMain(): void {
+  const top = topDialog()
+  if (top !== null) {
+    top.focus()
+    return
+  }
   const region = document.querySelector('main')
   if (region instanceof HTMLElement) {
     region.focus()
@@ -102,6 +108,20 @@ function ToastItem({ toast, onDismiss }: ToastItemProps) {
   return (
     <div ref={item} className={toast.tone === 'error' ? styles.error : styles.toast}>
       <span className={styles.text}>{toast.text}</span>
+      {toast.action === undefined ? null : (
+        // While a modal stands, its Tab trap keeps the keyboard inside it:
+        // the action is mouse-reachable only (Ruling M22).
+        <button
+          type="button"
+          className={styles.action}
+          onClick={() => {
+            toast.action?.run()
+            onDismiss(toast.id)
+          }}
+        >
+          {toast.action.label}
+        </button>
+      )}
       <button type="button" className={styles.dismiss} aria-label="Dismiss" onClick={() => onDismiss(toast.id)} />
     </div>
   )

@@ -122,6 +122,15 @@ describe('toast colours', () => {
       }
     }
   })
+
+  // The action is a text button in the card's own ink, so the pairs the
+  // test above measures are its contrast in both themes.
+  it('keeps the toast action at 4.5:1 on a toast and on an error in both themes', () => {
+    const source = toaster.replace(/\/\*[\s\S]*?\*\//g, '')
+    const action = /\.action\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect(/color:\s*inherit/.test(action)).toBe(true)
+    expect(/background:\s*transparent/.test(action)).toBe(true)
+  })
 })
 
 describe('end-of-turn colours', () => {

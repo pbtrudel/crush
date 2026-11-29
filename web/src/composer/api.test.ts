@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiClient } from '../api/http'
+import { ApiClient, timeoutCode, timeoutText } from '../api/http'
 import { memoryStorage } from '../app/storage'
-import { createComposerApi } from './api'
+import { askRequestMs, composerRequestMs, createComposerApi, runTimeoutText, type ComposerApi } from './api'
 
 interface Call {
   path: string
@@ -153,5 +153,119 @@ describe('createComposerApi', () => {
       accepted: true,
       skipped: [],
     })
+  })
+})
+
+describe('composer deadlines', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  // hangingApi answers no route: every request waits for an abort.
+  function hangingApi() {
+    const fetchImpl = vi.fn(
+      (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), {
+            once: true,
+          })
+        }),
+    )
+    return createComposerApi(new ApiClient({ storage: memoryStorage({ 'crush.token': 't' }), fetchImpl }))
+  }
+
+  it('lets a command run go after its deadline, saying to check the conversation', async () => {
+    vi.useFakeTimers()
+    const run = hangingApi().runCommand('s1', 'user:fix', {})
+    const settled = expect(run).rejects.toMatchObject({ code: timeoutCode, message: runTimeoutText })
+    await vi.advanceTimersByTimeAsync(composerRequestMs)
+    await settled
+  })
+
+  it('bounds an MCP prompt run the same way', async () => {
+    vi.useFakeTimers()
+    const run = hangingApi().runMcpPrompt(
+      's1',
+      { id: 'gh:t', client_id: 'gh', prompt_id: 't', title: '', description: '', args: [] },
+      {},
+    )
+    const settled = expect(run).rejects.toMatchObject({ code: timeoutCode, message: runTimeoutText })
+    await vi.advanceTimersByTimeAsync(composerRequestMs)
+    await settled
+  })
+
+  it('bounds every route that answers at once', async () => {
+    const routes: [string, (api: ComposerApi) => Promise<unknown>][] = [
+      ['cancel', (api) => api.cancel('s1')],
+      ['clearQueue', (api) => api.clearQueue('s1')],
+      ['attachSkill', (api) => api.attachSkill('go-tests')],
+      ['selectModel', (api) => api.selectModel('p', 'm')],
+      ['setReasoning', (api) => api.setReasoning({ think: true })],
+      ['setPermissionMode', (api) => api.setPermissionMode('yolo')],
+      ['setInputMode', (api) => api.setInputMode('plan')],
+      ['handoffPlan', (api) => api.handoffPlan('s1', 'code')],
+      ['summarize', (api) => api.summarize('s1')],
+      ['exportSession', (api) => api.exportSession('s1')],
+      ['automation', (api) => api.automation('s1', 'goal', 'ship it')],
+      ['addNote', (api) => api.addNote('s1', 'buy milk')],
+    ]
+    for (const [name, run] of routes) {
+      vi.useFakeTimers()
+      const request = run(hangingApi())
+      const settled = expect(request, name).rejects.toMatchObject({ code: timeoutCode, message: timeoutText })
+      await vi.advanceTimersByTimeAsync(composerRequestMs)
+      await settled
+      vi.useRealTimers()
+    }
+  })
+
+  it('gives the side question its own, longer deadline', async () => {
+    vi.useFakeTimers()
+    const ask = hangingApi().ask('s1', 'why?')
+    let done = false
+    void ask.catch(() => {
+      done = true
+    })
+    const settled = expect(ask).rejects.toMatchObject({ code: timeoutCode, message: timeoutText })
+    await vi.advanceTimersByTimeAsync(askRequestMs - 1)
+    expect(done).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await settled
+  })
+
+  it('gives a prompt no deadline, because it carries the files and waits', async () => {
+    vi.useFakeTimers()
+    const send = hangingApi().sendPrompt('s1', { text: 'x', files: [], mentions: [] })
+    void send.catch(() => undefined)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('leaves session creation and the lists without a deadline', async () => {
+    vi.useFakeTimers()
+    const api = hangingApi()
+    const requests: Promise<unknown>[] = [
+      api.createSession(),
+      api.listCommands(),
+      api.listMcpPrompts(),
+      api.listSkills(),
+      api.completeFiles(''),
+      api.providers(),
+    ]
+    for (const request of requests) {
+      void request.catch(() => undefined)
+    }
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('shell runs', () => {
+  it('starts a command and answers its run id, and stops it', async () => {
+    const { api, calls } = fake({ 'POST /api/sessions/s1/shell': { run_id: 'r1' } })
+    expect(await api.runShell('s1', 'go test ./...')).toBe('r1')
+    await api.cancelShell('r 1')
+    expect(calls.map((call) => [call.method, call.path, call.body])).toEqual([
+      ['POST', '/api/sessions/s1/shell', { command: 'go test ./...' }],
+      ['DELETE', '/api/shell/r%201', undefined],
+    ])
   })
 })

@@ -72,6 +72,23 @@
   overflow: auto;
 }
 
+/* A followed run is read from its newest line, and the card around it keeps
+ * room for the dock: on a short window the output takes 40% of the height
+ * instead of its full 480px, so the card's Stop and the dock's buttons stay
+ * in reach. The scroll position belongs to Terminal, not to this rule. */
+.outputFollow {
+  max-height: min(480px, 40vh);
+}
+
+/* The tail says how many of the run's lines it leaves out, above the text it
+ * shows, as the terminal's own pending item does. Its ink is the terminal's
+ * faint one, pinned by ansi.test.ts against the card's own surface. */
+.earlier {
+  padding: 6px 10px 0;
+  color: var(--ansi-fg-dim);
+  font-size: 11px;
+}
+
 .line {
   display: block;
   min-height: 1.5em;

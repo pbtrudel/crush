@@ -64,4 +64,16 @@ describe('EndOfTurn', () => {
     expect(screen.queryByRole('button', { name: 'Retry the last prompt' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument()
   })
+
+  it('offers no prompt Retry for a compaction that found the agent starting', () => {
+    render(
+      <EndOfTurn
+        error={{ session_id: 's1', code: 'summarize_starting', error: 'Crush is starting the agent; compact the session again in a moment' }}
+        retryReason={null}
+        onRetry={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: 'Retry the last prompt' })).toBeNull()
+  })
 })

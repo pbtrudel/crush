@@ -144,6 +144,8 @@ export interface ModelPickerProps {
   // then has already written a newer model, so the answer is dropped.
   generation(): number
   onModel(info: ModelInfo): void
+  // onSignIn opens the sign-in dialog; the panel's last row offers it.
+  onSignIn?(): void
 }
 
 interface ProviderGroup {
@@ -253,7 +255,7 @@ export function useRadioArrows(group: string): RadioArrows {
   return { preview, onKeyDown, onKeyUp, takes, previewAt, reset, forget }
 }
 
-export default function ModelPicker({ model, api, generation, onModel }: ModelPickerProps) {
+export default function ModelPicker({ model, api, generation, onModel, onSignIn }: ModelPickerProps) {
   const popover = usePopover()
   const toasts = useToasts()
   const panelId = useId()
@@ -563,6 +565,20 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
               Think before answering
             </label>
           ) : null}
+          {onSignIn === undefined ? null : (
+            <button
+              type="button"
+              className={styles.footer}
+              onClick={() => {
+                // The panel closes first, so the focus is back on the
+                // picker button for the dialog to return it to.
+                popover.close()
+                onSignIn()
+              }}
+            >
+              Sign in to a provider…
+            </button>
+          )}
         </div>
       ) : null}
     </div>

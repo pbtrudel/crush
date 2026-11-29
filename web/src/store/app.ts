@@ -1,19 +1,27 @@
 import type {
+  AgentEvent,
   AgentRun,
+  AwsSso,
   Bootstrap,
   MessageEvent,
   ModelInfo,
   ParsedFrame,
+  PermissionNotification,
+  PermissionRequest,
+  QuestionBatch,
+  SecurePrompt,
   SessionEvent,
   SessionQueue,
   SessionRow,
   SessionSnapshot,
   SessionStatus,
   SessionStatusPayload,
+  SignInState,
   WebError,
   WireMessage,
 } from '../api/wire'
 import type { ConnectionState } from '../api/stream'
+import { lineAlignWindow } from '../tools/clip'
 import { createStore, type Store } from './store'
 import { readSeen, writeSeen } from './seen'
 
@@ -43,6 +51,25 @@ export interface SessionData {
   generation: number
 }
 
+// ShellRun is one ! command streaming in a session. command is '' for a
+// run another tab started: the frames do not carry it.
+export interface ShellRun {
+  runId: string
+  sessionId: string
+  command: string
+  output: string
+}
+
+// maxShellOutput bounds what a live run holds: the persisted row keeps the
+// whole (truncated by the workspace) output once the run ends.
+export const maxShellOutput = 256 * 1024
+
+// maxEndedShellRuns bounds the ended run ids the tab remembers. The route's
+// answer can arrive after the run's end frame, so a start that names an
+// ended run is stale (Ruling M5); the window only has to cover an answer
+// a slow network delayed.
+export const maxEndedShellRuns = 32
+
 export interface AppState {
   connection: ConnectionState
   bootstrap: Bootstrap | null
@@ -61,6 +88,11 @@ export interface AppState {
   // its answer if one of those writes landed meanwhile. A route answer is
   // the change itself, so applyModel never bumps it.
   modelGeneration: number
+  // signInGeneration counts the sign-in writes the gateway pushed: every
+  // signin frame and every bootstrap. A sign-in route captures it when its
+  // request starts and drops its answer if a frame landed meanwhile, which
+  // a fast flow can beat the answer to the tab with (Ruling M9).
+  signInGeneration: number
   // watchedChildren are the subagent sessions an open tool row follows.
   // They are subscribed after the live sessions and never get a row.
   watchedChildren: string[]
@@ -81,10 +113,18 @@ export interface AppState {
   // the child's last turn is still being written.
   childStatuses: Record<string, SessionStatus>
   lastSeen: Record<string, number>
-  // error is the last web_error frame the gateway sent. The frame is global,
-  // so session_id names the session it concerns and an empty one concerns
-  // the whole tab.
+  // error is the failure the session on screen shows as its end-of-log row,
+  // or a watched subagent's, which its agent row names. A global failure and
+  // a failure of another top-level session are notices instead, so neither
+  // can take the slot the open session's row reads.
   error: WebError | null
+  // notices are the announcements waiting for the toaster, oldest first.
+  notices: Notice[]
+  // failures counts the web_error frames each session has drawn. A
+  // background failure is drained by the toaster as a notice, so a reader
+  // that needs to know one landed (the retry's hold) cannot look at the
+  // error slot; a counter it can compare before and after is what says so.
+  failures: Record<string, number>
   // gatewayClosing records the gateway_closing frame: Crush is shutting down
   // and no reconnect can succeed until the terminal hands out a new link.
   gatewayClosing: boolean
@@ -97,6 +137,29 @@ export interface AppState {
   // planReadySessionId is the session whose ready plan waits for a handoff,
   // or '' when none does.
   planReadySessionId: string
+  // permissions and questions are the requests waiting for the person, in
+  // arrival order, for every session: the frames are global.
+  permissions: PermissionRequest[]
+  questions: QuestionBatch[]
+  // securePrompts is the open GPG and SSH set, as the gateway last sent it.
+  securePrompts: SecurePrompt[]
+  // signIn is the gateway's one sign-in flow, current or last.
+  signIn: SignInState | null
+  // awsSso is a running AWS SSO refresh.
+  awsSso: AwsSso | null
+  // awsSsoRefresh counts the refreshes the tab has seen. The coordinator
+  // sends the same command every time and the gateway clears its refresh
+  // on the result, so a refresh is identified by this count, not by its
+  // text (Ruling M23).
+  awsSsoRefresh: number
+  // shellRuns are the ! commands streaming in any session on this tab,
+  // keyed by run id. A run leaves the map when its end frame arrives; the
+  // persisted shell_command row is what the log keeps then.
+  shellRuns: Record<string, ShellRun>
+  // endedShellRuns are the ids of the runs that have already ended, oldest
+  // first. A start answer that arrives behind its own end frame names one
+  // of these and is ignored (Ruling M5).
+  endedShellRuns: string[]
 }
 
 export const emptySessionData: SessionData = {
@@ -114,6 +177,45 @@ export const emptySessionData: SessionData = {
 // unknownSessionCode is the gateway's answer to a subscribe for a session it
 // does not have (internal/web/stream.go handleSubscribe).
 export const unknownSessionCode = 'unknown_session'
+
+// Notice is something the tab announces once and forgets: a toast's
+// content waiting for the toaster. A global error and a background
+// session's error are notices, so they never take the slot the session on
+// screen's inline row reads. A watched subagent's error does stay in that
+// slot, where its parent's agent row shows it. A re-authentication request
+// and an AWS SSO result are one-off news and join the same queue. A shell
+// command that could not start has no row to land in, so its sentence is
+// news for the session's toast alone (Ruling M13).
+export type Notice =
+  | { kind: 'error'; error: WebError }
+  | { kind: 'reauth'; provider: string }
+  | { kind: 'aws_sso_result'; error: string }
+  | { kind: 'shell_failed'; sessionId: string; error: string }
+
+// maxNotices bounds the queue: a burst keeps its newest entries.
+export const maxNotices = 16
+
+// backgroundErrorCodes are the failures raised for a top-level session
+// the tab is not showing that become toasts naming the session: a prompt
+// that never ran, an agent that was still starting, and a compaction that
+// failed or found the agent starting. A subscribe refusal is the stream's
+// own concern and is dropped.
+export const backgroundErrorCodes: ReadonlySet<string> = new Set([
+  'prompt_failed',
+  'agent_starting',
+  'summarize_failed',
+  'summarize_starting',
+])
+
+// pushNotice appends one notice, keeping the newest maxNotices.
+function pushNotice(notices: Notice[], notice: Notice): Notice[] {
+  return [...notices, notice].slice(-maxNotices)
+}
+
+// countFailure records that the gateway raised an error for a session.
+function countFailure(failures: Record<string, number>, sessionID: string): Record<string, number> {
+  return { ...failures, [sessionID]: (failures[sessionID] ?? 0) + 1 }
+}
 
 // noMessages is the one empty list, so an empty page keeps its identity.
 const noMessages: WireMessage[] = []
@@ -146,16 +248,27 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
     sessionData: {},
     generation: 0,
     modelGeneration: 0,
+    signInGeneration: 0,
     watchedChildren: [],
     knownChildren: [],
     refusedChildren: [],
     childStatuses: {},
     lastSeen: readSeen(storage),
     error: null,
+    notices: [],
+    failures: {},
     gatewayClosing: false,
     permissionMode: 'normal',
     inputMode: 'code',
     planReadySessionId: '',
+    permissions: [],
+    questions: [],
+    securePrompts: [],
+    signIn: null,
+    awsSso: null,
+    awsSsoRefresh: 0,
+    shellRuns: {},
+    endedShellRuns: [],
   })
   // persistSeen writes lastSeen through after an action. Only a new reference
   // is durable: markSeen and pruneSeen hand back their input when they
@@ -183,6 +296,67 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
     applyModel: (info: ModelInfo) =>
       store.set((state) => (state.bootstrap === null ? {} : { bootstrap: { ...state.bootstrap, model: info } })),
     dismissError: () => store.set({ error: null }),
+    // takeNotices hands over the notices of one kind and forgets them. It
+    // writes nothing when there are none, so a listener that calls it
+    // from inside a store update cannot loop.
+    takeNotices: <K extends Notice['kind']>(kind: K): Extract<Notice, { kind: K }>[] => {
+      const all = store.get().notices
+      const taken = all.filter((notice): notice is Extract<Notice, { kind: K }> => notice.kind === kind)
+      if (taken.length === 0) {
+        return []
+      }
+      store.set({ notices: all.filter((notice) => notice.kind !== kind) })
+      return taken
+    },
+    // The resolve actions drop a request the tab answered at once, without
+    // waiting for the notification; the frame that follows changes
+    // nothing.
+    resolvePermission: (id: string) =>
+      store.set((state) => {
+        const permissions = state.permissions.filter((entry) => entry.id !== id)
+        return permissions.length === state.permissions.length ? {} : { permissions }
+      }),
+    resolveQuestion: (batchId: string) =>
+      store.set((state) => {
+        const questions = state.questions.filter((entry) => entry.id !== batchId)
+        return questions.length === state.questions.length ? {} : { questions }
+      }),
+    resolveSecurePrompt: (source: string, id: string) =>
+      store.set((state) => {
+        const securePrompts = state.securePrompts.filter((entry) => entry.source !== source || entry.id !== id)
+        return securePrompts.length === state.securePrompts.length ? {} : { securePrompts }
+      }),
+    // applySignIn writes a sign-in route's answer. generation is the
+    // signInGeneration the caller read when its request began: a frame
+    // that landed since then is newer, whoever it names, so the answer is
+    // dropped (Ruling M9). A frame for the same flow that already moved
+    // past waiting also wins, because a fast flow can beat its own start
+    // answer to the tab.
+    applySignIn: (signIn: SignInState, generation: number) =>
+      store.set((state) => {
+        if (generation !== state.signInGeneration) {
+          return {}
+        }
+        const current = state.signIn
+        if (current !== null && current.flow_id === signIn.flow_id && current.state !== 'waiting') {
+          return {}
+        }
+        return { signIn }
+      }),
+    // startShellRun names a run the composer started. A chunk that beat the
+    // route's answer has opened it already, and its output stays. An id the
+    // tab has seen end is stale, because the end frame can beat the answer
+    // here (Ruling M5).
+    startShellRun: (runId: string, sessionId: string, command: string) =>
+      store.set((state) => {
+        if (state.endedShellRuns.includes(runId)) {
+          return {}
+        }
+        const current = state.shellRuns[runId]
+        return {
+          shellRuns: { ...state.shellRuns, [runId]: { runId, sessionId, command, output: current?.output ?? '' } },
+        }
+      }),
     selectSession: (sessionID: string) => {
       const before = store.get().lastSeen
       store.set((state) => ({
@@ -288,6 +462,12 @@ export interface AppStore {
   releaseSession(sessionID: string): void
   forgetSession(sessionID: string): void
   dismissError(): void
+  takeNotices<K extends Notice['kind']>(kind: K): Extract<Notice, { kind: K }>[]
+  resolvePermission(id: string): void
+  resolveQuestion(batchId: string): void
+  resolveSecurePrompt(source: string, id: string): void
+  applySignIn(signIn: SignInState, generation: number): void
+  startShellRun(runId: string, sessionId: string, command: string): void
   beginOlderPage(sessionID: string): OlderPageTicket | null
   applyOlderPage(ticket: OlderPageTicket, page: MessagesPage): void
   failOlderPage(ticket: OlderPageTicket, error: string): void
@@ -329,6 +509,8 @@ export function reduceBootstrap(state: AppState, payload: Bootstrap): AppState {
     // A bootstrap re-reads the model from the gateway, so a select or
     // reasoning answer captured before it describes the old one.
     modelGeneration: state.modelGeneration + 1,
+    // So does the sign-in, and an answer captured before it is stale.
+    signInGeneration: state.signInGeneration + 1,
     ...(known ?? {}),
     sessionData: resetPages(state.sessionData, generation),
     // The session a bootstrap opens was on screen before it was selected, so
@@ -342,6 +524,22 @@ export function reduceBootstrap(state: AppState, payload: Bootstrap): AppState {
     permissionMode: payload.permission_mode,
     inputMode: payload.input_mode,
     planReadySessionId: payload.plan_ready_session_id,
+    // The interactions the gateway still holds, so a reload keeps the card
+    // it would otherwise have missed. A test fixture may cast a bootstrap
+    // without these, so each falls back to nothing open.
+    permissions: payload.permissions ?? [],
+    questions: payload.questions ?? [],
+    securePrompts: payload.secure_prompts ?? [],
+    signIn: payload.signin ?? null,
+    awsSso: payload.aws_sso ?? null,
+    // A bootstrap that brings a refresh while the tab already had one is
+    // the same refresh, whose count stays; one that brings it back from
+    // nothing is a refresh the tab never saw and gets the next count
+    // (Ruling M23).
+    awsSsoRefresh:
+      state.awsSso === null && (payload.aws_sso ?? null) !== null
+        ? state.awsSsoRefresh + 1
+        : state.awsSsoRefresh,
   }
 }
 
@@ -381,6 +579,10 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
         childStatuses: childEntity
           ? { ...state.childStatuses, [id]: snapshot.busy ? 'running' : 'idle' }
           : state.childStatuses,
+        // A snapshot is a fresh subscribe's answer, and the gateway does not
+        // replay a run it streamed before that subscribe: whatever this
+        // session's live runs held is gone with the old stream (Ruling M5).
+        shellRuns: runsOfOtherSessions(state.shellRuns, id),
         sessionData: {
           ...state.sessionData,
           [id]: {
@@ -501,8 +703,21 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
     }
     case 'web_error': {
       const error = frame.payload as WebError
+      if (error.session_id === '') {
+        return { ...state, notices: pushNotice(state.notices, { kind: 'error', error }) }
+      }
+      const failures = countFailure(state.failures, error.session_id)
+      // A subagent's id joins its parent message and call ids with "$$".
+      const child = state.watchedChildren.includes(error.session_id) || error.session_id.includes('$')
+      if (!child && error.session_id !== state.selectedSessionId) {
+        // A top-level session the tab is not showing: its failure is a
+        // toast or nothing, never the slot the session on screen owns.
+        return backgroundErrorCodes.has(error.code)
+          ? { ...state, failures, notices: pushNotice(state.notices, { kind: 'error', error }) }
+          : state
+      }
       if (error.code !== unknownSessionCode || !state.watchedChildren.includes(error.session_id)) {
-        return { ...state, error }
+        return { ...state, error, failures }
       }
       // The gateway does not have the child's session (yet). The watch has to
       // go, or the later frame that announces the child could never take it
@@ -514,6 +729,7 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
       return {
         ...state,
         error,
+        failures,
         sessionData,
         watchedChildren: state.watchedChildren.filter((id) => id !== error.session_id),
         knownChildren: withoutId(state.knownChildren, error.session_id),
@@ -543,6 +759,127 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
       const queue = frame.payload as SessionQueue
       return { ...state, ...patchSession(state, queue.session_id, { queued: queue.queued }) }
     }
+    case 'permission_request': {
+      const request = (frame.payload as { payload: PermissionRequest }).payload
+      return { ...state, permissions: upsertById(state.permissions, request) }
+    }
+    case 'permission_notification': {
+      // The service answers by tool call; an empty one would match every
+      // request that lacks one, as the gateway's own pending store knows.
+      const note = (frame.payload as { payload: PermissionNotification }).payload
+      if (note.tool_call_id === '') {
+        return state
+      }
+      const permissions = state.permissions.filter((entry) => entry.tool_call_id !== note.tool_call_id)
+      return permissions.length === state.permissions.length ? state : { ...state, permissions }
+    }
+    case 'question_batch_request': {
+      const batch = (frame.payload as { payload: QuestionBatch }).payload
+      return { ...state, questions: upsertById(state.questions, batch) }
+    }
+    case 'question_batch_notification': {
+      const batchId = (frame.payload as { payload: { batch_id: string } }).payload.batch_id
+      const questions = state.questions.filter((entry) => entry.id !== batchId)
+      return questions.length === state.questions.length ? state : { ...state, questions }
+    }
+    case 'run_complete': {
+      // The run that asked is over, so nothing it asked can be answered.
+      // The match is on the asking session alone: a subagent keeps working
+      // after its parent's turn ends, so the top-level session only decides
+      // where its request shows (Ruling M1).
+      const sessionId = (frame.payload as { payload: { session_id: string } }).payload.session_id
+      const permissions = state.permissions.filter((entry) => entry.session_id !== sessionId)
+      const questions = state.questions.filter((entry) => entry.session_id !== sessionId)
+      if (permissions.length === state.permissions.length && questions.length === state.questions.length) {
+        return state
+      }
+      return { ...state, permissions, questions }
+    }
+    case 'secure_prompt': {
+      // The gateway sends the whole open set each time, so a prompt it no
+      // longer lists is answered or gone.
+      return { ...state, securePrompts: (frame.payload as { prompts: SecurePrompt[] }).prompts }
+    }
+    case 'signin': {
+      // Every frame counts as a write, even a repeated one, so an answer
+      // its request started before can tell it was overtaken (Ruling M9).
+      return { ...state, signIn: frame.payload as SignInState, signInGeneration: state.signInGeneration + 1 }
+    }
+    case 'shell_output': {
+      // One run streams chunks and ends with one frame of the same type. A
+      // chunk for a run that has ended is a straggler from before the end,
+      // and it may not reopen the card.
+      const output = frame.payload as {
+        run_id: string
+        session_id: string
+        chunk?: string
+        done?: boolean
+        error?: string
+      }
+      if (state.endedShellRuns.includes(output.run_id)) {
+        return state
+      }
+      if (output.done === true) {
+        const shellRuns = { ...state.shellRuns }
+        delete shellRuns[output.run_id]
+        const failed = output.error ?? ''
+        return {
+          ...state,
+          shellRuns,
+          endedShellRuns: [...state.endedShellRuns, output.run_id].slice(-maxEndedShellRuns),
+          // The exit code is the persisted row's to tell; only a command
+          // that could not start has no row, and its sentence goes to the
+          // session's toast (Ruling M13).
+          notices:
+            failed === ''
+              ? state.notices
+              : pushNotice(state.notices, { kind: 'shell_failed', sessionId: output.session_id, error: failed }),
+        }
+      }
+      const current = state.shellRuns[output.run_id] ?? {
+        runId: output.run_id,
+        sessionId: output.session_id,
+        command: '',
+        output: '',
+      }
+      return {
+        ...state,
+        shellRuns: {
+          ...state.shellRuns,
+          [output.run_id]: { ...current, output: holdShellTail(current.output + (output.chunk ?? '')) },
+        },
+      }
+    }
+    case 'agent_event': {
+      const event = (frame.payload as { payload: AgentEvent }).payload
+      if (event.type === 'aws_sso_auth') {
+        // An event with neither a command nor a URL is not news: the same
+        // state goes back, so nothing redraws and no listener fires.
+        const awsSso = followAwsSso(state.awsSso, event)
+        if (awsSso === state.awsSso) {
+          return state
+        }
+        // A refresh that starts from nothing is a new refresh, however
+        // familiar its command is (Ruling M23).
+        return {
+          ...state,
+          awsSso,
+          awsSsoRefresh:
+            state.awsSso === null && awsSso !== null ? state.awsSsoRefresh + 1 : state.awsSsoRefresh,
+        }
+      }
+      if (event.type === 'aws_sso_auth_result') {
+        return {
+          ...state,
+          awsSso: null,
+          notices: pushNotice(state.notices, { kind: 'aws_sso_result', error: event.error ?? '' }),
+        }
+      }
+      if (event.type === 're_authenticate' && (event.provider_id ?? '') !== '') {
+        return { ...state, notices: pushNotice(state.notices, { kind: 'reauth', provider: event.provider_id }) }
+      }
+      return state
+    }
     default: {
       return state
     }
@@ -560,6 +897,119 @@ function upsertMessage(messages: WireMessage[], next: WireMessage): WireMessage[
   const copy = messages.slice()
   copy[index] = next
   return copy
+}
+
+// upsertById replaces an entry with the same id in place, or appends it.
+function upsertById<T extends { id: string }>(entries: T[], next: T): T[] {
+  const index = entries.findIndex((entry) => entry.id === next.id)
+  if (index < 0) {
+    return [...entries, next]
+  }
+  const copy = entries.slice()
+  copy[index] = next
+  return copy
+}
+
+// holdShellTail keeps the last maxShellOutput units of a run's output. The
+// cut is a text index, so it can land inside a line: when a line starts
+// within lineAlignWindow of it, the window starts after that line instead,
+// dropping the partial one and any escape sequence it split. Farther than
+// that (and with no newline at all) the raw cut stands, moved off a split
+// surrogate pair so the terminal never receives half a character.
+function holdShellTail(text: string): string {
+  if (text.length <= maxShellOutput) {
+    return text
+  }
+  let start = text.length - maxShellOutput
+  const newline = text.indexOf('\n', start)
+  if (newline >= 0 && newline - start <= lineAlignWindow) {
+    return text.slice(newline + 1)
+  }
+  const unit = text.charCodeAt(start)
+  if (unit >= 0xdc00 && unit <= 0xdfff) {
+    start += 1
+  }
+  return text.slice(start)
+}
+
+// runsOfOtherSessions drops the live runs of one session and hands the map
+// back unchanged when it held none, so the other cards keep their objects.
+function runsOfOtherSessions(runs: Record<string, ShellRun>, sessionID: string): Record<string, ShellRun> {
+  const held = Object.values(runs).some((run) => run.sessionId === sessionID)
+  if (!held) {
+    return runs
+  }
+  const out: Record<string, ShellRun> = {}
+  for (const [id, run] of Object.entries(runs)) {
+    if (run.sessionId !== sessionID) {
+      out[id] = run
+    }
+  }
+  return out
+}
+
+// followAwsSso folds one aws_sso_auth event into the refresh, the way the
+// gateway's pending store does: a command starts or replaces it, a URL
+// fills it in, and an event with neither changes nothing.
+function followAwsSso(current: AwsSso | null, event: AgentEvent): AwsSso | null {
+  const command = event.aws_sso_command ?? ''
+  const url = event.aws_sso_url ?? ''
+  if (command === '' && url === '') {
+    return current
+  }
+  return {
+    command: command !== '' ? command : (current?.command ?? ''),
+    url: url !== '' ? url : (current?.url ?? ''),
+  }
+}
+
+// ownerSession is the session a request shows on: the top-level session
+// the gateway resolved, or the one that asked when it sent none.
+export function ownerSession(entry: { session_id: string; root_session_id?: string }): string {
+  return entry.root_session_id || entry.session_id
+}
+
+// shownIn reports whether a request belongs on the view of sessionId. A
+// request whose session no row lists (a title session, a failed list)
+// shows wherever the person is: otherwise nobody could answer it.
+function shownIn(state: AppState, entry: { session_id: string; root_session_id?: string }, sessionId: string | null) {
+  const owner = ownerSession(entry)
+  return owner === sessionId || !state.sessions.some((row) => row.id === owner)
+}
+
+export function permissionFor(state: AppState, sessionId: string | null): PermissionRequest | null {
+  return state.permissions.find((entry) => shownIn(state, entry, sessionId)) ?? null
+}
+
+export function permissionCount(state: AppState, sessionId: string | null): number {
+  return state.permissions.filter((entry) => shownIn(state, entry, sessionId)).length
+}
+
+export function questionFor(state: AppState, sessionId: string | null): QuestionBatch | null {
+  return state.questions.find((entry) => shownIn(state, entry, sessionId)) ?? null
+}
+
+// A touch is answered by the key itself, so it is a notice, never a
+// dialog the person could be stuck in.
+export function secureDialogPrompt(state: AppState): SecurePrompt | null {
+  return state.securePrompts.find((entry) => entry.kind !== 'touch') ?? null
+}
+
+export function touchPrompt(state: AppState): SecurePrompt | null {
+  return state.securePrompts.find((entry) => entry.kind === 'touch') ?? null
+}
+
+// shellRunFor answers the newest live run of a session. It hands back the
+// run object itself, so a chunk of another session leaves the answer (and
+// with it the card reading it) alone.
+export function shellRunFor(state: AppState, sessionId: string | null): ShellRun | null {
+  let newest: ShellRun | null = null
+  for (const run of Object.values(state.shellRuns)) {
+    if (run.sessionId === sessionId) {
+      newest = run
+    }
+  }
+  return newest
 }
 
 function patchSession(state: AppState, sessionID: string, patch: Partial<SessionData>): Partial<AppState> {
@@ -679,6 +1129,10 @@ function dropSession(state: AppState, sessionID: string): AppState {
     childStatuses: withoutStatus(state.childStatuses, sessionID),
     selectedSessionId,
     lastSeen: withoutKey(state.lastSeen, sessionID),
+    failures: withoutKey(state.failures, sessionID),
+    // A run of a deleted session has no row to end in, and its card could
+    // never leave the screen.
+    shellRuns: runsOfOtherSessions(state.shellRuns, sessionID),
     error: errorForSelection(state.error, selectedSessionId),
   }
 }
@@ -855,12 +1309,10 @@ export function connectionNotice(state: AppState): ConnectionNotice {
 
 // errorForSelection drops an error that names a session the tab is no longer
 // on, so a stale message neither shows up later nor comes back when the
-// selection returns. An error with an empty session_id is global and stays.
+// selection returns. A global error never reaches the slot: reduceFrame
+// turns it into a notice, so only a named session's error can survive here.
 function errorForSelection(error: WebError | null, selectedSessionId: string | null): WebError | null {
-  if (error === null || error.session_id === '') {
-    return error
-  }
-  return error.session_id === selectedSessionId ? error : null
+  return error !== null && error.session_id === selectedSessionId ? error : null
 }
 
 // visibleSessionError is the error of the session on screen, and only that:

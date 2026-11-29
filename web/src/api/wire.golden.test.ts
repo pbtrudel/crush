@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import golden from '../../../internal/web/testdata/frames.golden.json'
 import { parsePart } from '../chat/parts'
-import { frameSchema, parseFrame, payloadSchemas } from './wire'
+import { bootstrapSchema, frameSchema, parseFrame, payloadSchemas } from './wire'
 
 const frames = golden as Record<string, unknown>
 
@@ -107,6 +107,53 @@ describe('the wire contract', () => {
       if (drawn.has(part.type)) {
         expect(parsePart(part.type, part.data), part.type).not.toBeNull()
       }
+    }
+  })
+})
+
+describe('interaction schemas', () => {
+  it('reads a subagent request with its top-level session', () => {
+    const frame = parseFrame(
+      JSON.stringify({
+        seq: 1,
+        type: 'permission_request',
+        payload: {
+          type: 'created',
+          payload: { id: 'p1', session_id: 'm$$c', tool_name: 'bash', params: { command: 'ls' }, root_session_id: 's1' },
+        },
+      }),
+    )
+    const request = (frame.payload as { payload: Record<string, unknown> }).payload
+    expect(request).toMatchObject({ id: 'p1', session_id: 'm$$c', root_session_id: 's1', danger: '', description: '' })
+  })
+
+  it('reads an unknown question type as free text', () => {
+    const frame = parseFrame(
+      JSON.stringify({
+        seq: 1,
+        type: 'question_batch_request',
+        payload: { type: 'created', payload: { id: 'q', session_id: 's1', questions: [{ id: 'a', type: 'slider', question: 'How much?' }] } },
+      }),
+    )
+    const batch = (frame.payload as { payload: { questions: { type: string; choices: unknown[] }[] } }).payload
+    expect(batch.questions[0]).toMatchObject({ type: 'free_text', choices: [] })
+  })
+
+  it('drops one unreadable request instead of the whole bootstrap, and says so without its content', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const golden = structuredClone(frames.bootstrap) as { payload: Record<string, unknown> }
+      golden.payload.permissions = [{ id: 'p1', session_id: 's1', tool_name: 'bash' }, { nope: true }]
+      golden.payload.secure_prompts = [{ source: 'ssh', id: 'x', kind: 'password', title: 'SSH', message: 'pw' }]
+      const parsed = bootstrapSchema.parse(golden.payload)
+      expect(parsed.permissions.map((entry) => entry.id)).toEqual(['p1'])
+      expect(parsed.questions).toEqual([])
+      expect(parsed.secure_prompts[0]).toMatchObject({ details: [], retry: '' })
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn).toHaveBeenCalledWith('web: dropping a row the client cannot read')
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('nope')
+    } finally {
+      warn.mockRestore()
     }
   })
 })

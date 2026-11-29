@@ -170,7 +170,7 @@ function AgentBody({ call, result, status, messageId, depth }: ToolBodyProps) {
         </ToolSection>
       ) : (
         <ToolSection label="Answer">
-          <div className={styles.document}>
+          <div className={styles.document} role="group" tabIndex={0} aria-label="Subagent answer">
             <Markdown source={result.content} />
           </div>
         </ToolSection>

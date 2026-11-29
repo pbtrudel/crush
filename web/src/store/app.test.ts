@@ -1,18 +1,30 @@
 import { describe, expect, it } from 'vitest'
 
-import { bootstrapSchema, type Bootstrap, type ParsedFrame } from '../api/wire'
+import golden from '../../../internal/web/testdata/frames.golden.json'
+import { bootstrapSchema, parseFrame, type Bootstrap, type ParsedFrame } from '../api/wire'
 import { memoryStorage } from '../app/storage'
 import {
+  backgroundErrorCodes,
   connectionNotice,
   createAppStore,
   emptySessionData,
   isUnread,
   isUnreadRow,
+  maxEndedShellRuns,
   maxKnownChildren,
+  maxNotices,
+  maxShellOutput,
   maxSubscriptions,
+  ownerSession,
+  permissionCount,
+  permissionFor,
+  questionFor,
   reduceBootstrap,
   reduceFrame,
   reduceOlderPage,
+  secureDialogPrompt,
+  shellRunFor,
+  touchPrompt,
   visibleMessages,
   visibleSessionError,
   wantedSubscriptions,
@@ -47,6 +59,9 @@ const bootstrap: Bootstrap = {
   lsp: {},
   mcp: {},
   agent_runs: [],
+  permissions: [],
+  questions: [],
+  secure_prompts: [],
 } as Bootstrap
 
 function frame(type: string, payload: unknown, seq = 1, sessionId?: string): ParsedFrame {
@@ -89,7 +104,8 @@ describe('reduceBootstrap', () => {
 
   it('clears the last web_error', () => {
     const store = createAppStore(memoryStorage())
-    store.applyFrame(frame('web_error', { session_id: '', code: 'gateway', error: 'the gateway is busy' }, 7))
+    store.set({ selectedSessionId: 's1' })
+    store.applyFrame(frame('web_error', { session_id: 's1', code: 'gateway', error: 'the gateway is busy' }, 7))
     expect(store.get().error).not.toBeNull()
     // A bootstrap is the gateway saying it is alive now: an error from the
     // previous connection must not outlive it.
@@ -637,7 +653,8 @@ describe('the connection notice', () => {
 describe('AppStore.dismissError', () => {
   it('clears the last web_error', () => {
     const store = createAppStore(memoryStorage())
-    store.applyFrame(frame('web_error', { session_id: '', code: 'gateway', error: 'the gateway is busy' }, 7))
+    store.set({ selectedSessionId: 's1' })
+    store.applyFrame(frame('web_error', { session_id: 's1', code: 'agent_busy', error: 'busy' }, 7))
     expect(store.get().error).not.toBeNull()
     store.dismissError()
     expect(store.get().error).toBeNull()
@@ -669,19 +686,24 @@ describe('wantedSubscriptions', () => {
 })
 
 describe('web_error frames', () => {
-  it('keeps a global error whichever session is selected', () => {
+  it('keeps a global error as a notice whichever session is selected', () => {
     const start = reduceBootstrap(createAppStore(memoryStorage()).get(), bootstrap)
     const next = reduceFrame(start, frame('web_error', { session_id: '', code: 'gateway', error: 'the gateway is busy' }, 7))
-    expect(next.error?.error).toBe('the gateway is busy')
-    // It belongs to the whole tab, so it is never a session row's error.
+    expect(next.notices.map((notice) => (notice.kind === 'error' ? notice.error.error : notice.kind))).toEqual([
+      'the gateway is busy',
+    ])
+    // It belongs to the whole tab, so it is never the slot a session row's
+    // error comes from.
+    expect(next.error).toBeNull()
     expect(visibleSessionError({ ...next, selectedSessionId: 's2' })).toBeNull()
   })
 
   it('shows a session error only while that session is selected', () => {
     const start = reduceBootstrap(createAppStore(memoryStorage()).get(), bootstrap)
-    const next = reduceFrame(start, frame('web_error', { session_id: 's2', code: 'agent_busy', error: 'busy' }, 7))
-    expect(visibleSessionError(next)).toBeNull()
-    expect(visibleSessionError({ ...next, selectedSessionId: 's2' })?.error).toBe('busy')
+    const shown = { ...start, selectedSessionId: 's2' }
+    const next = reduceFrame(shown, frame('web_error', { session_id: 's2', code: 'agent_busy', error: 'busy' }, 7))
+    expect(visibleSessionError(next)?.error).toBe('busy')
+    expect(visibleSessionError({ ...next, selectedSessionId: 's1' })).toBeNull()
   })
 
   it('has no session error to show before one arrives', () => {
@@ -710,7 +732,9 @@ describe('web_error frames', () => {
     store.applyBootstrap(bootstrap)
     store.applyFrame(frame('web_error', { session_id: '', code: 'gateway', error: 'the gateway is busy' }, 7))
     store.selectSession('s2')
-    expect(store.get().error?.error).toBe('the gateway is busy')
+    expect(store.get().notices.map((notice) => (notice.kind === 'error' ? notice.error.error : notice.kind))).toEqual([
+      'the gateway is busy',
+    ])
   })
 
   it('drops a per-session error when a bootstrap moves the selection', () => {
@@ -1276,5 +1300,584 @@ describe('composer state', () => {
     store.applyBootstrap(bootstrap)
     store.applyModel({ ...bootstrap.model, id: 'm2', name: 'Model Two' })
     expect(store.get().bootstrap?.model.name).toBe('Model Two')
+  })
+})
+
+describe('error notices', () => {
+  function twoSessions() {
+    const store = createAppStore(memoryStorage())
+    store.set({
+      sessions: [
+        { id: 's1', parent_session_id: '', title: 'Parser refactor', message_count: 2, updated_at: 20, status: 'idle' },
+        { id: 's2', parent_session_id: '', title: 'Tests', message_count: 0, updated_at: 10, status: 'idle' },
+      ],
+      selectedSessionId: 's1',
+    })
+    return store
+  }
+  const own = { session_id: 's1', code: 'prompt_failed', error: 'The prompt could not run.' }
+
+  it("keeps the selected session's error when a background one lands", () => {
+    const store = twoSessions()
+    store.applyFrame(frame('web_error', own))
+    store.applyFrame(frame('web_error', { session_id: 's2', code: 'prompt_failed', error: 'The prompt could not run.' }, 2))
+    expect(store.get().error).toEqual(own)
+    expect(store.takeNotices('error').map((notice) => notice.error.session_id)).toEqual(['s2'])
+    expect(store.get().notices).toEqual([])
+  })
+
+  it('keeps it when a global one lands', () => {
+    const store = twoSessions()
+    store.applyFrame(frame('web_error', own))
+    store.applyFrame(frame('web_error', { session_id: '', code: 'mcp_auth_failed', error: 'The MCP server could not be authorised.' }, 2))
+    expect(store.get().error).toEqual(own)
+    expect(store.takeNotices('error')).toHaveLength(1)
+  })
+
+  it('drops a refusal for a session the tab is not showing', () => {
+    const store = twoSessions()
+    store.applyFrame(frame('web_error', own))
+    store.applyFrame(frame('web_error', { session_id: 's2', code: 'unknown_session', error: 'no such session' }, 2))
+    expect(store.get().error).toEqual(own)
+    expect(store.get().notices).toEqual([])
+  })
+
+  it('keeps the newest notices only', () => {
+    const store = twoSessions()
+    for (let index = 0; index < maxNotices + 3; index += 1) {
+      store.applyFrame(frame('web_error', { session_id: '', code: 'x', error: `e${index}` }, index + 1))
+    }
+    const notices = store.takeNotices('error')
+    expect(notices).toHaveLength(maxNotices)
+    expect(notices[0].error.error).toBe('e3')
+  })
+
+  it('keeps the queued notices across a bootstrap', () => {
+    const store = twoSessions()
+    store.applyFrame(frame('web_error', { session_id: 's2', code: 'prompt_failed', error: 'The prompt could not run.' }, 2))
+    store.applyBootstrap(bootstrap)
+    expect(store.takeNotices('error').map((notice) => notice.error.session_id)).toEqual(['s2'])
+  })
+
+  it('treats a compaction that found the agent starting as background news', () => {
+    expect(backgroundErrorCodes.has('summarize_starting')).toBe(true)
+  })
+
+  it('writes nothing when there is nothing to take', () => {
+    const store = twoSessions()
+    let calls = 0
+    store.subscribe(() => {
+      calls += 1
+    })
+    expect(store.takeNotices('error')).toEqual([])
+    expect(calls).toBe(0)
+  })
+})
+
+describe('interactions', () => {
+  const rows = [
+    { id: 's1', parent_session_id: '', title: 'Parser refactor', message_count: 2, updated_at: 20, status: 'idle' as const },
+    { id: 's2', parent_session_id: '', title: 'Tests', message_count: 0, updated_at: 10, status: 'idle' as const },
+  ]
+  const permission = (id: string, sessionId: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    session_id: sessionId,
+    tool_call_id: `tc-${id}`,
+    tool_name: 'bash',
+    description: '',
+    action: 'execute',
+    path: '',
+    danger: '',
+    root_session_id: sessionId,
+    ...extra,
+  })
+  const batch = (id: string, sessionId: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    session_id: sessionId,
+    tool_call_id: `tc-${id}`,
+    questions: [{ id: 'q1', type: 'free_text', label: '', question: 'Which?', description: '', choices: [] }],
+    confirm_title: '',
+    confirm_description: '',
+    root_session_id: sessionId,
+    ...extra,
+  })
+  const created = (type: string, payload: unknown, seq = 1) => frame(type, { type: 'created', payload }, seq)
+  function seeded() {
+    const store = createAppStore(memoryStorage())
+    store.set({ sessions: rows, selectedSessionId: 's1' })
+    return store
+  }
+
+  it('restores the open requests from a bootstrap, so a reload keeps the card', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap({
+      ...bootstrap,
+      permissions: [permission('p1', 's1')],
+      questions: [batch('b1', 's2')],
+      secure_prompts: [{ source: 'pinentry', id: 'g1', kind: 'passphrase', title: 'GPG passphrase', message: 'Unlock', details: [], retry: '' }],
+      signin: { flow_id: 'f1', state: 'waiting', kind: 'device', user_code: 'AB-CD' },
+      aws_sso: { command: 'aws sso login', url: '' },
+    } as Bootstrap)
+    const state = store.get()
+    expect(permissionFor(state, 's1')?.id).toBe('p1')
+    expect(questionFor(state, 's2')?.id).toBe('b1')
+    expect(secureDialogPrompt(state)?.id).toBe('g1')
+    expect(state.signIn?.user_code).toBe('AB-CD')
+    expect(state.awsSso).toEqual({ command: 'aws sso login', url: '' })
+  })
+
+  it('reads a bootstrap without the fields as nothing open', () => {
+    const store = createAppStore(memoryStorage())
+    const bare = { ...bootstrap } as Record<string, unknown>
+    delete bare.permissions
+    delete bare.questions
+    delete bare.secure_prompts
+    store.applyBootstrap(bare as unknown as Bootstrap)
+    expect(store.get()).toMatchObject({ permissions: [], questions: [], securePrompts: [], signIn: null, awsSso: null })
+  })
+
+  it('closes a request answered elsewhere', () => {
+    const store = seeded()
+    store.applyFrame(created('permission_request', permission('p1', 's1')))
+    store.applyFrame(created('permission_request', permission('p2', 's1'), 2))
+    expect(permissionCount(store.get(), 's1')).toBe(2)
+    store.applyFrame(frame('permission_notification', { type: 'updated', payload: { session_id: 's1', tool_call_id: 'tc-p1', granted: true } }, 3))
+    expect(permissionFor(store.get(), 's1')?.id).toBe('p2')
+    store.applyFrame(frame('permission_notification', { type: 'updated', payload: { session_id: 's1', tool_call_id: '' } }, 4))
+    expect(permissionCount(store.get(), 's1')).toBe(1)
+  })
+
+  it('closes a question batch answered elsewhere, and keeps one request per id', () => {
+    const store = seeded()
+    store.applyFrame(created('question_batch_request', batch('b1', 's1')))
+    store.applyFrame(created('question_batch_request', batch('b1', 's1'), 2))
+    expect(store.get().questions).toHaveLength(1)
+    store.applyFrame(frame('question_batch_notification', { type: 'updated', payload: { batch_id: 'b1', session_id: 's1' } }, 3))
+    expect(questionFor(store.get(), 's1')).toBeNull()
+  })
+
+  // A subagent keeps working after its parent's turn ends, so only the run
+  // of the exact session that asked closes its requests; the top-level
+  // session is for display alone (Ruling M1).
+  it('closes what a finished run asked, its subagents excepted', () => {
+    const store = seeded()
+    store.applyFrame(created('permission_request', permission('p1', 's1')))
+    store.applyFrame(created('permission_request', permission('p2', 'm$$c', { root_session_id: 's1' }), 2))
+    store.applyFrame(created('question_batch_request', batch('b2', 's2'), 3))
+    store.applyFrame(frame('run_complete', { type: 'created', payload: { session_id: 's1', message_id: 'a1' } }, 4, 's1'))
+    expect(store.get().permissions.map((entry) => entry.id)).toEqual(['p2'])
+    expect(questionFor(store.get(), 's2')?.id).toBe('b2')
+    store.applyFrame(frame('run_complete', { type: 'created', payload: { session_id: 'm$$c', message_id: 'a2' } }, 5))
+    expect(store.get().permissions).toEqual([])
+  })
+
+  it("shows a subagent's request on its parent, and nowhere else", () => {
+    const store = seeded()
+    store.applyFrame(created('permission_request', permission('p2', 'm$$c', { root_session_id: 's1' })))
+    expect(ownerSession(store.get().permissions[0])).toBe('s1')
+    expect(permissionFor(store.get(), 's1')?.id).toBe('p2')
+    expect(permissionFor(store.get(), 's2')).toBeNull()
+  })
+
+  it('shows a request whose session no row lists wherever the person is', () => {
+    const store = seeded()
+    store.applyFrame(created('permission_request', permission('p9', 'title-s1', { root_session_id: '' })))
+    expect(permissionFor(store.get(), 's2')?.id).toBe('p9')
+    expect(permissionFor(store.get(), null)?.id).toBe('p9')
+  })
+
+  it('drops a request the tab answered, once', () => {
+    const store = seeded()
+    store.applyFrame(created('permission_request', permission('p1', 's1')))
+    store.applyFrame(created('question_batch_request', batch('b1', 's1'), 2))
+    store.resolvePermission('p1')
+    store.resolveQuestion('b1')
+    expect(store.get()).toMatchObject({ permissions: [], questions: [] })
+    let calls = 0
+    store.subscribe(() => {
+      calls += 1
+    })
+    store.resolvePermission('p1')
+    expect(calls).toBe(0)
+  })
+
+  it('keeps the whole open set of secure prompts, touches apart', () => {
+    const store = seeded()
+    const touch = { source: 'ssh', id: 't1', kind: 'touch', title: 'Security key', message: 'Touch it', details: [], retry: '' }
+    const pass = { source: 'ssh', id: 'p1', kind: 'password', title: 'SSH', message: 'Password', details: [], retry: '' }
+    store.applyFrame(frame('secure_prompt', { prompts: [touch, pass] }))
+    expect(secureDialogPrompt(store.get())?.id).toBe('p1')
+    expect(touchPrompt(store.get())?.id).toBe('t1')
+    store.resolveSecurePrompt('ssh', 'p1')
+    expect(secureDialogPrompt(store.get())).toBeNull()
+    store.applyFrame(frame('secure_prompt', { prompts: [] }, 2))
+    expect(touchPrompt(store.get())).toBeNull()
+  })
+
+  it('never lets an older sign-in answer undo a newer frame', () => {
+    const store = seeded()
+    store.applyFrame(frame('signin', { flow_id: 'f1', state: 'done', provider_name: 'GitHub Copilot' }))
+    // Both answers were captured after the frame, so the generation fits;
+    // the flow itself is what stops the first, which is already done.
+    const current = store.get().signInGeneration
+    store.applySignIn({ flow_id: 'f1', state: 'waiting', user_code: 'AB-CD' }, current)
+    expect(store.get().signIn?.state).toBe('done')
+    store.applySignIn({ flow_id: 'f2', state: 'waiting', user_code: 'EF-GH' }, current)
+    expect(store.get().signIn?.flow_id).toBe('f2')
+  })
+
+  // A route answer captured its generation when the request began (Ruling
+  // M9); a frame that landed meanwhile is newer, whoever it names.
+  it('drops a sign-in answer a frame overtook', () => {
+    const store = seeded()
+    const started = store.get().signInGeneration
+    store.applyFrame(frame('signin', { flow_id: 'f2', state: 'waiting', user_code: 'EF-GH' }))
+    store.applySignIn({ flow_id: 'f1', state: 'waiting', user_code: 'AB-CD' }, started)
+    expect(store.get().signIn?.flow_id).toBe('f2')
+  })
+
+  it('bumps the sign-in generation for every frame and every bootstrap', () => {
+    const store = createAppStore(memoryStorage())
+    expect(store.get().signInGeneration).toBe(0)
+    store.applyBootstrap(bootstrap)
+    const afterBootstrap = store.get().signInGeneration
+    expect(afterBootstrap).toBe(1)
+    store.applyFrame(frame('signin', { flow_id: 'f1', state: 'waiting' }))
+    expect(store.get().signInGeneration).toBe(afterBootstrap + 1)
+    store.applyFrame(frame('signin', { flow_id: 'f2', state: 'waiting' }, 2))
+    expect(store.get().signInGeneration).toBe(afterBootstrap + 2)
+  })
+
+  it('follows an AWS SSO refresh and announces its end', () => {
+    const store = seeded()
+    const event = (payload: Record<string, unknown>, seq: number) =>
+      frame('agent_event', { type: 'created', payload: { type: 'aws_sso_auth', ...payload } }, seq)
+    store.applyFrame(event({ aws_sso_command: 'aws sso login --profile dev' }, 1))
+    store.applyFrame(event({ aws_sso_url: 'https://device.sso.example/?code=AB' }, 2))
+    expect(store.get().awsSso).toEqual({ command: 'aws sso login --profile dev', url: 'https://device.sso.example/?code=AB' })
+    store.applyFrame(frame('agent_event', { type: 'created', payload: { type: 'aws_sso_auth_result', error: '' } }, 3))
+    expect(store.get().awsSso).toBeNull()
+    expect(store.takeNotices('aws_sso_result')).toEqual([{ kind: 'aws_sso_result', error: '' }])
+  })
+
+  // The coordinator sends the same refresh command every time and the
+  // gateway clears its refresh on the result, so a refresh is identified
+  // by its count, not by its command (Ruling M23).
+  it('counts each AWS SSO refresh', () => {
+    const store = seeded()
+    const event = (payload: Record<string, unknown>, seq: number) =>
+      frame('agent_event', { type: 'created', payload: { type: 'aws_sso_auth', ...payload } }, seq)
+    const result = (seq: number) =>
+      frame('agent_event', { type: 'created', payload: { type: 'aws_sso_auth_result', error: '' } }, seq)
+    expect(store.get().awsSsoRefresh).toBe(0)
+    store.applyFrame(event({ aws_sso_command: 'aws sso login' }, 1))
+    expect(store.get().awsSsoRefresh).toBe(1)
+    store.applyFrame(event({ aws_sso_url: 'https://device.sso.example/?code=AB' }, 2))
+    expect(store.get().awsSsoRefresh).toBe(1)
+    store.applyFrame(result(3))
+    expect(store.get().awsSsoRefresh).toBe(1)
+    store.applyFrame(event({ aws_sso_command: 'aws sso login' }, 4))
+    expect(store.get().awsSsoRefresh).toBe(2)
+  })
+
+  // A reload hands the tab the refresh through the bootstrap: one the tab
+  // still holds keeps its count, one that comes back after the state was
+  // empty is a refresh the tab never saw and gets the next count.
+  it('counts a bootstrap refresh the tab never saw', () => {
+    const running = { ...bootstrap, aws_sso: { command: 'aws sso login', url: '' } } as Bootstrap
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(running)
+    expect(store.get().awsSsoRefresh).toBe(1)
+    store.applyBootstrap(running)
+    expect(store.get().awsSsoRefresh).toBe(1)
+    store.applyBootstrap(bootstrap)
+    expect(store.get().awsSso).toBeNull()
+    expect(store.get().awsSsoRefresh).toBe(1)
+    store.applyBootstrap(running)
+    expect(store.get().awsSsoRefresh).toBe(2)
+  })
+
+  it('leaves everything alone for an AWS SSO event with neither command nor URL', () => {
+    const store = seeded()
+    const before = store.get()
+    const event = frame('agent_event', { type: 'created', payload: { type: 'aws_sso_auth' } }, 3)
+    expect(reduceFrame(before, event)).toBe(before)
+    let calls = 0
+    store.subscribe(() => {
+      calls += 1
+    })
+    store.applyFrame(event)
+    expect(store.get()).toBe(before)
+    expect(calls).toBe(0)
+  })
+
+  it('turns a re-authentication event into a notice', () => {
+    const store = seeded()
+    store.applyFrame(frame('agent_event', { type: 'created', payload: { type: 're_authenticate', provider_id: 'anthropic' } }))
+    expect(store.takeNotices('reauth')).toEqual([{ kind: 'reauth', provider: 'anthropic' }])
+  })
+
+  it('keeps a re-authentication notice across a bootstrap', () => {
+    const store = seeded()
+    store.applyFrame(frame('agent_event', { type: 'created', payload: { type: 're_authenticate', provider_id: 'anthropic' } }))
+    store.applyBootstrap(bootstrap)
+    expect(store.takeNotices('reauth')).toEqual([{ kind: 'reauth', provider: 'anthropic' }])
+  })
+
+  // A secret goes out in a request body and comes back nowhere, so the
+  // shapes the store keeps describe the prompt and the flow alone. The
+  // frames come from the golden file, the gateway's own bodies.
+  it('stores no secret from a secure prompt or a sign-in frame', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyFrame(parseFrame(JSON.stringify(golden.secure_prompt)))
+    store.applyFrame(parseFrame(JSON.stringify(golden.signin)))
+    const state = store.get()
+    expect(Object.keys(state.securePrompts[0]).sort()).toEqual(['details', 'id', 'kind', 'message', 'retry', 'source', 'title'])
+    expect(Object.keys(state.signIn ?? {}).sort()).toEqual([
+      'flow_id',
+      'kind',
+      'provider',
+      'provider_name',
+      'state',
+      'user_code',
+      'verification_url',
+    ])
+    for (const key of ['secret', 'passphrase', 'pin', 'api_key', 'code', 'token', 'password']) {
+      expect(state.securePrompts[0]).not.toHaveProperty(key)
+      expect(state.signIn).not.toHaveProperty(key)
+    }
+  })
+})
+
+// wellFormed reports whether every surrogate in the string has its pair: a
+// UTF-16 string a terminal renders must never hold half of one.
+function wellFormed(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(index + 1)
+      if (next < 0xdc00 || next > 0xdfff) {
+        return false
+      }
+      index += 1
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false
+    }
+  }
+  return true
+}
+
+describe('shell runs', () => {
+  const rows = [
+    { id: 's1', parent_session_id: '', title: 'One', message_count: 0, updated_at: 2, status: 'idle' as const },
+    { id: 's2', parent_session_id: '', title: 'Two', message_count: 0, updated_at: 1, status: 'idle' as const },
+  ]
+  const chunk = (runId: string, text: string, seq = 1, sessionId = 's1') =>
+    frame('shell_output', { run_id: runId, session_id: sessionId, chunk: text }, seq, sessionId)
+  const end = (runId: string, extra: Record<string, unknown> = {}, seq = 9, sessionId = 's1') =>
+    frame('shell_output', { run_id: runId, session_id: sessionId, done: true, exit_code: 0, ...extra }, seq, sessionId)
+  const snapshot = (sessionID: string) =>
+    frame(
+      'session_snapshot',
+      { session_id: sessionID, messages: [], has_more: false, files: [], busy: false, queued: [] },
+      1,
+      sessionID,
+    )
+
+  it('follows a run from its start to its end', () => {
+    const store = createAppStore(memoryStorage())
+    store.startShellRun('r1', 's1', 'go test ./...')
+    store.applyFrame(chunk('r1', 'ok  parser\n'))
+    store.applyFrame(chunk('r1', 'ok  lexer\n', 2))
+    expect(shellRunFor(store.get(), 's1')).toEqual({
+      runId: 'r1',
+      sessionId: 's1',
+      command: 'go test ./...',
+      output: 'ok  parser\nok  lexer\n',
+    })
+    expect(shellRunFor(store.get(), 's2')).toBeNull()
+    expect(shellRunFor(store.get(), null)).toBeNull()
+    store.applyFrame(end('r1'))
+    expect(store.get().shellRuns).toEqual({})
+    expect(store.get().notices).toEqual([])
+  })
+
+  it('keeps output that beat the start, and names the command when it lands', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyFrame(chunk('r1', 'early\n'))
+    store.startShellRun('r1', 's1', 'ls')
+    expect(shellRunFor(store.get(), 's1')).toMatchObject({ command: 'ls', output: 'early\n' })
+  })
+
+  // A frame carries no command, so the tab names one only when it started
+  // the run itself: a run another tab started shows no command line.
+  it('shows a run another tab started without a command', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyFrame(chunk('r9', 'out\n'))
+    expect(shellRunFor(store.get(), 's1')).toEqual({ runId: 'r9', sessionId: 's1', command: '', output: 'out\n' })
+  })
+
+  it('holds the last 256 KiB of a long run', () => {
+    const store = createAppStore(memoryStorage())
+    store.startShellRun('r1', 's1', 'yes')
+    store.applyFrame(chunk('r1', 'a'.repeat(maxShellOutput)))
+    store.applyFrame(chunk('r1', 'tail', 2))
+    const output = shellRunFor(store.get(), 's1')?.output ?? ''
+    expect(output.length).toBe(maxShellOutput)
+    expect(output.endsWith('tail')).toBe(true)
+  })
+
+  // The cut is a UTF-16 index, so the last 256 KiB can start between the two
+  // halves of a surrogate pair; a lone half would render as a replacement
+  // character.
+  it('trims a long run without splitting a surrogate pair', () => {
+    const store = createAppStore(memoryStorage())
+    store.startShellRun('r1', 's1', 'yes')
+    const head = 'x'.repeat(maxShellOutput - 1)
+    const body = `😀${'z'.repeat(maxShellOutput - 1)}`
+    store.applyFrame(chunk('r1', head))
+    store.applyFrame(chunk('r1', body, 2))
+    const output = shellRunFor(store.get(), 's1')?.output ?? ''
+    // A trailing slice would keep the low half at the cut.
+    expect(wellFormed((head + body).slice(-maxShellOutput))).toBe(false)
+    expect(wellFormed(output)).toBe(true)
+    expect(output.length).toBe(maxShellOutput - 1)
+    expect(output.startsWith('z')).toBe(true)
+    expect(output.endsWith('z')).toBe(true)
+  })
+
+  // The cut is a text index as well, so without a line to align to it can
+  // land inside an escape sequence and show its bytes as text. The window
+  // starts at the next line instead, as a terminal's own scrollback would.
+  it('trims a long run at a line, never inside an escape sequence', () => {
+    const store = createAppStore(memoryStorage())
+    store.startShellRun('r1', 's1', 'printf')
+    const head = 'a'.repeat(5)
+    const tail = '\x1b[31mred\nok\n'
+    // s + b = maxShellOutput + 1, so the cut lands one unit into the escape
+    // and a bare slice would begin with its bytes: "[31mred".
+    const body = 'b'.repeat(maxShellOutput - tail.length + 1)
+    const text = head + tail + body
+    expect(text.length).toBe(maxShellOutput + 6)
+    expect(text.slice(-maxShellOutput).startsWith('[31mred')).toBe(true)
+    store.applyFrame(chunk('r1', text))
+    expect(shellRunFor(store.get(), 's1')?.output).toBe(`ok\n${body}`)
+  })
+
+  // A command can print one line longer than the window, with its only
+  // newline at the far end: searching the whole held output for one to
+  // align to would drop everything the card is showing. The search is
+  // bounded to 4 KiB, so the raw cut keeps the tail.
+  it('keeps the raw cut when no line follows within 4 KiB of it', () => {
+    const store = createAppStore(memoryStorage())
+    store.startShellRun('r1', 's1', 'cat one-line')
+    store.applyFrame(chunk('r1', `${'a'.repeat(maxShellOutput + 512 * 1024)}\n`))
+    const output = shellRunFor(store.get(), 's1')?.output ?? ''
+    expect(output.length).toBe(maxShellOutput)
+    expect(output.startsWith('a')).toBe(true)
+    expect(output.endsWith('a\n')).toBe(true)
+  })
+
+  // The line search is exactly 4 KiB: a newline 4096 units past the cut
+  // starts the window after it, one at 4097 is too far and the raw cut
+  // stands.
+  it('aligns the cut to a line only within 4 KiB', () => {
+    const before = 'a'.repeat(maxShellOutput)
+    const aligned = createAppStore(memoryStorage())
+    aligned.startShellRun('r1', 's1', 'seq')
+    aligned.applyFrame(chunk('r1', `${before}\n${'b'.repeat(maxShellOutput - 1 - 4096)}`))
+    const kept = shellRunFor(aligned.get(), 's1')?.output ?? ''
+    expect(kept.startsWith('b')).toBe(true)
+    expect(kept.length).toBe(maxShellOutput - 4097)
+
+    const raw = createAppStore(memoryStorage())
+    raw.startShellRun('r1', 's1', 'seq')
+    raw.applyFrame(chunk('r1', `${before}\n${'b'.repeat(maxShellOutput - 1 - 4097)}`))
+    const cut = shellRunFor(raw.get(), 's1')?.output ?? ''
+    expect(cut.startsWith('a')).toBe(true)
+    expect(cut.length).toBe(maxShellOutput)
+  })
+
+  it('reports a command that could not start', () => {
+    const store = createAppStore(memoryStorage())
+    store.startShellRun('r1', 's1', 'nope')
+    store.applyFrame(end('r1', { exit_code: -1, error: 'The command could not run. The terminal log has the details.' }))
+    expect(store.takeNotices('shell_failed')).toEqual([
+      { kind: 'shell_failed', sessionId: 's1', error: 'The command could not run. The terminal log has the details.' },
+    ])
+  })
+
+  // The POST answer travels its own way, and the end frame can beat it to the
+  // tab. A start that lands after the end must not reopen the card (Ruling
+  // M5), and neither may a chunk that strays in behind the end frame.
+  it('ignores a start, or a chunk, that lands after the run ended', () => {
+    const ended = createAppStore(memoryStorage())
+    ended.applyFrame(end('r1'))
+    ended.startShellRun('r1', 's1', 'ls')
+    expect(ended.get().shellRuns).toEqual({})
+
+    const late = createAppStore(memoryStorage())
+    late.startShellRun('r1', 's1', 'ls')
+    late.applyFrame(chunk('r1', 'done\n'))
+    late.applyFrame(end('r1'))
+    late.applyFrame(chunk('r1', 'straggler\n', 2))
+    expect(late.get().shellRuns).toEqual({})
+  })
+
+  // The ended ids are a memory, not a history: the last 32 are enough to
+  // cover a start answer that a slow network delayed, and the window keeps
+  // them from growing with every command of the session.
+  it('remembers the last 32 ended run ids', () => {
+    const store = createAppStore(memoryStorage())
+    for (let index = 0; index < maxEndedShellRuns; index += 1) {
+      store.applyFrame(end(`r${index}`))
+    }
+    store.startShellRun('r0', 's1', 'old')
+    expect(store.get().shellRuns).toEqual({})
+    store.applyFrame(end(`r${maxEndedShellRuns}`))
+    store.startShellRun('r0', 's1', 'forgotten')
+    expect(shellRunFor(store.get(), 's1')?.runId).toBe('r0')
+    expect(store.get().endedShellRuns).toHaveLength(maxEndedShellRuns)
+  })
+
+  // A snapshot is the gateway's answer to a fresh subscribe, and the gateway
+  // does not replay a run it streamed before it: whatever the tab held for
+  // that session is stale.
+  it('drops the live runs of the session a snapshot opens', () => {
+    const store = createAppStore(memoryStorage())
+    store.set({ sessions: rows })
+    store.startShellRun('r1', 's1', 'go test')
+    store.startShellRun('r2', 's2', 'ls')
+    store.applyFrame(snapshot('s1'))
+    expect(Object.keys(store.get().shellRuns)).toEqual(['r2'])
+  })
+
+  it('drops the live runs of a session that is gone', () => {
+    const store = createAppStore(memoryStorage())
+    store.set({ sessions: rows })
+    store.startShellRun('r1', 's1', 'go test')
+    store.startShellRun('r2', 's2', 'ls')
+    store.forgetSession('s1')
+    expect(Object.keys(store.get().shellRuns)).toEqual(['r2'])
+  })
+
+  it('answers the newest live run of a session', () => {
+    const store = createAppStore(memoryStorage())
+    store.startShellRun('r1', 's1', 'one')
+    store.startShellRun('r2', 's1', 'two')
+    expect(shellRunFor(store.get(), 's1')?.runId).toBe('r2')
+    store.applyFrame(chunk('r1', 'x'))
+    expect(shellRunFor(store.get(), 's1')?.runId).toBe('r2')
+  })
+
+  // The selector is what keeps a chunk of another session from re-rendering
+  // the card: the object of a session whose run did not move stays the same.
+  it('hands back the same run of a session another session\u2019s chunk left alone', () => {
+    const store = createAppStore(memoryStorage())
+    store.startShellRun('r1', 's1', 'go test')
+    store.startShellRun('r2', 's2', 'ls')
+    const before = shellRunFor(store.get(), 's1')
+    store.applyFrame(chunk('r2', 'out\n', 1, 's2'))
+    expect(shellRunFor(store.get(), 's1')).toBe(before)
   })
 })

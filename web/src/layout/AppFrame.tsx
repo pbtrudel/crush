@@ -28,6 +28,10 @@ export interface AppFrameProps {
   // columns: the shell owns what it says, the frame owns where it goes.
   status?: ReactNode
   children: ReactNode
+  // covered reports that a dialog stands over the frame. The drawer closes
+  // with it: the dialog takes the focus, and the drawer's Tab trap must
+  // not keep a key of its own behind it (Ruling M7).
+  covered?: boolean
   // storage carries the theme preference; a test injects an in-memory one and
   // the browser falls back to localStorage.
   storage?: Storage
@@ -87,7 +91,7 @@ function rememberPreference(storage: Storage | undefined, preference: ThemePrefe
   }
 }
 
-export default function AppFrame({ sidebar, right, status, children, storage }: AppFrameProps) {
+export default function AppFrame({ sidebar, right, status, children, covered = false, storage }: AppFrameProps) {
   const [collapsed, setCollapsed] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [narrow, setNarrow] = useState(() => window.matchMedia(narrowQuery).matches)
@@ -140,6 +144,15 @@ export default function AppFrame({ sidebar, right, status, children, storage }: 
     media.addEventListener('change', onChange)
     return () => media.removeEventListener('change', onChange)
   }, [preference])
+
+  // A dialog covers the frame with a focus trap of its own: the drawer
+  // closes so nothing behind the dialog keeps a key (Ruling M7). The focus
+  // belongs to the dialog, so this does not run closeDrawer's hand-back.
+  useEffect(() => {
+    if (covered) {
+      setDrawerOpen(false)
+    }
+  }, [covered])
 
   // A drag installs four window listeners; releasing, cancelling or unmounting
   // takes them off, so a drag that ends outside the window still cleans up.

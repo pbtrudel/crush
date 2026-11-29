@@ -22,9 +22,56 @@ export interface ApiClientOptions {
 }
 
 // RequestOptions carries what a caller may add to one request. Signal lets
-// a menu cancel a list it no longer shows.
+// a menu cancel a list it no longer shows; timeoutMs lets a request that
+// starts work give up when the gateway never answers, so the session it
+// holds is freed. timeoutMessage says what a timeout means for that route.
 export interface RequestOptions {
   signal?: AbortSignal
+  timeoutMs?: number
+  timeoutMessage?: string
+}
+
+// timeoutCode and timeoutText are what a request past its deadline rejects
+// with. The status is 0: no answer arrived.
+export const timeoutCode = 'timeout'
+export const timeoutText = 'Crush did not answer in time. Try again.'
+
+// Deadline is the signal fetch reads and the state that says why it
+// aborted: a caller's own abort stays an abort, only the timer's is a
+// timeout.
+interface Deadline {
+  signal: AbortSignal | undefined
+  expired(): boolean
+  dispose(): void
+}
+
+// deadline joins the caller's signal and the timeout into the one signal
+// fetch reads. Without a timeout the caller's signal is used as it is.
+function deadline(options: RequestOptions): Deadline {
+  const { signal, timeoutMs } = options
+  if (timeoutMs === undefined) {
+    return { signal, expired: () => false, dispose: () => undefined }
+  }
+  const controller = new AbortController()
+  let expired = false
+  const forward = () => controller.abort(signal?.reason)
+  if (signal?.aborted) {
+    controller.abort(signal.reason)
+  } else {
+    signal?.addEventListener('abort', forward, { once: true })
+  }
+  const timer = setTimeout(() => {
+    expired = true
+    controller.abort()
+  }, timeoutMs)
+  return {
+    signal: controller.signal,
+    expired: () => expired,
+    dispose: () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', forward)
+    },
+  }
 }
 
 export function readTokenFromHash(hash: string): string | null {
@@ -98,27 +145,40 @@ export class ApiClient {
       throw new HttpError(401, 'unauthorized', 'the tab has no token')
     }
     const headers: Record<string, string> = { Authorization: `Bearer ${this.token}` }
-    const init: RequestInit = { method, headers, signal: options.signal }
+    const init: RequestInit = { method, headers }
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json'
       init.body = JSON.stringify(body)
     }
-    const response = await this.fetchImpl(path, init)
-    return readBody<T>(response)
+    return this.fetchWithin<T>(path, init, options)
   }
 
   // sendForm posts multipart form data: the prompt route takes files. The
   // browser writes the Content-Type with its boundary, so none is set here.
-  async sendForm<T>(path: string, form: FormData): Promise<T> {
+  async sendForm<T>(path: string, form: FormData, options: RequestOptions = {}): Promise<T> {
     if (this.token === null) {
       throw new HttpError(401, 'unauthorized', 'the tab has no token')
     }
-    const response = await this.fetchImpl(path, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${this.token}` },
-      body: form,
-    })
-    return readBody<T>(response)
+    const init: RequestInit = { method: 'POST', headers: { Authorization: `Bearer ${this.token}` }, body: form }
+    return this.fetchWithin<T>(path, init, options)
+  }
+
+  // fetchWithin sends one request and reads its answer inside the
+  // deadline: a body that stalls is cut off as surely as a missing
+  // answer.
+  private async fetchWithin<T>(path: string, init: RequestInit, options: RequestOptions): Promise<T> {
+    const limit = deadline(options)
+    try {
+      const response = await this.fetchImpl(path, { ...init, signal: limit.signal })
+      return await readBody<T>(response)
+    } catch (cause) {
+      if (limit.expired()) {
+        throw new HttpError(0, timeoutCode, options.timeoutMessage ?? timeoutText)
+      }
+      throw cause
+    } finally {
+      limit.dispose()
+    }
   }
 
   // wsProtocols are the entries the stream offers: the token entry beside the

@@ -66,6 +66,11 @@ func goldenFrames(t *testing.T) map[string]frame {
 	for name, ev := range fixtureEvents() {
 		typ, raw, ok := encode(ev)
 		require.True(t, ok, name)
+		// The pump writes the top-level session into every request it
+		// sends; the fixtures ask for s1 itself.
+		if typ == pubsub.PayloadTypePermissionRequest || typ == pubsub.PayloadTypeQuestionRequest {
+			raw = withRootSession(raw, "s1")
+		}
 		require.NotContains(t, out, typ, "two fixtures share the frame type %s", typ)
 		out[typ] = frame{Seq: 1, Type: typ, Session: eventSessionID(ev), Payload: raw}
 	}

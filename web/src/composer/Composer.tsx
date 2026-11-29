@@ -20,7 +20,7 @@ import type { SessionStatus } from '../api/wire'
 import { useToasts } from '../app/toasts'
 import Attachments from './Attachments'
 import { addFiles, namesOnly, refusalText, type PendingFile } from './attachments'
-import { draftText, emptyDraft, isDraftEmpty, leadingCommand, remainderAfter, type Draft } from './draft'
+import { draftText, emptyDraft, isDraftEmpty, leadingCommand, remainderAfter, shellCommandOf, type Draft } from './draft'
 import { loadDraft, saveDraft } from './drafts'
 import { ContentEditable } from './editor/ContentEditable'
 import editorStyles from './editor/Editor.module.css'
@@ -97,13 +97,21 @@ export interface ComposerProps {
   // another stayed open (the plan handoff over a side answer): the editor
   // takes the focus back just as it does when the last card closes.
   focusEditor?: number
+  // concealed hides the composer while an approval or question card
+  // stands in for it. It is a class, never an unmount: the editor keeps
+  // its draft, its selection, its attachments and its undo history.
+  concealed?: boolean
 }
 
-// canSend says whether a draft has something to send: text, or a leading
-// command chip (a lone /goal asks for the status or resumes the goal). The
-// gateway refuses a prompt with no text, so a draft of blanks or a lone
-// skill waits.
+// canSend says whether a draft has something to send: text, a leading
+// command chip (a lone /goal asks for the status or resumes the goal), or
+// a ! command with something after the !. The gateway refuses a prompt
+// with no text, so a draft of blanks or a lone skill waits.
 function canSend(draft: Draft): boolean {
+  const shell = shellCommandOf(draft)
+  if (shell !== null) {
+    return shell !== ''
+  }
   return leadingCommand(draft) !== null || (!isDraftEmpty(draft) && draftText(draft) !== '')
 }
 
@@ -166,6 +174,7 @@ export default function Composer({
   above,
   onEscape,
   focusEditor,
+  concealed = false,
 }: ComposerProps) {
   const { editor, draft, clear, replace, forget } = useComposerEditor(storage, sessionId)
   const toasts = useToasts()
@@ -469,11 +478,18 @@ export default function Composer({
   const running = status === 'running' || status === 'pending_interaction'
   const busy = sending.has(sessionId) || runPending
   const ready = agentReady && canSend(draft) && !busy
+  // A ! draft is a shell command, not a prompt: the card says so with its
+  // border, a badge, a Run button and the shell's own hint.
+  const shell = shellCommandOf(draft) !== null
   // currentSession follows the selection; the submit below captures the
   // session it sent for, so a send that finishes after a switch clears the
   // session it belongs to, not the one on screen.
   const currentSession = useRef(sessionId)
   currentSession.current = sessionId
+  // concealedNow carries the concealment into the editor's key binding and
+  // the submit, which outlive a render: a hidden composer takes no Enter.
+  const concealedNow = useRef(concealed)
+  concealedNow.current = concealed
   // mounted guards the success handler: a composer that unmounted while its
   // send was in flight must not write to the editor it left behind.
   const mounted = useRef(true)
@@ -487,6 +503,12 @@ export default function Composer({
   const submitRef = useRef<() => void>(() => undefined)
   submitRef.current = () => {
     const target = sessionId
+    // A hidden composer sends nothing: a card has taken its place, and a
+    // key that still reaches the editor (a stale binding, a synthetic one)
+    // is not the person's send.
+    if (concealedNow.current) {
+      return
+    }
     // A run in flight owns the session: its trigger is not a prompt, and a
     // second Enter must not turn it into one. The container's live answer is
     // read here, not a value the last render left behind.
@@ -579,7 +601,9 @@ export default function Composer({
     () =>
       registerSubmitKeys(editor, {
         canSubmit: () =>
-          !inFlight.current.has(currentSession.current) && isRunPendingRef.current?.() !== true,
+          !concealedNow.current &&
+          !inFlight.current.has(currentSession.current) &&
+          isRunPendingRef.current?.() !== true,
         submit: () => submitRef.current(),
       }),
     [editor],
@@ -638,7 +662,7 @@ export default function Composer({
   // trigger menu that already used the key calls preventDefault, and an
   // IME's Escape is never a dismissal.
   const onComposerKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event.nativeEvent)) {
+    if (concealed || event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event.nativeEvent)) {
       return
     }
     onEscape?.()
@@ -656,7 +680,12 @@ export default function Composer({
     // The cards above the editor (argument forms, the plan handoff) carry
     // forms of their own, and a form may not nest in another, so they sit
     // beside the composer's form rather than inside it.
-    <div className={styles.composer} onKeyDown={onComposerKeyDown}>
+    <div
+      className={clsx(styles.composer, concealed && styles.concealed)}
+      data-composer=""
+      data-concealed={concealed ? 'true' : 'false'}
+      onKeyDown={onComposerKeyDown}
+    >
       {above}
       <QueueStrip queued={queued} onClear={onClearQueue} />
       <form
@@ -670,7 +699,7 @@ export default function Composer({
         onDragEnd={endDrag}
         onDrop={onDrop}
       >
-        <div className={clsx(styles.card, dropping && styles.dropping)}>
+        <div className={clsx(styles.card, dropping && styles.dropping, shell && styles.shell)}>
           <Attachments
             files={files}
             onRemove={(id) => writeFiles(filesRef.current.filter((entry) => entry.id !== id))}
@@ -712,6 +741,7 @@ export default function Composer({
           </div>
           <div className={styles.toolbar}>
             <div className={styles.tools}>
+              {shell ? <span className={styles.shellBadge}>Shell</span> : null}
               <input
                 ref={fileInput}
                 type="file"
@@ -739,12 +769,12 @@ export default function Composer({
               disabled={!ready}
               title={agentReady ? undefined : 'Crush is starting'}
             >
-              {running ? 'Queue' : 'Send'}
+              {shell ? 'Run' : running ? 'Queue' : 'Send'}
             </button>
           </div>
         </div>
         <p id={hintId} className={styles.hint}>
-          Enter to send, Shift+Enter for a new line
+          {shell ? 'Enter runs the command in the working directory' : 'Enter to send, Shift+Enter for a new line'}
         </p>
       </form>
     </div>

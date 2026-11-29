@@ -650,6 +650,12 @@ func (g *Gateway) pump(events <-chan any, last string) {
 				events = nil
 				continue
 			}
+			// A request names the session that asked; the top-level session
+			// it runs under is resolved before the pending store sees it, so
+			// the status and the frame below both read the root.
+			if sessionID := interactionSessionID(ev); sessionID != "" {
+				g.resolveRoot(g.ctx, sessionID)
+			}
 			if g.pending.observe(ev) {
 				g.publishSecurePrompts()
 			}
@@ -663,8 +669,14 @@ func (g *Gateway) pump(events <-chan any, last string) {
 				if runEnded(ev) && status == statusRunning {
 					g.settleSessionStatus(sessionID)
 				}
+				// A subagent waiting for the person makes its top-level
+				// session wait too: that is the row the person can open.
+				if root, _ := g.pending.root(sessionID); root != sessionID {
+					g.refreshSessionStatus(root)
+				}
 			}
 			if typ, raw, ok := encode(ev); ok {
+				raw = g.withInteractionRoot(ev, raw)
 				if sid := eventSessionID(ev); sid != "" {
 					g.hub.publishSession(sid, typ, raw)
 				} else {

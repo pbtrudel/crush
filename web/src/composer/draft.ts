@@ -170,3 +170,45 @@ export function leadingCommand(draft: Draft): { id: string; label: string } | nu
   }
   return null
 }
+
+// shellWord writes one path as a POSIX shell word. Single quotes keep a
+// space, a $ and every other character literal; the one character they
+// cannot hold, the single quote itself, leaves the quoted run and rejoins
+// it as \' ('it'\''s' reads back as it's).
+function shellWord(path: string): string {
+  return `'${path.replaceAll("'", "'\\''")}'`
+}
+
+// shellCommandOf answers the command a draft that starts with ! runs, the
+// TUI's bang mode: blanks before the ! are ignored, a mention gives its
+// path as a single-quoted shell word (a shell has no use for the @ label,
+// and a path with a space, a quote or a $ must reach it intact), and a
+// skill chip is left out (the composer refuses to send one). A lone !
+// answers ''; any other draft answers null.
+export function shellCommandOf(draft: Draft): string | null {
+  let command = ''
+  let started = false
+  for (const part of draft.parts) {
+    if (!started) {
+      if (part.kind !== 'text') {
+        return null
+      }
+      const text = part.text.replace(/^\s+/, '')
+      if (text === '') {
+        continue
+      }
+      if (!text.startsWith('!')) {
+        return null
+      }
+      started = true
+      command += text.slice(1)
+      continue
+    }
+    if (part.kind === 'text') {
+      command += part.text
+    } else if (part.kind === 'mention') {
+      command += shellWord(part.path)
+    }
+  }
+  return started ? command.trim() : null
+}

@@ -1,22 +1,29 @@
 import { createContext, useContext } from 'react'
 
 import { HttpError } from '../api/http'
-import type { WebError } from '../api/wire'
 import type { AppState, AppStore } from '../store/app'
 import type { Store } from '../store/store'
 
 export type ToastTone = 'info' | 'error'
 
+// ToastAction is the one thing a toast can do besides go away: re-open a
+// sign-in, say. Running it dismisses the toast.
+export interface ToastAction {
+  label: string
+  run(): void
+}
+
 export interface Toast {
   id: number
   tone: ToastTone
   text: string
+  action?: ToastAction
 }
 
 export interface Toasts {
   get(): Toast[]
   subscribe(listener: () => void): () => void
-  push(tone: ToastTone, text: string): number
+  push(tone: ToastTone, text: string, action?: ToastAction): number
   dismiss(id: number): void
 }
 
@@ -59,19 +66,19 @@ export function createToasts(): Toasts {
         listeners.delete(listener)
       }
     },
-    push: (tone, text) => {
+    push: (tone, text, action) => {
       // A repeat of the newest toast is the same news: bump it, with the same
       // id and a fresh object so its clock starts over, instead of stacking a
-      // twin. An older twin is a different toast.
+      // twin. An older twin is a different toast. The newest action wins.
       const newest = items[items.length - 1]
       if (newest !== undefined && newest.tone === tone && newest.text === text) {
-        items = [...items.slice(0, -1), { id: newest.id, tone, text }]
+        items = [...items.slice(0, -1), { id: newest.id, tone, text, action }]
         emit()
         return newest.id
       }
       const id = next
       next += 1
-      items = fit([...items, { id, tone, text }])
+      items = fit([...items, { id, tone, text, action }])
       emit()
       return id
     },
@@ -110,51 +117,19 @@ export function errorText(cause: unknown): string {
   return 'Crush could not be reached. Try again.'
 }
 
-// backgroundErrorCodes are the failures raised for a session the tab is not
-// showing: a prompt that never ran, an agent that was still starting, and a
-// compaction that failed. Each becomes a toast that names its session, so a
-// send made in the background cannot fail silently. A subscribe refusal says
-// the tab cannot follow a session, which is the stream's own concern, and a
-// subagent's session has a row that names its error.
-const backgroundErrorCodes = new Set(['prompt_failed', 'agent_starting', 'summarize_failed'])
-
-// backgroundErrorText answers the toast a failure raised for another
-// session describes, or null when the error is not one the toaster carries.
-// A subagent's id joins its parent message and call ids with "$$", and the
-// session on screen has its inline row.
-function backgroundErrorText(state: AppState, error: WebError): string | null {
-  if (
-    error.session_id === state.selectedSessionId ||
-    error.session_id.includes('$') ||
-    !backgroundErrorCodes.has(error.code)
-  ) {
-    return null
-  }
-  const title = state.sessions.find((row) => row.id === error.session_id)?.title
-  return `${title === undefined || title === '' ? 'a session' : title}: ${error.error}`
-}
-
-// forwardGlobalErrors moves the errors the shell shows as toasts out of the
-// store: a global web_error, and a prompt, start or compact failure raised
-// for a session other than the one on screen. A session's own error stays in
-// the store, where the conversation shows it inline; a subagent's stays on
-// its agent row.
+// forwardGlobalErrors turns the store's error notices into toasts: a global
+// web_error as it is, and a background prompt, start or compact failure
+// named after its session. A session's own error stays in the store, where
+// the conversation shows it inline; a subagent's stays on its agent row.
 export function forwardGlobalErrors(store: Store<AppState> & AppStore, toasts: Toasts): () => void {
   const check = () => {
-    const state = store.get()
-    const error = state.error
-    if (error === null) {
-      return
-    }
-    if (error.session_id === '') {
-      toasts.push('error', error.error)
-      store.dismissError()
-      return
-    }
-    const text = backgroundErrorText(state, error)
-    if (text !== null) {
-      toasts.push('error', text)
-      store.dismissError()
+    for (const { error } of store.takeNotices('error')) {
+      if (error.session_id === '') {
+        toasts.push('error', error.error)
+        continue
+      }
+      const title = store.get().sessions.find((row) => row.id === error.session_id)?.title
+      toasts.push('error', `${title === undefined || title === '' ? 'a session' : title}: ${error.error}`)
     }
   }
   check()

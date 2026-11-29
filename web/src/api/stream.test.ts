@@ -72,6 +72,9 @@ const bootstrap = {
   lsp: {},
   mcp: {},
   agent_runs: [],
+  permissions: [],
+  questions: [],
+  secure_prompts: [],
 }
 
 describe('backoffDelay', () => {

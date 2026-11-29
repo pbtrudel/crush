@@ -314,6 +314,71 @@ describe('Composer', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
   })
 
+  // The browser keeps the ! as the draft's first character, so the mode is
+  // shown rather than entered: the card's border, a badge, a Run button and
+  // the shell's own hint. Enter on a lone ! sends nothing, because an empty
+  // command is not a command.
+  it('shows shell mode for a ! draft and runs it with Enter', async () => {
+    const onSubmit = vi.fn(async () => true)
+    render(<Composer {...props({ onSubmit })} />)
+    typeText(box(), '!')
+    expect(screen.getByText('Shell')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Run' })).toBeDisabled()
+    expect(screen.getByText('Enter runs the command in the working directory')).toBeInTheDocument()
+    pressKey(box(), 'Enter')
+    await act(async () => undefined)
+    expect(onSubmit).not.toHaveBeenCalled()
+    typeText(box(), 'go test ./...')
+    expect(screen.getByRole('button', { name: 'Run' })).toBeEnabled()
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit).toHaveBeenCalledWith({ draft: textDraft('!go test ./...'), files: [] })
+  })
+
+  // Deleting the ! leaves shell mode the way it entered, as the TUI's bang
+  // mode does: the rest of the draft is a prompt again.
+  it('leaves shell mode when the leading ! goes', () => {
+    render(<Composer {...props()} />)
+    typeText(box(), '!ls')
+    expect(screen.getByRole('button', { name: 'Run' })).toBeEnabled()
+    act(() => writeDraft(editorIn(box()), textDraft('ls')))
+    expect(screen.queryByText('Shell')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+    expect(screen.getByText('Enter to send, Shift+Enter for a new line')).toBeInTheDocument()
+  })
+
+  // A shell command does not wait for a turn to settle (the TUI's bang mode
+  // runs beside the agent) and it is never queued as a prompt: the button
+  // says Run, not Queue.
+  it('runs a ! command while the session works instead of queueing it', async () => {
+    const onSubmit = vi.fn(async () => true)
+    render(<Composer {...props({ status: 'running', onSubmit })} />)
+    typeText(box(), '!ls')
+    expect(screen.getByRole('button', { name: 'Run' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Queue' })).toBeNull()
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+  })
+
+  it('shows no shell mode for a draft that does not start with !', () => {
+    render(<Composer {...props()} />)
+    typeText(box(), 'run !ls')
+    expect(screen.queryByText('Shell')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+  })
+
+  // M7: an Enter that belongs to an IME composition never runs the
+  // command, the same guard the prompt send and the menu carry.
+  it('does not run a ! command on an IME Enter', async () => {
+    const onSubmit = vi.fn(async () => true)
+    render(<Composer {...props({ onSubmit })} />)
+    typeText(box(), '!ls')
+    pressKey(box(), 'Enter', { isComposing: true })
+    pressKey(box(), 'Enter', { keyCode: 229 })
+    await act(async () => undefined)
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
   it('shows the queue and clears it', async () => {
     const onClearQueue = vi.fn()
     render(<Composer {...props({ queued: ['and the tests', 'then the docs'], onClearQueue })} />)
@@ -657,6 +722,17 @@ describe('Composer', () => {
     await within(list).findAllByRole('option')
     return list
   }
+
+  // A / is a command only at the start of the draft, and a ! draft starts
+  // with the !: the command menu stays shut, the text stays the command.
+  it('does not open the slash menu in a ! draft', async () => {
+    render(<Composer {...props({ sources: [noteSource] })} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '!/')
+    await act(async () => undefined)
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('!/'))
+  })
 
   it('opens the / menu, moves through it and picks with Enter without sending', async () => {
     const onPick = vi.fn()
@@ -1586,6 +1662,13 @@ describe('Composer', () => {
     fireEvent.dragEnter(form, drag)
     fireEvent.dragEnd(form, drag)
     expect(card).not.toHaveClass(styles.dropping)
+    // A ! draft draws the shell edge, and a drag over it adds the drop
+    // state: the sheet puts the drop rule last, so its colour wins.
+    typeText(box(), '!ls')
+    expect(card).toHaveClass(styles.shell)
+    fireEvent.dragEnter(form, drag)
+    expect(card).toHaveClass(styles.dropping)
+    expect(card).toHaveClass(styles.shell)
   })
 
   it('refuses a dropped folder and attaches the files beside it', () => {
@@ -1708,5 +1791,58 @@ describe('Composer', () => {
       view.unmount()
       urls.restore()
     }
+  })
+
+  it('conceals itself without unmounting the editor', () => {
+    const storage = memoryStorage()
+    const view = render(<Composer {...props({ storage })} />)
+    const editor = screen.getByRole('textbox', { name: 'Message' })
+    typeText(editor, 'half a thought')
+    expect(editor.closest('[data-composer]')).toHaveAttribute('data-concealed', 'false')
+    view.rerender(<Composer {...props({ storage, concealed: true })} />)
+    const root = editor.closest('[data-composer]')
+    expect(root).toHaveAttribute('data-concealed', 'true')
+    // Out of the tab order and the accessibility tree, without an unmount.
+    expect(getComputedStyle(root as Element).display).toBe('none')
+    expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'Message', hidden: true })).toBe(editor)
+    expect(editor).toHaveTextContent('half a thought')
+    view.rerender(<Composer {...props({ storage })} />)
+    expect(root).toHaveAttribute('data-concealed', 'false')
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBe(editor)
+    expect(editor).toHaveTextContent('half a thought')
+  })
+
+  it('keeps the attachments and the undo history while concealed', async () => {
+    const storage = memoryStorage()
+    const view = render(<Composer {...props({ storage })} />)
+    const editor = screen.getByRole('textbox', { name: 'Message' })
+    await waitFor(() => expect(editor).toHaveAttribute('data-extras', extrasMarker))
+    typeText(editor, 'oops')
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['x'], 'keep.txt'))
+    view.rerender(<Composer {...props({ storage, concealed: true })} />)
+    expect(within(editor.closest('[data-composer]') as HTMLElement).getByText('keep.txt')).toBeInTheDocument()
+    view.rerender(<Composer {...props({ storage })} />)
+    await act(async () => {
+      editorIn(editor).dispatchCommand(UNDO_COMMAND, undefined)
+    })
+    expect(readDraft(editorIn(editor)).parts).toEqual([])
+  })
+
+  it('takes no Enter while concealed', async () => {
+    const storage = memoryStorage()
+    const onSubmit = vi.fn(async () => true)
+    const view = render(<Composer {...props({ storage, onSubmit })} />)
+    const editor = screen.getByRole('textbox', { name: 'Message' })
+    typeText(editor, 'keep me')
+    view.rerender(<Composer {...props({ storage, onSubmit, concealed: true })} />)
+    pressKey(editor, 'Enter')
+    await act(async () => undefined)
+    expect(onSubmit).not.toHaveBeenCalled()
+    // Shown again, the same editor still sends what it held.
+    view.rerender(<Composer {...props({ storage, onSubmit })} />)
+    pressKey(editor, 'Enter')
+    await act(async () => undefined)
+    expect(onSubmit).toHaveBeenCalledTimes(1)
   })
 })

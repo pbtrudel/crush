@@ -124,3 +124,15 @@
 .panel > .note {
   padding: 4px;
 }
+
+/* The sign-in row closes the model panel; its ink is the option ink. */
+.footer {
+  padding: 6px 4px 2px;
+  border: 0;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  background: transparent;
+  color: var(--picker-option-fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}

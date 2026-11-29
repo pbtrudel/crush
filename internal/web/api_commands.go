@@ -161,6 +161,9 @@ func (g *Gateway) handleRunCommand(w http.ResponseWriter, r *http.Request) {
 	if !checkArgs(w, cmd.Arguments, body.Args) {
 		return
 	}
+	if requestAbandoned(r) {
+		return
+	}
 	g.runDetached(body.SessionID, cmd.PromptText(body.Args))
 	w.WriteHeader(http.StatusAccepted)
 }
@@ -228,6 +231,9 @@ func (g *Gateway) handleRunMCPPrompt(w http.ResponseWriter, r *http.Request) {
 	}
 	if text == "" {
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if requestAbandoned(r) {
 		return
 	}
 	g.runDetached(body.SessionID, text)

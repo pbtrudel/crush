@@ -264,11 +264,15 @@ func TestQuestionAnswerAndCancel(t *testing.T) {
 	require.Equal(t, "q1", fake.Answers[0][0].QuestionID)
 	require.Equal(t, []string{"b1"}, fake.AnswerBatches, "the answer must name the pending batch")
 
-	rsp, body = doJSON(t, c, http.MethodPost, g.URL()+"/api/questions/cancel", `{"batch_id":"b1"}`)
+	// The fake publishes the resolution notification the real service does,
+	// so an answered batch leaves the pending store; the cancel names a
+	// batch still waiting.
+	emitQuestion(t, g, fake, question.Request{ID: "b2", SessionID: "s1"})
+	rsp, body = doJSON(t, c, http.MethodPost, g.URL()+"/api/questions/cancel", `{"batch_id":"b2"}`)
 	rsp.Body.Close()
 	require.Equal(t, http.StatusOK, rsp.StatusCode)
 	require.JSONEq(t, `{"resolved":true}`, string(body))
-	require.Contains(t, fake.CallLog(), "QuestionCancel:b1")
+	require.Contains(t, fake.CallLog(), "QuestionCancel:b2")
 }
 
 func TestCancelAndQueue(t *testing.T) {
@@ -863,4 +867,28 @@ func TestBootstrapReportsAgentReady(t *testing.T) {
 			require.Equal(t, tc.want, bootstrapOf(t, g).AgentReady)
 		})
 	}
+}
+
+// TestPromptCanceledClientStartsNoRun pins that a prompt the tab gave up on
+// starts nothing. Its deadline fired or its tab closed, so the context is
+// cancelled and the session's guard is already free; a run nobody can see
+// would hold the session against the next attempt.
+func TestPromptCanceledClientStartsNoRun(t *testing.T) {
+	t.Parallel()
+	g, fake := startTest(t)
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	require.NoError(t, mw.WriteField("prompt", "fix the bug"))
+	require.NoError(t, mw.Close())
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/sessions/s1/prompt", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.SetPathValue("sid", "s1")
+	rec := httptest.NewRecorder()
+	g.handlePrompt(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, "a departed client gets no acceptance")
+	require.Empty(t, rec.Body.String())
+	require.Never(t, func() bool { return ranPrompt(fake) }, 100*time.Millisecond, 10*time.Millisecond,
+		"a cancelled request must start no run")
 }

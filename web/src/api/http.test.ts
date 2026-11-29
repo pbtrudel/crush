@@ -1,7 +1,7 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { memoryStorage } from '../app/storage'
-import { ApiClient, HttpError, readTokenFromHash, stripTokenFromUrl } from './http'
+import { ApiClient, HttpError, readTokenFromHash, stripTokenFromUrl, timeoutCode, timeoutText } from './http'
 
 describe('readTokenFromHash', () => {
   it('reads the launch token', () => {
@@ -175,5 +175,84 @@ describe('ApiClient', () => {
     expect(client.authenticated).toBe(false)
     expect(storage.getItem('crush.token')).toBeNull()
     expect(client.wsProtocols()).toEqual(['crush.v2', 'crush.auth.'])
+  })
+})
+
+// hanging is a fetch that never answers on its own: it settles only when
+// its signal aborts, the way a real fetch does.
+function hanging() {
+  return vi.fn(
+    (_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')), {
+          once: true,
+        })
+      }),
+  )
+}
+
+describe('request deadlines', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('rejects a request that outlives its deadline with the timeout error', async () => {
+    vi.useFakeTimers()
+    const client = new ApiClient({ storage: memoryStorage({ 'crush.token': 't' }), fetchImpl: hanging() })
+    const request = client.send('POST', '/api/commands/run', {}, { timeoutMs: 1000 })
+    const settled = expect(request).rejects.toMatchObject({ status: 0, code: timeoutCode, message: timeoutText })
+    await vi.advanceTimersByTimeAsync(1000)
+    await settled
+  })
+
+  it('puts a deadline on a form too', async () => {
+    vi.useFakeTimers()
+    const client = new ApiClient({ storage: memoryStorage({ 'crush.token': 't' }), fetchImpl: hanging() })
+    const request = client.sendForm('/api/sessions/s1/prompt', new FormData(), { timeoutMs: 1000 })
+    const settled = expect(request).rejects.toMatchObject({ code: timeoutCode })
+    await vi.advanceTimersByTimeAsync(1000)
+    await settled
+  })
+
+  it("keeps the caller's own abort an abort", async () => {
+    const client = new ApiClient({ storage: memoryStorage({ 'crush.token': 't' }), fetchImpl: hanging() })
+    const controller = new AbortController()
+    const request = client.get('/api/commands', { signal: controller.signal, timeoutMs: 60_000 })
+    controller.abort()
+    await expect(request).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('clears the deadline once the answer is read', async () => {
+    vi.useFakeTimers()
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    const client = new ApiClient({ storage: memoryStorage({ 'crush.token': 't' }), fetchImpl })
+    await expect(client.send('POST', '/api/x', {}, { timeoutMs: 1000 })).resolves.toEqual({ ok: true })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('clears the deadline when the request fails fast too', async () => {
+    vi.useFakeTimers()
+    const fetchImpl = vi.fn(
+      async () => new Response(JSON.stringify({ error: 'nope', code: 'refused' }), { status: 400 }),
+    )
+    const client = new ApiClient({ storage: memoryStorage({ 'crush.token': 't' }), fetchImpl })
+    await expect(client.send('POST', '/api/x', {}, { timeoutMs: 1000 })).rejects.toMatchObject({ status: 400 })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('says what the route asked for when the deadline fires', async () => {
+    vi.useFakeTimers()
+    const client = new ApiClient({ storage: memoryStorage({ 'crush.token': 't' }), fetchImpl: hanging() })
+    const request = client.send('POST', '/api/commands/run', {}, {
+      timeoutMs: 1000,
+      timeoutMessage: 'Check the conversation before trying again.',
+    })
+    const settled = expect(request).rejects.toMatchObject({
+      status: 0,
+      code: timeoutCode,
+      message: 'Check the conversation before trying again.',
+    })
+    await vi.advanceTimersByTimeAsync(1000)
+    await settled
   })
 })

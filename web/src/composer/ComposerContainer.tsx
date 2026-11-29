@@ -4,13 +4,14 @@ import type { ApiClient } from '../api/http'
 import type { ModelInfo } from '../api/wire'
 import { errorText, useToasts } from '../app/toasts'
 import { isTurnActive } from '../chat/toolStatus'
-import { visibleMessages, type AppState, type AppStore } from '../store/app'
+import { useSignIn } from '../interactions/signin/launcher'
+import { shellRunFor, visibleMessages, type AppState, type AppStore } from '../store/app'
 import { useStore, type Store } from '../store/store'
 import { ActionRefusal, actionSpecs, actionSource, refusal, runAction, startsTurn, type ActionResult } from './actions'
 import ArgsForm from './ArgsForm'
 import { createComposerApi, type PermissionMode } from './api'
 import Composer, { type Submission } from './Composer'
-import { draftMentions, draftSkills, draftText, leadingCommand, normalizeDraft, type Draft } from './draft'
+import { draftMentions, draftSkills, draftText, leadingCommand, normalizeDraft, shellCommandOf, type Draft } from './draft'
 import { loadDraft, pruneDrafts, saveDraft } from './drafts'
 import GoalStrip from './GoalStrip'
 import ModelPicker from './ModelPicker'
@@ -23,6 +24,7 @@ import { createRecallSelector, lastUserPrompt } from './recall'
 import SideAnswer from './SideAnswer'
 import { maxPromptMentions, mentionSource, skippedMentionsText } from './sources/mentions'
 import { commandSource, mcpPromptSource, skillSource } from './sources/slash'
+import { stopTurn } from './stop'
 import type { ActionId, ComposerPick, PickEditor } from './triggers/types'
 
 export interface ComposerContainerProps {
@@ -49,9 +51,19 @@ export interface ComposerContainerProps {
   // editorFocus is a counter the conversation bumps after its error row
   // goes, so the editor takes the focus back instead of the body.
   editorFocus?: number
+  // concealed hides the composer while a card for the session shows.
+  concealed?: boolean
 }
 
 const noQueue: string[] = []
+
+// shellExtrasText refuses a ! command that carries what a shell has no use
+// for: a file in the rail or a skill chip.
+export const shellExtrasText = 'A shell command does not take files or skills.'
+
+// shellBusyText refuses a second ! in a session whose run is still live
+// (Ruling M24): one command runs per session at a time from this tab.
+export const shellBusyText = 'A shell command is already running in this session.'
 
 // sessionTitle names a session in a toast the way the background error
 // toasts do: the title, or "a session" when the row is missing.
@@ -111,6 +123,7 @@ export default function ComposerContainer({
   onRun,
   pending: sharedPending,
   editorFocus = 0,
+  concealed = false,
 }: ComposerContainerProps) {
   const api = useMemo(() => createComposerApi(client), [client])
   const [ownPending] = useState(createPending)
@@ -120,6 +133,7 @@ export default function ComposerContainer({
   // busy while any of them is in flight.
   const guardBusy = useSyncExternalStore(pending.subscribe, () => pending.busy(sessionId))
   const toasts = useToasts()
+  const signIn = useSignIn()
   const status = useStore(store, (state) => state.sessions.find((row) => row.id === sessionId)?.status)
   const queued = useStore(store, (state) =>
     sessionId === null ? noQueue : (state.sessionData[sessionId]?.queued ?? noQueue),
@@ -415,12 +429,56 @@ export default function ComposerContainer({
     [api, ensureOpenSession, markRun, onRun, openedAfterSuccess, pending, sessionId, showResult, store, toasts],
   )
 
+  // runShell starts a ! command the way the TUI's bang mode does. It holds
+  // the session's guard like a prompt, so a retry or a run cannot start
+  // beside it, and lets the store follow the run it answered. The command
+  // is refused before a session is created when it carries what a shell
+  // cannot use or when the session already runs one (Ruling M24).
+  const runShell = useCallback(
+    async (command: string, extras: number) => {
+      if (extras > 0) {
+        toasts.push('info', shellExtrasText)
+        return false
+      }
+      if (command === '') {
+        return false
+      }
+      if (sessionId !== null && shellRunFor(store.get(), sessionId) !== null) {
+        toasts.push('info', shellBusyText)
+        return false
+      }
+      if (!pending.hold(sessionId)) {
+        return false
+      }
+      try {
+        const id = await ensureOpenSession()
+        const runId = await api.runShell(id, command)
+        store.startShellRun(runId, id, command)
+        openedAfterSuccess(id)
+        return true
+      } catch (cause) {
+        toasts.push('error', errorText(cause))
+        return false
+      } finally {
+        pending.release(sessionId)
+      }
+    },
+    [api, ensureOpenSession, openedAfterSuccess, pending, sessionId, store, toasts],
+  )
+
   const onSubmit = useCallback(
     async ({ draft, files }: Submission) => {
       // A run owns the session: a prompt must not slip out beside it, even
       // when the key that asked for it missed the composer's own guard.
       if (pending.busy(sessionId)) {
         return false
+      }
+      // A ! draft is a shell command, never a prompt and never a queue
+      // entry: it goes to the shell route and runs beside a working agent,
+      // as the TUI's bang mode does.
+      const shell = shellCommandOf(draft)
+      if (shell !== null) {
+        return runShell(shell, files.length + draftSkills(draft).length)
       }
       const mentions = draftMentions(draft)
       // A leading command chip is an action, and the rest of the draft is
@@ -484,7 +542,7 @@ export default function ComposerContainer({
         pending.release(sessionId)
       }
     },
-    [api, dispatch, ensureOpenSession, onSent, openedAfterSuccess, pending, sessionId, store, toasts],
+    [api, dispatch, ensureOpenSession, onSent, openedAfterSuccess, pending, runShell, sessionId, store, toasts],
   )
 
   const sources = useMemo(
@@ -579,11 +637,7 @@ export default function ComposerContainer({
     [api, dispatch, ensureOpenSession, markRun, onRun, openedAfterSuccess, pending, sessionId, settle, store, toasts],
   )
 
-  const onStop = useCallback(() => {
-    if (sessionId !== null) {
-      api.cancel(sessionId).catch((cause: unknown) => toasts.push('error', errorText(cause)))
-    }
-  }, [api, sessionId, toasts])
+  const onStop = useCallback(() => stopTurn(client, sessionId, toasts), [client, sessionId, toasts])
 
   const onClearQueue = useCallback(() => {
     if (sessionId !== null) {
@@ -687,13 +741,20 @@ export default function ComposerContainer({
       toolbar={
         <>
           {model !== null ? (
-            <ModelPicker generation={modelGeneration} model={model} api={api} onModel={onModel} />
+            <ModelPicker
+              generation={modelGeneration}
+              model={model}
+              api={api}
+              onModel={onModel}
+              onSignIn={() => signIn.open()}
+            />
           ) : null}
           <PermissionPicker mode={permissionMode} onChange={setPermission} />
           <PlanModeChip mode={inputMode} onToggle={togglePlan} />
         </>
       }
       above={above}
+      concealed={concealed}
       focusEditor={focusTick + editorFocus}
       onEscape={() => {
         if (showPlan) {
