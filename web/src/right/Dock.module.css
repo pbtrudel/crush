@@ -9,7 +9,8 @@
  * panes and no drag); the close mark is a pointer-only span beside the
  * tab's own button; the panes share the width through --dock-split; the
  * divider owns a 1px track instead of a 0.5px hairline, so it is a grid
- * column rather than a seam; every ink is a local property on an opaque
+ * column rather than a seam; the strip keeps a thin scrollbar instead of
+ * hiding it and grows by it; every ink is a local property on an opaque
  * surface, pinned by theme/rightColors.test.ts, and the hover fill is the
  * opaque tag fill instead of a translucent wash a contrast test cannot
  * measure. */
@@ -73,11 +74,17 @@
   display: flex;
   flex: none;
   gap: 4px;
-  align-items: center;
-  height: 28px;
+  align-items: flex-start;
+  /* Content-box, as the whole sheet is: 38px once the 10px top padding is
+   * counted, which is the strip's band. The min-height lets the strip grow
+   * by its own thin scrollbar instead of painting it over the pane body. */
+  min-height: 28px;
   padding: 10px 6px 0 10px;
 }
 
+/* Ruling R17: the strip keeps a thin scrollbar rather than hiding it, so a
+ * pointer user can see and reach the tabs past its edge. No ink of its own:
+ * the theme's scrollbar sheet paints the bar's thumb and track. */
 .stripTabs {
   display: flex;
   flex: 0 1 auto;
@@ -86,11 +93,7 @@
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  scrollbar-width: none;
-}
-
-.stripTabs::-webkit-scrollbar {
-  display: none;
+  scrollbar-width: thin;
 }
 
 .stripFill {

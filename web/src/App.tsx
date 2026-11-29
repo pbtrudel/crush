@@ -108,11 +108,14 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
     }
   }, [layouts, rightOpen, sessionId, workingDir])
   // Ruling R14: a permission or question card arriving for the session on
-  // screen dismisses the narrow overlay, which would stand in its way.
-  const requests = useStore(
+  // screen dismisses the panel's overlay, which would stand in its way. The
+  // frame keys the count by the session, so opening one that already waits
+  // for an answer is not an arrival.
+  const waiting = useStore(
     store,
     (state) => permissionCount(state, sessionId) + (questionFor(state, sessionId) === null ? 0 : 1),
   )
+  const requests = useMemo(() => ({ session: sessionId, count: waiting }), [sessionId, waiting])
   // An empty list means the session list failed to load, not that every
   // session is gone (the M3 draft rule): nothing is pruned then.
   const sessionIds = useStore(store, (state) => state.sessions.map((row) => row.id).join('\n'))

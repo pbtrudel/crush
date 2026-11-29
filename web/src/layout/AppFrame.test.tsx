@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { StrictMode } from 'react'
+import { StrictMode, useState } from 'react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -948,12 +948,17 @@ describe('the right column', () => {
   })
 
   // Ruling R14: a permission or question card arriving for the session on
-  // screen dismisses the narrow overlay, which would stand in its way.
+  // screen dismisses any overlay, which would stand in its way.
   it('dismisses the narrow overlay when a request card arrives', () => {
     setMediaQueryMatches(narrowQuery, true)
     const onRightDismiss = vi.fn()
-    const panel = (requests: number) => (
-      <AppFrame sidebar={<p>sidebar</p>} requests={requests} right={<p>panel</p>} onRightDismiss={onRightDismiss}>
+    const panel = (count: number) => (
+      <AppFrame
+        sidebar={<p>sidebar</p>}
+        requests={{ session: 's1', count }}
+        right={<p>panel</p>}
+        onRightDismiss={onRightDismiss}
+      >
         <p>conversation</p>
       </AppFrame>
     )
@@ -965,13 +970,46 @@ describe('the right column', () => {
     expect(onRightDismiss, 'only an arrival dismisses').toHaveBeenCalledTimes(1)
   })
 
+  // Ruling R14 (clarified): the wide overlay, laid over the conversation
+  // in a window that cannot hold the columns, dismisses for a card too.
+  it('dismisses the wide overlay when a request card arrives', () => {
+    const innerWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1000 })
+    try {
+      const onRightDismiss = vi.fn()
+      const panel = (count: number) => (
+        <AppFrame
+          sidebar={<p>sidebar</p>}
+          requests={{ session: 's1', count }}
+          right={<p>panel</p>}
+          onRightDismiss={onRightDismiss}
+        >
+          <p>conversation</p>
+        </AppFrame>
+      )
+      const { rerender } = render(panel(0))
+      // 1000 px cannot hold 280 + 400 + 320 and the two rules, and the
+      // window is above the drawer breakpoint.
+      expect(screen.getByTestId('app-frame').dataset.rightOverlay).toBe('true')
+      rerender(panel(1))
+      expect(onRightDismiss).toHaveBeenCalledTimes(1)
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: innerWidth })
+    }
+  })
+
   it('leaves the columns beside an arriving card', () => {
     const innerWidth = window.innerWidth
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
     try {
       const onRightDismiss = vi.fn()
-      const panel = (requests: number) => (
-        <AppFrame sidebar={<p>sidebar</p>} requests={requests} right={<p>panel</p>} onRightDismiss={onRightDismiss}>
+      const panel = (count: number) => (
+        <AppFrame
+          sidebar={<p>sidebar</p>}
+          requests={{ session: 's1', count }}
+          right={<p>panel</p>}
+          onRightDismiss={onRightDismiss}
+        >
           <p>conversation</p>
         </AppFrame>
       )
@@ -981,6 +1019,104 @@ describe('the right column', () => {
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: innerWidth })
     }
+  })
+
+  // The InteractionDock's rule: a session opened with a card already
+  // waiting is not an arrival, so its panel is not saved as closed.
+  it('leaves the panel alone when a switch lands on a session that waits', () => {
+    setMediaQueryMatches(narrowQuery, true)
+    const onRightDismiss = vi.fn()
+    const panel = (session: string, count: number) => (
+      <AppFrame
+        sidebar={<p>sidebar</p>}
+        requests={{ session, count }}
+        right={<p>panel</p>}
+        onRightDismiss={onRightDismiss}
+      >
+        <p>conversation</p>
+      </AppFrame>
+    )
+    const { rerender } = render(panel('s1', 0))
+    rerender(panel('s2', 1))
+    expect(onRightDismiss, 'a waiting card in another session is not an arrival').not.toHaveBeenCalled()
+    rerender(panel('s2', 2))
+    expect(onRightDismiss).toHaveBeenCalledTimes(1)
+  })
+
+  // Ruling R17: a card that dismisses the overlay takes the focus the
+  // panel held, so the keyboard goes to the request, not the header.
+  it('hands the focus from the dismissed overlay to the card that arrived', async () => {
+    setMediaQueryMatches(narrowQuery, true)
+    function Shell({ count }: { count: number }) {
+      const [open, setPanelOpen] = useState(true)
+      const [layouts] = useState(() => {
+        const store = createRightLayouts(memoryStorage())
+        store.update('s1', (layout) => setOpen(layout, true))
+        return store
+      })
+      const [services] = useState(() => rightServices())
+      return (
+        <AppFrame
+          sidebar={<p>sidebar</p>}
+          requests={{ session: 's1', count }}
+          onRightDismiss={() => setPanelOpen(false)}
+          right={
+            open ? (
+              <RightColumn
+                sessionId="s1"
+                layouts={layouts}
+                services={services}
+                focusPending={false}
+                onFocused={vi.fn()}
+                onCollapse={() => setPanelOpen(false)}
+              />
+            ) : undefined
+          }
+        >
+          <button type="button" data-right-toggle="" aria-label="Side panel">
+            ◨
+          </button>
+          {count > 0 ? (
+            <div data-interactions="">
+              <section tabIndex={-1} aria-label="Allow Edit to write?">
+                card
+              </section>
+            </div>
+          ) : null}
+        </AppFrame>
+      )
+    }
+    const { rerender } = render(<Shell count={0} />)
+    const tab = await screen.findByRole('tab', { name: 'New tab' })
+    tab.focus()
+    rerender(<Shell count={1} />)
+    const card = document.querySelector<HTMLElement>('[data-interactions] section')
+    await vi.waitFor(() =>
+      expect(document.activeElement, 'the card takes the focus the panel held').toBe(card),
+    )
+  })
+
+  // Ruling R17: opening an overlay starts the keyboard on the tab in use,
+  // not on whatever control happens to come first.
+  it('starts the overlay focus on the selected tab', () => {
+    setMediaQueryMatches(narrowQuery, true)
+    render(
+      <AppFrame
+        sidebar={<p>sidebar</p>}
+        right={
+          <>
+            <button type="button">Menu</button>
+            <button type="button" role="tab" aria-selected="true">
+              Files
+            </button>
+          </>
+        }
+        onRightDismiss={vi.fn()}
+      >
+        <p>conversation</p>
+      </AppFrame>,
+    )
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Files' }))
   })
 
   it('closes the overlay when the drawer opens over it', async () => {

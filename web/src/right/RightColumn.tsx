@@ -1,6 +1,6 @@
 import { Component, Suspense, lazy, useRef, type ReactNode } from 'react'
 
-import { land, useFocusLeave } from '../interactions/focus'
+import { dockCard, land, useFocusLeave } from '../interactions/focus'
 import { rightToggle } from './control'
 import type { RightPanelProps } from './RightPanel'
 import styles from './RightColumn.module.css'
@@ -31,14 +31,15 @@ class PanelBoundary extends Component<{ children: ReactNode }, BoundaryState> {
 }
 
 // RightColumn is the first-paint half of the side panel. When it goes
-// while it holds the focus, the focus goes to the header toggle; the
-// hand-back waits a microtask because, below the breakpoint, the
-// conversation the toggle sits in stops being inert in the same commit.
+// while it holds the focus, the focus goes to the header toggle, or to the
+// request card that arrived to dismiss it (Ruling R17); the hand-back waits
+// a microtask because, below the breakpoint, the conversation those sit in
+// stops being inert in the same commit.
 export default function RightColumn(props: RightPanelProps) {
   const node = useRef<HTMLDivElement>(null)
   useFocusLeave(node, (held) => {
     if (held) {
-      queueMicrotask(() => land(rightToggle()))
+      queueMicrotask(() => land(dockCard() ?? rightToggle()))
     }
   })
   return (

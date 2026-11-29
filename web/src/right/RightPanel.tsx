@@ -107,9 +107,17 @@ export default function RightPanel({
   useEffect(() => () => stopDrag.current?.(), [])
 
   const close = (id: string, keyboard: boolean) => {
-    const pane = paneOf(layouts.layoutFor(sessionId), id)
-    const next = apply((current) => closeTab(current, id))
-    if (keyboard) {
+    const current = layouts.layoutFor(sessionId)
+    const pane = paneOf(current, id)
+    // A chip that goes while it is the one in use, or holds the keyboard,
+    // leaves neither behind: its pane's new active tab takes the focus,
+    // whichever way the close came (R17).
+    const inUse =
+      keyboard ||
+      current.panes[pane]?.active === id ||
+      document.activeElement === document.getElementById(tabDomId(id))
+    const next = apply((layout) => closeTab(layout, id))
+    if (inUse) {
       focusTab.current = (next.panes[pane] ?? next.panes[0]).active
     }
   }

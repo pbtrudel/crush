@@ -121,6 +121,33 @@ describe('RightPanel', () => {
     expect(screen.queryByRole('tab', { name: 'a.md' })).toBeNull()
   })
 
+  // A pointer close still hands the focus on when the tab it closed was the
+  // one in use, or held the keyboard: its chip is gone either way.
+  it('hands the focus to the new active tab when the pointer closes the active tab', () => {
+    const { container } = renderPanel(three())
+    screen.getByRole('tab', { name: 'b.md' }).focus()
+    fireEvent.click(container.querySelectorAll<HTMLElement>('[data-close]')[2])
+    expect(screen.queryByRole('tab', { name: 'b.md' })).toBeNull()
+    expect(document.activeElement, 'the neighbour takes the focus').toBe(screen.getByRole('tab', { name: 'a.md' }))
+  })
+
+  it('hands the focus on when the pointer closes the focused tab', () => {
+    const { container } = renderPanel(three())
+    // A tab other than the active one can hold the keyboard.
+    screen.getByRole('tab', { name: 'a.md' }).focus()
+    fireEvent.click(container.querySelectorAll<HTMLElement>('[data-close]')[1])
+    expect(screen.queryByRole('tab', { name: 'a.md' })).toBeNull()
+    expect(document.activeElement, 'the tab in use takes it back').toBe(screen.getByRole('tab', { name: 'b.md' }))
+  })
+
+  it('leaves the focus alone when the pointer closes an idle tab', () => {
+    const { container } = renderPanel(three())
+    screen.getByRole('tab', { name: 'b.md' }).focus()
+    fireEvent.click(container.querySelectorAll<HTMLElement>('[data-close]')[0])
+    expect(screen.queryByRole('tab', { name: 'Files' })).toBeNull()
+    expect(document.activeElement, 'the focused tab keeps it').toBe(screen.getByRole('tab', { name: 'b.md' }))
+  })
+
   it('never closes the quiet guide', () => {
     const { container } = renderPanel()
     const guide = screen.getByRole('tab', { name: 'New tab' })

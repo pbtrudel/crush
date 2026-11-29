@@ -50,11 +50,22 @@ export interface AppFrameProps {
   // storage carries the theme preference; a test injects an in-memory one and
   // the browser falls back to localStorage.
   storage?: Storage
-  // requests is how many permission and question cards wait for the person.
-  // One arriving while the narrow overlay stands dismisses it, so the card
-  // is not behind it (Ruling R14).
-  requests?: number
+  // requests is the session on screen and how many permission and question
+  // cards wait for it. One arriving while an overlay stands dismisses it, so
+  // the card is not behind it (Ruling R14); the count is keyed by the
+  // session, so opening one that already waits is not an arrival.
+  requests?: CardRequests
 }
+
+// CardRequests is the card count of the session the shell shows. A session
+// without one carries its own count: the frame compares the two, never a
+// count from one session with a count from another.
+export interface CardRequests {
+  session: string | null
+  count: number
+}
+
+const noCardRequests: CardRequests = { session: null, count: 0 }
 
 // SessionChoiceContext carries the callback a sidebar calls when the person
 // picks a session. The frame takes the sidebar as an element, so the callback
@@ -120,7 +131,7 @@ export default function AppFrame({
   children,
   covered = false,
   storage,
-  requests = 0,
+  requests = noCardRequests,
   onRightDismiss,
 }: AppFrameProps) {
   const [collapsed, setCollapsed] = useState(false)
@@ -455,8 +466,9 @@ export default function AppFrame({
 
   // Opening the overlay takes the focus: the conversation behind it is
   // inert, so a focus left there would go nowhere. A panel that already
-  // holds the focus keeps it, where it was. The frame's own close control
-  // is not the place to start: the panel's first control is.
+  // holds the focus keeps it, where it was. The tab in use comes first
+  // (Ruling R17), then the panel's first control: the frame's own close
+  // control is never the place to start.
   useEffect(() => {
     if (!rightOverlay) {
       return
@@ -465,27 +477,33 @@ export default function AppFrame({
     if (element === null || element.contains(document.activeElement)) {
       return
     }
-    const first = [...element.querySelectorAll<HTMLElement>(focusableSelector)].find(
-      (control) => !control.matches('[data-overlay-close]'),
-    )
+    const selected = element.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+    const first =
+      selected ??
+      [...element.querySelectorAll<HTMLElement>(focusableSelector)].find(
+        (control) => !control.matches('[data-overlay-close]'),
+      )
     ;(first ?? element).focus()
   }, [rightOverlay])
 
   // The column hands the focus on when the panel goes (RightColumn's
   // useFocusLeave, Ruling M6): this frame tracks nothing of its own.
 
-  // Ruling R14: a permission or question card arriving for the selected
-  // session dismisses the narrow overlay, which would otherwise stand in
-  // front of the card it asks the person to answer. seenRequests is the
-  // count the last commit showed, so only an arrival asks.
+  // Ruling R14: a permission or question card arriving for the session on
+  // screen dismisses the overlay, which would otherwise stand in front of
+  // the card it asks the person to answer, whatever the window's width.
+  // seenRequests is what the last commit showed, so only an arrival asks;
+  // the session in it keeps a switch from reading as one.
   const seenRequests = useRef(requests)
   useEffect(() => {
-    const arrived = requests > seenRequests.current
+    const previous = seenRequests.current
     seenRequests.current = requests
-    if (arrived && narrow && rightOverlay && onRightDismiss !== undefined) {
-      onRightDismiss()
+    const arrived = previous.session === requests.session && requests.count > previous.count
+    if (!arrived || !rightOverlay || onRightDismiss === undefined) {
+      return
     }
-  }, [narrow, onRightDismiss, requests, rightOverlay])
+    onRightDismiss()
+  }, [onRightDismiss, requests, rightOverlay])
 
   const sidebarHidden = narrow ? !drawerOpen : collapsed
   const rightNow = shownRight ?? defaultRightWidth(viewport, leftWidth)
