@@ -126,6 +126,25 @@ async function stopRowSampler(view: Locator): Promise<RowSample[]> {
   })
 }
 
+// waitForStableHeight waits until two reads of the log's scroll height
+// agree, so a scroll to the top lands after the virtualizer finished
+// measuring the page the session opened on. Scrolling into a list that is
+// still growing can otherwise leave the top without its history edge.
+async function waitForStableHeight(view: Locator) {
+  let last = -1
+  await expect
+    .poll(
+      async () => {
+        const height = await view.evaluate((element) => element.scrollHeight)
+        const stable = height > 0 && height === last
+        last = height
+        return stable
+      },
+      { timeout: 10_000, intervals: [100] },
+    )
+    .toBe(true)
+}
+
 // lastStreamLineInView reads the last streamed paragraph and says whether
 // the log's viewport holds all of it.
 function lastStreamLineInView(view: Locator) {
@@ -268,6 +287,9 @@ test('opens a long session at its end and keeps the view still when an older pag
   await page.goto(chatApp.launchUrl)
   await openSession(page, 'Long history')
   await expect(log(page).getByText('History message 129', { exact: true })).toBeInViewport()
+  // The virtualizer measures the opened page row by row: wait for a height
+  // that stopped moving before scrolling to the top.
+  await waitForStableHeight(log(page))
 
   await log(page).evaluate((element) => {
     element.scrollTop = 0

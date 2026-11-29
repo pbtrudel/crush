@@ -3,6 +3,8 @@ import {
   $getSelection,
   $isRangeSelection,
   $isTextNode,
+  KEY_ARROW_LEFT_COMMAND,
+  KEY_ARROW_RIGHT_COMMAND,
   TextNode,
   getNearestEditorFromDOMNode,
   PASTE_COMMAND,
@@ -17,7 +19,13 @@ import {
   ChipNode,
   type SerializedChipNode,
 } from './ChipNode'
-import { createComposerEditor, readDraft, registerComposerCore, writeDraft } from './editor'
+import {
+  $stepOverChip,
+  createComposerEditor,
+  readDraft,
+  registerComposerCore,
+  writeDraft,
+} from './editor'
 
 let editor: LexicalEditor
 let root: HTMLDivElement
@@ -65,12 +73,12 @@ describe('the composer editor', () => {
     })
   })
 
-  it('gives every chip kind a distinct accessible name', () => {
+  it('leaves a chip without a separate accessible name', () => {
     writeDraft(editor, draft)
     const names = [...root.querySelectorAll('[data-chip]')].map((chip) =>
       chip.getAttribute('aria-label'),
     )
-    expect(names).toEqual(['Command /note', 'File @a.go', 'Skill /go-tests'])
+    expect(names).toEqual([null, null, null])
     expect(root.textContent).toBe('/note fix @a.gothen /go-tests')
   })
 
@@ -149,6 +157,216 @@ describe('the composer editor', () => {
         }
       }, { discrete: true })
     }
+  })
+
+  // A caret never rests inside a chip: a click (or an arrow) that lands
+  // strictly inside one snaps to its nearer edge, so the next keystroke
+  // edits beside the chip instead of replacing it.
+  describe('a caret at a chip', () => {
+    const label = '@internal/parser/parser.go'
+
+    function carets() {
+      const selection = $getSelection()
+      if (!$isRangeSelection(selection)) {
+        throw new Error('expected a range selection')
+      }
+      const node = selection.anchor.getNode()
+      return {
+        collapsed: selection.isCollapsed(),
+        chip: $isChipNode(node),
+        offset: selection.anchor.offset,
+        size: node.getTextContentSize(),
+      }
+    }
+
+    function chipOf(): ChipNode {
+      const chip = $getRoot().getAllTextNodes().find($isChipNode)
+      if (chip === undefined) {
+        throw new Error('expected a chip')
+      }
+      return chip
+    }
+
+    function arrow(key: 'ArrowLeft' | 'ArrowRight', init: KeyboardEventInit = {}): KeyboardEvent {
+      return new KeyboardEvent('keydown', { key, cancelable: true, ...init })
+    }
+
+    // surrounded writes a chip between two text nodes and returns the
+    // trailing text node's key.
+    function surrounded() {
+      writeDraft(
+        editor,
+        normalizeDraft([
+          { kind: 'text', text: 'ab' },
+          { kind: 'mention', path: 'internal/parser/parser.go' },
+          { kind: 'text', text: ' cd' },
+        ]),
+      )
+    }
+
+    it('snaps a collapsed caret inside a chip to its nearer edge', () => {
+      surrounded()
+      const size = label.length
+      editor.update(
+        () => {
+          chipOf().select(4, 4)
+        },
+        { discrete: true },
+      )
+      expect(editor.getEditorState().read(carets)).toMatchObject({ chip: true, offset: 0, size })
+      editor.update(
+        () => {
+          chipOf().select(size - 4, size - 4)
+        },
+        { discrete: true },
+      )
+      expect(editor.getEditorState().read(carets)).toMatchObject({ chip: true, offset: size, size })
+    })
+
+    it('leaves a range selection that half covers a chip alone', () => {
+      surrounded()
+      editor.update(
+        () => {
+          chipOf().select(3, 9)
+        },
+        { discrete: true },
+      )
+      expect(editor.getEditorState().read(carets)).toMatchObject({
+        collapsed: false,
+        offset: 3,
+      })
+    })
+
+    it('steps the arrows over a chip whole', async () => {
+      surrounded()
+      const size = label.length
+
+      // From the chip's right edge, one left arrow lands on its left edge.
+      editor.update(
+        () => {
+          chipOf().select(size, size)
+        },
+        { discrete: true },
+      )
+      const left = arrow('ArrowLeft')
+      expect(editor.dispatchCommand(KEY_ARROW_LEFT_COMMAND, left)).toBe(true)
+      expect(left.defaultPrevented).toBe(true)
+      // The command's update commits on the microtask queue.
+      await Promise.resolve()
+      expect(editor.getEditorState().read(carets)).toMatchObject({ chip: true, offset: 0 })
+      // The caret is before the chip: typing there leaves it whole.
+      editor.update(
+        () => {
+          const selection = $getSelection()
+          if ($isRangeSelection(selection)) {
+            selection.insertText('A')
+          }
+        },
+        { discrete: true },
+      )
+      expect(readDraft(editor).parts).toEqual([
+        { kind: 'text', text: 'abA' },
+        { kind: 'mention', path: 'internal/parser/parser.go' },
+        { kind: 'text', text: ' cd' },
+      ])
+
+      // From the chip's left edge, one right arrow lands on its right edge.
+      editor.update(
+        () => {
+          chipOf().select(0, 0)
+        },
+        { discrete: true },
+      )
+      const right = arrow('ArrowRight')
+      expect(editor.dispatchCommand(KEY_ARROW_RIGHT_COMMAND, right)).toBe(true)
+      await Promise.resolve()
+      expect(editor.getEditorState().read(carets)).toMatchObject({ chip: true, offset: size })
+    })
+
+    // The text node beside a chip is the other place a plain arrow starts;
+    // the command moves the selection across the whole chip at once.
+    it('steps across a chip from the text beside it', () => {
+      surrounded()
+      const size = label.length
+      editor.update(
+        () => {
+          const chip = chipOf()
+          const after = chip.getNextSibling()
+          if (!$isTextNode(after)) {
+            throw new Error('expected the trailing text')
+          }
+          after.select(0, 0)
+          const event = arrow('ArrowLeft')
+          expect($stepOverChip(event, true)).toBe(true)
+          expect(event.defaultPrevented).toBe(true)
+          const selection = $getSelection()
+          if (!$isRangeSelection(selection)) {
+            throw new Error('expected a range selection')
+          }
+          expect(selection.anchor.key).toBe(chip.getKey())
+          expect(selection.anchor.offset).toBe(0)
+
+          chip.select(0, 0)
+          const before = chip.getPreviousSibling()
+          if (!$isTextNode(before)) {
+            throw new Error('expected the leading text')
+          }
+          before.select(before.getTextContentSize(), before.getTextContentSize())
+          const forward = arrow('ArrowRight')
+          expect($stepOverChip(forward, false)).toBe(true)
+          if (!$isRangeSelection($getSelection())) {
+            throw new Error('expected a range selection')
+          }
+          const moved = $getSelection()
+          if ($isRangeSelection(moved)) {
+            expect(moved.anchor.key).toBe(chip.getKey())
+            expect(moved.anchor.offset).toBe(size)
+          }
+        },
+        { discrete: true },
+      )
+    })
+
+    it('leaves modified arrows and range selections to the browser', () => {
+      surrounded()
+      editor.update(
+        () => {
+          chipOf().select(3, 9)
+        },
+        { discrete: true },
+      )
+      const shift = arrow('ArrowLeft', { shiftKey: true })
+      expect(editor.dispatchCommand(KEY_ARROW_LEFT_COMMAND, shift)).toBe(false)
+      expect(shift.defaultPrevented).toBe(false)
+      expect(editor.dispatchCommand(KEY_ARROW_LEFT_COMMAND, arrow('ArrowLeft'))).toBe(false)
+      expect(editor.getEditorState().read(carets)).toMatchObject({ collapsed: false, offset: 3 })
+
+      editor.update(
+        () => {
+          chipOf().select(0, 0)
+        },
+        { discrete: true },
+      )
+      const meta = arrow('ArrowRight', { metaKey: true })
+      expect(editor.dispatchCommand(KEY_ARROW_RIGHT_COMMAND, meta)).toBe(false)
+      expect(editor.getEditorState().read(carets)).toMatchObject({ chip: true, offset: 0 })
+    })
+
+    it('leaves arrows that are not beside a chip to the browser', () => {
+      surrounded()
+      editor.update(
+        () => {
+          const before = $getRoot().getFirstDescendant()
+          if (!$isTextNode(before) || $isChipNode(before)) {
+            throw new Error('expected the leading text')
+          }
+          before.select(0, 0)
+        },
+        { discrete: true },
+      )
+      expect(editor.dispatchCommand(KEY_ARROW_LEFT_COMMAND, arrow('ArrowLeft'))).toBe(false)
+      expect(editor.dispatchCommand(KEY_ARROW_RIGHT_COMMAND, arrow('ArrowRight'))).toBe(false)
+    })
   })
 
   it('leaves the caret at the end of a written draft', () => {

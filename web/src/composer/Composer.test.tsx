@@ -656,6 +656,20 @@ describe('Composer', () => {
     expect(screen.queryByRole('listbox')).toBeNull()
   })
 
+  // The listbox is in the tab order for Axe's scrollable-region-focusable
+  // rule, and a Tab that lands on it hands the focus straight back to the
+  // editor, where the menu keys live. The caret does not move.
+  it('hands a tabbed-in focus back to the editor', async () => {
+    render(<Composer {...props({ sources: [noteSource] })} />)
+    const list = await openMenu('/')
+    act(() => list.focus())
+    expect(box()).toHaveFocus()
+    expect(list).toBeInTheDocument()
+    pressKey(box(), 'ArrowDown')
+    await act(async () => undefined)
+    expect(within(list).getAllByRole('option')[1]).toHaveAttribute('aria-selected', 'true')
+  })
+
   // The keyboard path stays the editor's arrows, and the menu follows the
   // active row; the listbox is also a tab stop, so a scrollable list is not
   // unreachable by a keyboard (and Axe's scrollable-region-focusable rule

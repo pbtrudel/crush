@@ -16,6 +16,9 @@ export interface TriggerMenuProps {
   // onMount tells the composer the lazy component is in the DOM, so the
   // textbox only sets aria-controls once the id it names exists.
   onMount?(): void
+  // onReturnFocus hands a focus the listbox itself took back to the editor,
+  // where the menu keys live. The caret does not move.
+  onReturnFocus?(): void
 }
 
 // TriggerMenu is the open / or @ menu over the editor. The focus stays in
@@ -23,7 +26,7 @@ export interface TriggerMenuProps {
 // aria-activedescendant, and a pointer press never takes the focus. The
 // active row is always a ready, rendered one; a pending query leaves the
 // stale rows selectable-looking but never active.
-export default function TriggerMenu({ id, state, onHover, onPick, onMount }: TriggerMenuProps) {
+export default function TriggerMenu({ id, state, onHover, onPick, onMount, onReturnFocus }: TriggerMenuProps) {
   const label = state.hit?.trigger === '@' ? 'Files' : 'Commands'
   useEffect(() => {
     onMount?.()
@@ -47,10 +50,18 @@ export default function TriggerMenu({ id, state, onHover, onPick, onMount }: Tri
       {hasItems ? null : <div className={styles.statusRow}>Loading…</div>}
       {/* The scrolling viewport is in the tab order: a scrollable region a
           keyboard cannot reach fails WCAG 2.1.1, and Axe's
-          scrollable-region-focusable flags it. The keyboard path stays the
-          editor's arrows; this tab stop is the fallback for a screen reader
-          browsing the list. */}
-      <div role="listbox" id={id} aria-label={label} tabIndex={0} className={styles.viewport}>
+          scrollable-region-focusable flags it. A focus it does take goes
+          straight back to the editor, where the menu keys and the caret
+          live; this is the fallback for a screen reader browsing the list,
+          not a second keyboard path. */}
+      <div
+        role="listbox"
+        id={id}
+        aria-label={label}
+        tabIndex={0}
+        onFocus={onReturnFocus}
+        className={styles.viewport}
+      >
         {state.groups.map((group) => (
           <div role="group" key={group.source} aria-label={group.title}>
             <div className={styles.sectionTitle} aria-hidden="true">

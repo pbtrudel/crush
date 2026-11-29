@@ -327,6 +327,56 @@ describe('ModelPicker', () => {
     expect(toasts.get()).toEqual([])
   })
 
+  // The radios are controlled by the model the gateway reports, so without
+  // an optimistic check a click would snap back until the answer lands.
+  // The click draws its choice checked while the request is in flight.
+  it('draws the chosen model checked while the switch is in flight', async () => {
+    const gate = deferred<ModelInfo>()
+    const calls = api({ selectModel: vi.fn(() => gate.promise) })
+    const onModel = vi.fn()
+    render(<ModelPicker generation={noFrames} model={model} api={calls} onModel={onModel} />)
+    await userEvent.click(trigger())
+    await userEvent.click(await screen.findByRole('radio', { name: 'Model Two' }))
+    expect(screen.getByRole('radio', { name: 'Model Two' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Model One' })).not.toBeChecked()
+    await act(async () => {
+      gate.resolve(modelTwo)
+    })
+    await waitFor(() => expect(onModel).toHaveBeenCalledWith(modelTwo))
+  })
+
+  it('puts the model radio back when the switch is refused', async () => {
+    const gate = deferred<ModelInfo>()
+    const calls = api({ selectModel: vi.fn(() => gate.promise) })
+    const toasts = createToasts()
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ModelPicker generation={noFrames} model={model} api={calls} onModel={vi.fn()} />
+      </ToastContext.Provider>,
+    )
+    await userEvent.click(trigger())
+    await userEvent.click(await screen.findByRole('radio', { name: 'Model Two' }))
+    expect(screen.getByRole('radio', { name: 'Model Two' })).toBeChecked()
+    await act(async () => {
+      gate.reject(new Error('the switch was refused'))
+    })
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Model One' })).toBeChecked())
+    expect(screen.getByRole('radio', { name: 'Model Two' })).not.toBeChecked()
+  })
+
+  it('draws the chosen effort checked while the change is in flight', async () => {
+    const gate = deferred<ModelInfo>()
+    const calls = api({ setReasoning: vi.fn(() => gate.promise) })
+    render(<ModelPicker generation={noFrames} model={model} api={calls} onModel={vi.fn()} />)
+    await userEvent.click(trigger())
+    await userEvent.click(await screen.findByRole('radio', { name: 'high' }))
+    expect(screen.getByRole('radio', { name: 'high' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'low' })).not.toBeChecked()
+    await act(async () => {
+      gate.resolve({ ...model, reasoning_effort: 'high' })
+    })
+  })
+
   it('holds every change while a switch is in flight', async () => {
     const gate = deferred<ModelInfo>()
     const calls = api({ selectModel: vi.fn(() => gate.promise) })

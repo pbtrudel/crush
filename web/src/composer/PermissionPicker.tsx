@@ -3,6 +3,7 @@ import {
   useEffect,
   useId,
   useRef,
+  useState,
   type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
@@ -55,15 +56,20 @@ export default function PermissionPicker({ mode, onChange }: PermissionPickerPro
   // One change at a time: the guard a second press reads before the render
   // that marks the radios aria-disabled has committed.
   const { pending, holds, start, finish, mounted } = usePending()
+  // optimistic is the mode a click chose while its request is in flight.
+  // The radios follow the mode the gateway reports, so the click would snap
+  // back until the frame landed without it; a finish or a frame clears it.
+  const [optimistic, setOptimistic] = useState<PermissionMode | null>(null)
   // openRef answers whether the panel is still open when a late answer
   // lands, without making the answer handler depend on a render.
   const openRef = useRef(popover.open)
   openRef.current = popover.open
 
-  // A mode the gateway reports, or a fresh open, retires an arrow preview:
-  // the checked radio follows the mode again.
+  // A mode the gateway reports, or a fresh open, retires an arrow preview
+  // and an optimistic choice: the checked radio follows the mode again.
   useEffect(() => {
     arrows.reset()
+    setOptimistic(null)
   }, [arrows.reset, mode, popover.open])
 
   // Opening moves the focus into the panel, onto the checked radio. A
@@ -118,10 +124,12 @@ export default function PermissionPicker({ mode, onChange }: PermissionPickerPro
       if (!start()) {
         return
       }
+      setOptimistic(entry.mode)
       let request: Promise<unknown>
       try {
         request = Promise.resolve(onChange(entry.mode))
       } catch (cause) {
+        setOptimistic(null)
         finish()
         if (mounted()) {
           closeAfterAnswer()
@@ -131,6 +139,7 @@ export default function PermissionPicker({ mode, onChange }: PermissionPickerPro
       void request
         .catch(() => undefined)
         .finally(() => {
+          setOptimistic(null)
           finish()
           if (mounted()) {
             closeAfterAnswer()
@@ -195,7 +204,11 @@ export default function PermissionPicker({ mode, onChange }: PermissionPickerPro
                   type="radio"
                   name={group}
                   checked={
-                    arrows.preview !== null ? arrows.preview === entry.mode : mode === entry.mode
+                    arrows.preview !== null
+                      ? arrows.preview === entry.mode
+                      : optimistic !== null
+                        ? optimistic === entry.mode
+                        : mode === entry.mode
                   }
                   aria-disabled={pending || undefined}
                   onChange={() => {

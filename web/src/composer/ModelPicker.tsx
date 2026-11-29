@@ -110,6 +110,31 @@ export function modelLabel(model: ModelInfo): string {
   return name
 }
 
+// Optimistic is the value a click chose while its request is in flight.
+// The radios follow the model the gateway reports, so the click would snap
+// back until the answer landed without it.
+interface Optimistic {
+  group: 'model' | 'effort'
+  value: string
+}
+
+// isChosen reports the model radio to draw checked: an arrow preview first,
+// then the optimistic choice, then the model the gateway reports.
+function isChosen(model: ModelInfo, optimistic: Optimistic | null, provider: string, id: string): boolean {
+  if (optimistic?.group === 'model') {
+    return optimistic.value === `${provider}/${id}`
+  }
+  return provider === model.provider && id === model.id
+}
+
+// isEffortChosen is isChosen for the reasoning effort group.
+function isEffortChosen(model: ModelInfo, optimistic: Optimistic | null, level: string): boolean {
+  if (optimistic?.group === 'effort') {
+    return optimistic.value === level
+  }
+  return level === model.reasoning_effort
+}
+
 export interface ModelPickerProps {
   model: ModelInfo
   api: Pick<ComposerApi, 'providers' | 'selectModel' | 'setReasoning'>
@@ -236,6 +261,7 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
   // One change at a time: the guard a second press reads before the render
   // that marks the controls aria-disabled has committed.
   const { pending, start, finish, mounted } = usePending()
+  const [optimistic, setOptimistic] = useState<Optimistic | null>(null)
   // The arrows move one group without choosing it. Each group keeps its
   // own armed flag and preview: an arrow on a model is not the effort's.
   const modelArrows = useRadioArrows(`${panelId}-model`)
@@ -246,10 +272,12 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
   openRef.current = popover.open
 
   // A model the gateway names (a frame or a route answer), or a fresh open,
-  // retires an arrow preview: the checked radio follows the model again.
+  // retires an arrow preview and an optimistic choice: the checked radio
+  // follows the model again.
   useEffect(() => {
     modelArrows.reset()
     effortArrows.reset()
+    setOptimistic(null)
   }, [effortArrows.reset, model.id, model.provider, model.reasoning_effort, modelArrows.reset, popover.open])
 
   // The choices are read each time the panel opens, never cached: a sign-in
@@ -312,10 +340,11 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
   // the model as it was. An answer a model frame overtook is dropped, and a
   // switch closes the panel only while it is still open.
   const apply = useCallback(
-    (request: () => Promise<ModelInfo>, closeAfter: boolean) => {
+    (request: () => Promise<ModelInfo>, closeAfter: boolean, chosen: Optimistic | null = null) => {
       if (!start()) {
         return
       }
+      setOptimistic(chosen)
       const started = generation()
       request()
         .then((info) => {
@@ -334,7 +363,10 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
             toasts.push('error', errorText(cause))
           }
         })
-        .finally(finish)
+        .finally(() => {
+          setOptimistic(null)
+          finish()
+        })
     },
     [finish, generation, mounted, onModel, popover.close, start, toasts],
   )
@@ -417,7 +449,7 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
                     checked={
                       modelArrows.preview !== null
                         ? modelArrows.preview === `${choice.provider}/${choice.id}`
-                        : choice.provider === model.provider && choice.id === model.id
+                        : isChosen(model, optimistic, choice.provider, choice.id)
                     }
                     aria-disabled={pending || undefined}
                     onChange={() => {
@@ -426,14 +458,20 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
                         return
                       }
                       modelArrows.reset()
-                      apply(() => api.selectModel(choice.provider, choice.id), true)
+                      apply(() => api.selectModel(choice.provider, choice.id), true, {
+                        group: 'model',
+                        value: `${choice.provider}/${choice.id}`,
+                      })
                     }}
                     onClick={() => {
                       // A click chooses a radio the arrows already moved:
                       // the group is checked, so no change event follows.
                       if (modelArrows.preview === `${choice.provider}/${choice.id}`) {
                         modelArrows.reset()
-                        apply(() => api.selectModel(choice.provider, choice.id), true)
+                        apply(() => api.selectModel(choice.provider, choice.id), true, {
+                          group: 'model',
+                          value: `${choice.provider}/${choice.id}`,
+                        })
                       }
                     }}
                     onKeyDown={(event) => {
@@ -446,7 +484,10 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
                         return
                       }
                       modelArrows.reset()
-                      apply(() => api.selectModel(choice.provider, choice.id), true)
+                      apply(() => api.selectModel(choice.provider, choice.id), true, {
+                        group: 'model',
+                        value: `${choice.provider}/${choice.id}`,
+                      })
                     }}
                   />
                   {choice.name !== '' ? choice.name : choice.id}
@@ -463,7 +504,9 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
                     type="radio"
                     name={`${panelId}-effort`}
                     checked={
-                      effortArrows.preview !== null ? effortArrows.preview === level : level === model.reasoning_effort
+                      effortArrows.preview !== null
+                        ? effortArrows.preview === level
+                        : isEffortChosen(model, optimistic, level)
                     }
                     aria-disabled={pending || undefined}
                     onChange={() => {
@@ -472,14 +515,14 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
                         return
                       }
                       effortArrows.reset()
-                      apply(() => api.setReasoning({ effort: level }), false)
+                      apply(() => api.setReasoning({ effort: level }), false, { group: 'effort', value: level })
                     }}
                     onClick={() => {
                       // A click chooses a radio the arrows already moved:
                       // the group is checked, so no change event follows.
                       if (effortArrows.preview === level) {
                         effortArrows.reset()
-                        apply(() => api.setReasoning({ effort: level }), false)
+                        apply(() => api.setReasoning({ effort: level }), false, { group: 'effort', value: level })
                       }
                     }}
                     onKeyDown={(event) => {
@@ -492,7 +535,7 @@ export default function ModelPicker({ model, api, generation, onModel }: ModelPi
                         return
                       }
                       effortArrows.reset()
-                      apply(() => api.setReasoning({ effort: level }), false)
+                      apply(() => api.setReasoning({ effort: level }), false, { group: 'effort', value: level })
                     }}
                   />
                   {level}

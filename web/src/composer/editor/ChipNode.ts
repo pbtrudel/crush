@@ -17,23 +17,11 @@ export type ChipKind = 'mention' | 'skill' | 'command'
 // malformed or older payloads that may have lost it.
 export type SerializedChipNode = Spread<{ part?: ChipPart }, SerializedTextNode>
 
-// accessibleChipName tells a screen reader which kind of chip this is;
-// the label alone ("/note" or "@a.go") does not say what it stands for.
-function accessibleChipName(part: ChipPart): string {
-  switch (part.kind) {
-    case 'mention':
-      return `File ${chipLabel(part)}`
-    case 'skill':
-      return `Skill ${chipLabel(part)}`
-    case 'command':
-      return `Command ${chipLabel(part)}`
-  }
-}
-
-// ChipNode is one chip: a text node in token mode, so the caret steps over
-// it and Backspace removes it whole, and its label is real text for copy.
-// The draft part it stands for rides along, and aria-label names its kind
-// for screen readers.
+// ChipNode is one chip: a text node in token mode, so an edit at its edges
+// stays outside it and a delete or a half-covering selection removes it
+// whole. Its label is real text for copy, and the draft part it stands for
+// rides along. The label is also all a screen reader gets: the kind is not
+// announced separately in M3.
 export class ChipNode extends TextNode {
   __part: ChipPart
 
@@ -75,7 +63,6 @@ export class ChipNode extends TextNode {
     const element = super.createDOM(config)
     element.classList.add(styles.chip)
     element.dataset.chip = this.__part.kind
-    element.setAttribute('aria-label', accessibleChipName(this.__part))
     element.spellcheck = false
     return element
   }

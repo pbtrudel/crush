@@ -167,6 +167,29 @@ test('runs /note from a leading chip and toasts it', async ({ page, composerApp 
   await expect(editor(page)).toHaveText('')
 })
 
+// The menu's listbox is in the tab order for Axe's
+// scrollable-region-focusable rule; a Tab that lands on it hands the focus
+// straight back to the editor, where the keys and the caret live.
+test('hands a tabbed-in focus back to the editor', async ({ page, composerApp }) => {
+  await page.goto(composerApp.launchUrl)
+  await openSession(page, 'Compose a prompt')
+  await type(page, '/no')
+  const menu = commands(page)
+  const note = menu.getByRole('option', { name: /^\/note,/ })
+  await expect(note).toBeVisible()
+  await expect(note).toHaveAttribute('aria-selected', 'true')
+
+  // The log's last button is the step before the composer in the page's tab
+  // order, so its Tab lands on the menu's listbox.
+  await log(page).getByRole('button', { name: 'Copy message' }).last().focus()
+  await page.keyboard.press('Tab')
+  await expect(editor(page)).toBeFocused()
+
+  // The menu keys still work: the highlight moves from the editor.
+  await page.keyboard.press('ArrowDown')
+  await expect(menu.getByRole('option', { name: /notes:summary/ })).toHaveAttribute('aria-selected', 'true')
+})
+
 test('asks for a command argument, then runs it', async ({ page, composerApp }) => {
   await page.goto(composerApp.launchUrl)
   await openSession(page, 'Compose a prompt')
@@ -274,10 +297,10 @@ test('switches the model, its effort and the permission mode', async ({ page, co
   await page.goto(composerApp.launchUrl)
   await openSession(page, 'Compose a prompt')
   await page.getByRole('button', { name: /^Model: Model One/ }).click()
-  await page.getByRole('radio', { name: 'high' }).click()
+  await page.getByRole('radio', { name: 'high' }).check()
   await expect(page.getByRole('button', { name: 'Model: Model One · high' })).toBeVisible()
   await page.getByRole('button', { name: 'Permissions: Ask' }).click()
-  await page.getByRole('radio', { name: /Auto-approve/ }).click()
+  await page.getByRole('radio', { name: /Auto-approve/ }).check()
   await expect(page.getByRole('button', { name: 'Permissions: Auto-approve' })).toBeVisible()
 })
 
@@ -309,8 +332,16 @@ test('previews a model with the arrows and switches with Enter', async ({ page, 
 
   await page.keyboard.press('ArrowDown')
   await expect(modelTwo).toBeChecked()
-  expect(selects, 'an arrow switched the model').toEqual([])
-  expect(modelFrames(), 'an arrow published a model_changed').toEqual([])
+  // Hold a short settle window before reading the negatives: a stray
+  // request or frame has time to land, and the poll is not a fixed sleep.
+  const pressed = Date.now()
+  await expect
+    .poll(() => Date.now() - pressed, { timeout: 2_000, intervals: [50] })
+    .toBeGreaterThanOrEqual(300)
+  expect({ selects: selects.length, frames: modelFrames().length }, 'an arrow switched the model').toEqual({
+    selects: 0,
+    frames: 0,
+  })
   await expect(page.getByRole('button', { name: 'Model: Model One' })).toBeVisible()
 
   await page.keyboard.press('Enter')
@@ -394,8 +425,9 @@ test('sets a goal and shows the terminal answer', async ({ page, composerApp }) 
   await page.keyboard.press('Enter')
   const goal = page.getByRole('region', { name: 'Goal' })
   await expect(goal).toBeVisible()
-  const reply = (await goal.locator('p').textContent()) ?? ''
-  expect(reply.startsWith('Goal set: '), reply).toBe(true)
+  // The terminal's reply carries state this browser cannot see: only its
+  // presence and the prefix are pinned.
+  await expect(goal.locator('p')).toHaveText(/^Goal set: /)
 })
 
 test('refuses /loop in plan mode and runs it after leaving plan mode', async ({ page, composerApp }) => {
@@ -463,7 +495,6 @@ test('keeps a mention chip whole under edits', async ({ page, composerApp }) => 
   await expect(editor(page)).toHaveText(`${label}B`)
   await page.keyboard.press('Backspace')
   await expect(editor(page)).toHaveText(label)
-  await page.keyboard.press('ArrowLeft')
   await page.keyboard.press('Backspace')
   await expect(chip).toHaveCount(0)
   expect((await draftText(page)).trim()).toBe('')
@@ -486,44 +517,66 @@ test('keeps a mention chip whole under edits', async ({ page, composerApp }) => 
   await expect(chip).toHaveText(label)
   await expect(editor(page)).toHaveText(`B${label}A `)
 
-  // Chromium parks the caret inside a token on a second left arrow instead
-  // of stepping over it. Typing there still replaces the chip whole, never
-  // half its label: Task 19 records the gap in its report.
+  // An arrow steps over the chip whole: from just after it, one left arrow
+  // lands before it, and from before it, one right arrow lands after it.
   await pickMention()
   await page.keyboard.press('ArrowLeft')
   await page.keyboard.press('ArrowLeft')
+  await page.keyboard.type('B')
   await expect(chip).toHaveText(label)
-  await page.keyboard.type('Z')
-  await expect(chip).toHaveCount(0)
-  expect(await draftText(page)).toBe('Z ')
+  await expect(editor(page)).toHaveText(`B${label} `)
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.type('A')
+  await expect(chip).toHaveText(label)
+  await expect(editor(page)).toHaveText(`B${label}A `)
+
+  // A click inside the chip snaps the caret to its nearer edge, so the next
+  // keystroke edits beside it instead of replacing it.
+  const clickChip = async (fraction: number) => {
+    const spot = await chip.boundingBox()
+    if (spot === null) {
+      throw new Error('the chip has no box')
+    }
+    await page.mouse.click(spot.x + spot.width * fraction, spot.y + spot.height / 2)
+  }
+  await pickMention()
+  await clickChip(0.25)
+  await page.keyboard.type('X')
+  await expect(chip).toHaveText(label)
+  expect(await draftText(page)).toBe(`X${label} `)
+  await pickMention()
+  await clickChip(0.75)
+  await page.keyboard.type('Y')
+  await expect(chip).toHaveText(label)
+  expect(await draftText(page)).toBe(`${label}Y `)
 
   // A selection that covers only the right half of the chip still removes
-  // the whole chip, never half its label.
+  // the whole chip, never half its label. The drag starts just after the
+  // chip, so no collapsed caret ever sits inside it and snaps.
   await pickMention()
   const box = await chip.boundingBox()
   if (box === null) {
     throw new Error('the chip has no box')
   }
   const middle = box.y + box.height / 2
-  await page.mouse.move(box.x + box.width / 2, middle)
+  await page.mouse.move(box.x + box.width + 3, middle)
   await page.mouse.down()
-  await page.mouse.move(box.x + box.width - 1, middle)
+  await page.mouse.move(box.x + box.width / 2, middle)
   await page.mouse.up()
   const selected = await page.evaluate(() => window.getSelection()?.toString() ?? '')
-  expect(selected.length, 'the drag selected nothing').toBeGreaterThan(0)
-  expect(label.endsWith(selected), `the drag selected "${selected}", not a tail of the chip`).toBe(true)
-  expect(selected, `the drag selected the whole chip: ${selected}`).not.toBe(label)
+  const covered = selected.trimEnd()
+  expect(covered.length, 'the drag selected nothing').toBeGreaterThan(0)
+  expect(label.endsWith(covered), `the drag selected "${selected}", not a tail of the chip`).toBe(true)
+  expect(covered.length, `the drag selected the whole chip: ${selected}`).toBeLessThan(label.length)
   await page.keyboard.press('Backspace')
   await expect(chip).toHaveCount(0)
   expect((await draftText(page)).trim()).toBe('')
 })
 
-// The accessible name ChipNode gives each kind is what a screen reader has
-// to announce; this records whether the textbox's accessibility snapshot
-// exposes it. It does not: only the label text is in the textbox's tree, so
-// a person hears "@internal/parser/parser.go", not "File @…". Task 19
-// reports the finding rather than changing the product here.
-test('records the chip names inside the textbox', async ({ page, composerApp }) => {
+// A chip exposes only its label inside the textbox: no aria-label, no kind
+// word. The accessibility tree is recorded so the report can say what a
+// screen reader really gets; the kind announcement is deferred.
+test('records what a chip exposes inside the textbox', async ({ page, composerApp }) => {
   await page.goto(composerApp.launchUrl)
   await openSession(page, 'Compose a prompt')
   const snapshots: string[] = []
@@ -534,9 +587,7 @@ test('records the chip names inside the textbox', async ({ page, composerApp }) 
   await page.keyboard.press('Enter')
   const mention = editor(page).locator('[data-chip="mention"]')
   await expect(mention).toHaveText(labels[0])
-  // The kind name is in the DOM; the snapshot below says whether the
-  // accessibility tree exposes it.
-  await expect(mention).toHaveAttribute('aria-label', `File ${labels[0]}`)
+  await expect(mention).not.toHaveAttribute('aria-label')
   snapshots.push(`mention:\n${await editor(page).ariaSnapshot()}`)
 
   await clearDraft(page)
@@ -544,7 +595,7 @@ test('records the chip names inside the textbox', async ({ page, composerApp }) 
   await expect(commands(page).getByRole('option', { name: /\/go-tests/ })).toBeVisible()
   await page.keyboard.press('Enter')
   await expect(editor(page).locator('[data-chip="skill"]')).toHaveText('/go-tests')
-  await expect(editor(page).locator('[data-chip="skill"]')).toHaveAttribute('aria-label', 'Skill /go-tests')
+  await expect(editor(page).locator('[data-chip="skill"]')).not.toHaveAttribute('aria-label')
   snapshots.push(`skill:\n${await editor(page).ariaSnapshot()}`)
 
   await clearDraft(page)
@@ -552,14 +603,13 @@ test('records the chip names inside the textbox', async ({ page, composerApp }) 
   await expect(commands(page).getByRole('option', { name: /^\/note,/ })).toBeVisible()
   await page.keyboard.press('Enter')
   await expect(editor(page).locator('[data-chip="command"]')).toHaveText('/note')
-  await expect(editor(page).locator('[data-chip="command"]')).toHaveAttribute('aria-label', 'Command /note')
+  await expect(editor(page).locator('[data-chip="command"]')).not.toHaveAttribute('aria-label')
   snapshots.push(`command:\n${await editor(page).ariaSnapshot()}`)
 
   test.info().annotations.push({
     type: 'chip accessibility',
-    description: 'the kind name is not exposed inside the textbox; only the label text is.\n\n' + snapshots.join('\n\n'),
+    description: 'the chip exposes its label text only; there is no kind word in the textbox tree.\n\n' + snapshots.join('\n\n'),
   })
-  // Each snapshot is the textbox and its label text, one paragraph each.
   for (const [index, snapshot] of snapshots.entries()) {
     expect(snapshot).toContain('- textbox "Message"')
     expect(snapshot).toContain(labels[index])

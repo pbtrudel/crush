@@ -628,7 +628,19 @@ export default function Composer({
           />
           <Suspense fallback={null}>
             {menuState.open ? (
-              <TriggerMenu id={menuId} state={menuState} onHover={hover} onPick={pickItem} onMount={onMenuMount} />
+              <TriggerMenu
+                id={menuId}
+                state={menuState}
+                onHover={hover}
+                onPick={pickItem}
+                onMount={onMenuMount}
+                onReturnFocus={() => {
+                  // The root takes the DOM focus first, then Lexical restores
+                  // the caret it held; this is the card close's focus path.
+                  editor.getRootElement()?.focus()
+                  editor.focus()
+                }}
+              />
             ) : null}
           </Suspense>
           <div className={clsx(editorStyles.wrap, styles.editor)}>

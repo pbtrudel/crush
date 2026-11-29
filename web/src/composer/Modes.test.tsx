@@ -87,6 +87,43 @@ describe('PermissionPicker', () => {
     expect(onChange).toHaveBeenCalledWith('yolo')
   })
 
+  // The radios follow the reported mode, so a click draws its choice
+  // checked while the request is in flight; a refusal clears it again.
+  it('draws the chosen mode checked while the change is in flight', async () => {
+    const gate = deferred<void>()
+    const onChange = vi.fn(() => gate.promise)
+    render(<PermissionPicker mode="normal" onChange={onChange} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Permissions: Ask' }))
+    await userEvent.click(screen.getByRole('radio', { name: /Auto-approve/ }))
+    expect(screen.getByRole('radio', { name: /Auto-approve/ })).toBeChecked()
+    expect(screen.getByRole('radio', { name: /Ask/ })).not.toBeChecked()
+    await act(async () => {
+      gate.resolve(undefined)
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('puts the mode radio back when the change is refused', async () => {
+    let reject: (cause: unknown) => void = () => undefined
+    const promise = new Promise<void>((_resolve, rej) => {
+      reject = rej
+    })
+    const onChange = vi.fn(() => promise)
+    render(<PermissionPicker mode="normal" onChange={onChange} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Permissions: Ask' }))
+    await userEvent.click(screen.getByRole('radio', { name: /Auto-approve/ }))
+    expect(screen.getByRole('radio', { name: /Auto-approve/ })).toBeChecked()
+    await act(async () => {
+      reject(new Error('the mode was refused'))
+    })
+    // The picker closes its panel on both answers, so the checked radio is
+    // read from the next open, which follows the mode the tab still holds.
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await userEvent.click(screen.getByRole('button', { name: 'Permissions: Ask' }))
+    expect(screen.getByRole('radio', { name: /Ask/ })).toBeChecked()
+    expect(screen.getByRole('radio', { name: /Auto-approve/ })).not.toBeChecked()
+  })
+
   // A pending change is held with aria-disabled, never disabled: the focus
   // must stay where the person put it while the answer lands.
   it('holds its options with aria-disabled, not disabled, while a change is in flight', async () => {

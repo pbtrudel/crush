@@ -5,9 +5,15 @@ import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
+  $getSelection,
   $isElementNode,
   $isLineBreakNode,
+  $isRangeSelection,
   $isTextNode,
+  COMMAND_PRIORITY_LOW,
+  KEY_ARROW_LEFT_COMMAND,
+  KEY_ARROW_RIGHT_COMMAND,
+  SELECTION_CHANGE_COMMAND,
   TextNode,
   createEditor,
   type LexicalEditor,
@@ -31,10 +37,86 @@ export function createComposerEditor(): LexicalEditor {
   })
 }
 
+// $stepOverChip moves a plain collapsed arrow across a whole chip in one
+// press. Lexical's token mode keeps a chip one editing unit, but the
+// browser's caret still walks into its label, where the next keystroke
+// would replace the chip: the arrows step over it here instead. A
+// modified arrow extends a selection and stays the browser's; a range that
+// half covers a chip already deletes it whole. It answers false for every
+// key it does not take, so the browser keeps the rest.
+export function $stepOverChip(event: KeyboardEvent | null, backward: boolean): boolean {
+  if (event === null || event.isComposing || event.keyCode === 229) {
+    return false
+  }
+  if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) {
+    return false
+  }
+  const selection = $getSelection()
+  if (!$isRangeSelection(selection) || !selection.isCollapsed()) {
+    return false
+  }
+  const anchor = selection.anchor
+  if (anchor.type !== 'text') {
+    return false
+  }
+  const node = anchor.getNode()
+  if (!$isTextNode(node)) {
+    return false
+  }
+  const size = node.getTextContentSize()
+  if ($isChipNode(node)) {
+    // Inside the label the arrow heads for the far edge in its direction;
+    // a caret already there is left to the browser, which leaves the chip.
+    if (backward ? anchor.offset > 0 : anchor.offset < size) {
+      event.preventDefault()
+      const edge = backward ? 0 : size
+      selection.setTextNodeRange(node, edge, node, edge)
+      return true
+    }
+    return false
+  }
+  // A caret at the edge of a text node next to a chip steps across it.
+  const atEdge = backward ? anchor.offset === 0 : anchor.offset === size
+  const sibling = backward ? node.getPreviousSibling() : node.getNextSibling()
+  if (!atEdge || !$isChipNode(sibling)) {
+    return false
+  }
+  event.preventDefault()
+  const edge = backward ? 0 : sibling.getTextContentSize()
+  sibling.select(edge, edge)
+  return true
+}
+
+// $snapCaretOutOfChip keeps a clicked caret out of a chip's label: a
+// collapsed caret strictly inside one moves to its nearer edge, so the
+// next keystroke edits beside the chip instead of replacing it. A range
+// selection stays as the person drew it; deleting half of a chip already
+// removes it whole.
+function $snapCaretOutOfChip(): void {
+  const selection = $getSelection()
+  if (!$isRangeSelection(selection) || !selection.isCollapsed()) {
+    return
+  }
+  const anchor = selection.anchor
+  if (anchor.type !== 'text') {
+    return
+  }
+  const node = anchor.getNode()
+  if (!$isChipNode(node)) {
+    return
+  }
+  const size = node.getTextContentSize()
+  const edge = anchor.offset <= size / 2 ? 0 : size
+  if (anchor.offset !== edge) {
+    selection.setTextNodeRange(node, edge, node, edge)
+  }
+}
+
 // registerComposerCore installs the behaviour the editor needs before the
-// first keystroke: plain-text editing, and a transform that strips the
-// chip placeholder from any text node, however the text arrived (typing,
-// paste, an IME, a recalled prompt).
+// first keystroke: plain-text editing, a transform that strips the chip
+// placeholder from any text node, however the text arrived (typing, paste,
+// an IME, a recalled prompt), and the arrows and clicks that keep the caret
+// out of a chip.
 export function registerComposerCore(editor: LexicalEditor): () => void {
   return mergeRegister(
     registerPlainText(editor),
@@ -45,6 +127,26 @@ export function registerComposerCore(editor: LexicalEditor): () => void {
         node.setTextContent(clean)
       }
     }),
+    editor.registerCommand(
+      KEY_ARROW_LEFT_COMMAND,
+      (event) => $stepOverChip(event, true),
+      COMMAND_PRIORITY_LOW,
+    ),
+    editor.registerCommand(
+      KEY_ARROW_RIGHT_COMMAND,
+      (event) => $stepOverChip(event, false),
+      COMMAND_PRIORITY_LOW,
+    ),
+    editor.registerCommand(
+      SELECTION_CHANGE_COMMAND,
+      () => {
+        $snapCaretOutOfChip()
+        // Other listeners still get the change: this one only moves a
+        // caret that the DOM put inside a chip.
+        return false
+      },
+      COMMAND_PRIORITY_LOW,
+    ),
   )
 }
 
