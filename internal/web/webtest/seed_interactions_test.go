@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/crush/internal/permission"
 	"github.com/charmbracelet/crush/internal/pubsub"
 	"github.com/charmbracelet/crush/internal/question"
+	"github.com/charmbracelet/crush/internal/workspace"
 	"github.com/stretchr/testify/require"
 )
 
@@ -108,13 +109,15 @@ func TestPlayReauthNamesAnOAuthProvider(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, notify.TypeReAuthenticate, e.Payload.Type)
 	// The toast's Sign in action starts an OAuth flow, so the provider it
-	// names has to be one the m4 picker signs in to that way.
+	// names has to sign in with OAuth first: a key-first provider would open
+	// its form instead.
 	require.Equal(t, "openai", e.Payload.ProviderID)
-	var oauth bool
-	for _, provider := range m4Providers() {
-		if string(provider.ID) == e.Payload.ProviderID {
-			oauth = true
+	var first string
+	for _, target := range workspace.SignInTargets(nil, m4Providers()) {
+		if target.ID == e.Payload.ProviderID {
+			require.NotEmpty(t, target.Methods)
+			first = target.Methods[0]
 		}
 	}
-	require.True(t, oauth, "the re-auth provider is not in the m4 catalog")
+	require.Equal(t, "oauth", first, "the re-auth provider does not sign in with OAuth first")
 }
