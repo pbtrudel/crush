@@ -60,11 +60,12 @@ describe('PreviewTab', () => {
   it('puts the code banner first in the card the sticky rule reaches', async () => {
     const { container } = renderPreview('a.go', async () => text('package a\n'))
     const region = await screen.findByRole('group', { name: 'Contents of a.go' })
-    expect(region.parentElement).not.toBeNull()
     expect(region.children, 'one card in the region').toHaveLength(1)
     const card = region.firstElementChild as HTMLElement
     const banner = card.firstElementChild as HTMLElement
     expect(banner.tagName).toBe('DIV')
+    // The selector the sticky rule uses resolves to the banner itself.
+    expect(region.querySelector(':scope > div > div:first-child')).toBe(banner)
     expect(banner).toContainElement(screen.getByRole('button', { name: 'Copy code' }))
     expect(banner).toContainElement(screen.getByText('go'))
     expect(banner.nextElementSibling?.tagName, 'the lines follow the banner').toBe('PRE')
@@ -105,6 +106,16 @@ describe('PreviewTab', () => {
     const rendered = screen.getByRole('group', { name: 'Rendered wall.md' })
     expect(rendered.textContent).toHaveLength(long.length)
     expect(rendered.querySelector('p')).toBeNull()
+  })
+
+  // The source view is all plain text already, so the note belongs to the
+  // rendered view alone.
+  it('says nothing about formatting while the source is shown', async () => {
+    const long = `# Big\n\n${'one line of prose\n'.repeat(2200)}`
+    renderPreview('docs/big.md', async () => text(long))
+    expect(await screen.findByText('Formatting stops near 32 KiB; the rest is shown as plain text.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Show source' }))
+    expect(screen.queryByText('Formatting stops near 32 KiB; the rest is shown as plain text.')).toBeNull()
   })
 
   it('says nothing about formatting for a short document', async () => {

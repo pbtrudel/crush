@@ -11,7 +11,9 @@ export interface ImagePreviewProps {
 }
 
 // The zoom range: a quarter of the image's own size to four times it, in
-// quarter steps (the fixed scales DSH's document zoom allows).
+// quarter steps (the fixed scales DSH's document zoom allows). The fit is
+// the floor when it is narrower than a quarter, so a zoom never enlarges a
+// wide image.
 export const minZoom = 0.25
 export const maxZoom = 4
 export const zoomStep = 0.25
@@ -19,15 +21,16 @@ export const zoomStep = 0.25
 // panStep is how far one arrow key moves the image.
 const panStep = 40
 
-function clampZoom(zoom: number): number {
-  return Math.min(maxZoom, Math.max(minZoom, zoom))
+function clampZoom(zoom: number, fit: number): number {
+  return Math.min(maxZoom, Math.max(Math.min(minZoom, fit), zoom))
 }
 
-// steppedZoom is the next quarter step up or down from a scale, never past
-// the range: the step above 1 is 1.25, the step below it 0.75.
-function steppedZoom(zoom: number, direction: -1 | 1): number {
+// steppedZoom is the next quarter step up or down from a scale: the step
+// above 1 is 1.25, the step below it 0.75. It never leaves the fit, the
+// floor, or the ceiling.
+function steppedZoom(zoom: number, direction: -1 | 1, fit: number): number {
   const step = direction === -1 ? Math.ceil(zoom / zoomStep) - 1 : Math.floor(zoom / zoomStep) + 1
-  return clampZoom(step * zoomStep)
+  return clampZoom(step * zoomStep, fit)
 }
 
 // clampScroll keeps the scroll offsets inside the scrollport's content: a
@@ -58,6 +61,12 @@ export default function ImagePreview({ path, blob }: ImagePreviewProps) {
   // current is what a native listener, which a render does not refresh,
   // reads: the scale and whether the image is fitted.
   const current = useRef({ actual, zoom })
+  // fitted is the scale a fitted image is drawn at: its client width over
+  // its natural width, capped at 1, and measured while it is fitted.
+  const fitted = useRef(1)
+  // pending is the scroll a zoom at the cursor asked for: the new width only
+  // binds once the zoom renders, so the offsets are applied there.
+  const pending = useRef<{ left: number; top: number } | null>(null)
   const name = baseName(path)
 
   // A blob the effect has not answered yet has no URL of its own, and the
@@ -78,27 +87,50 @@ export default function ImagePreview({ path, blob }: ImagePreviewProps) {
     setZoom(1)
   }, [path])
 
-  // applyZoom writes the scale and the scaled width as custom properties
-  // that the sheet consumes: never a style attribute React writes, which
+  // fittedScale answers the scale the fit draws the image at, measuring it
+  // while the image is fitted: once it is zoomed its client width is the
+  // scaled one. A fitted image is never drawn wider than its own size, and
+  // an image not laid out yet is at its own size.
+  const fittedScale = useCallback((): number => {
+    const element = image.current
+    if (element === null || element.naturalWidth <= 0) {
+      return fitted.current
+    }
+    if (!current.current.actual && element.clientWidth > 0) {
+      fitted.current = Math.min(1, element.clientWidth / element.naturalWidth)
+    }
+    return fitted.current
+  }, [])
+
+  // applyZoom writes the scaled width as the custom property the sheet
+  // consumes, restores the scroll a zoom at the cursor asked for and keeps
+  // the scroll inside the image: never a style attribute React writes, which
   // the page's CSP does not allow.
   const applyZoom = useCallback((scale: number) => {
     const element = image.current
-    if (element === null) {
+    const scrollport = port.current
+    if (element === null || scrollport === null) {
       return
     }
-    element.style.setProperty('--image-zoom', String(scale))
     if (element.naturalWidth > 0) {
       element.style.setProperty('--image-zoom-width', `${element.naturalWidth * scale}px`)
     } else {
       element.style.removeProperty('--image-zoom-width')
     }
-    clampScroll(port.current)
+    const anchor = pending.current
+    pending.current = null
+    if (anchor !== null) {
+      scrollport.scrollLeft = anchor.left
+      scrollport.scrollTop = anchor.top
+    }
+    clampScroll(scrollport)
   }, [])
 
   useEffect(() => {
     current.current = { actual, zoom }
+    fittedScale()
     applyZoom(zoom)
-  }, [actual, applyZoom, zoom, url, broken])
+  }, [actual, applyZoom, fittedScale, zoom, url, broken])
 
   // The pan is bound only at the image's own size, where a drag has
   // somewhere to go; a fitted image keeps the scrollport's own scrolling.
@@ -131,15 +163,30 @@ export default function ImagePreview({ path, blob }: ImagePreviewProps) {
             ? element.clientHeight || 1
             : 1
       const delta = Math.max(-40, Math.min(40, event.deltaY * unit))
-      const base = current.current.actual ? current.current.zoom : 1
-      const next = clampZoom(base * Math.exp(-delta * 0.01))
+      const fit = fittedScale()
+      const base = current.current.actual ? current.current.zoom : fit
+      const next = clampZoom(base * Math.exp(-delta * 0.01), fit)
+      if (next === base) {
+        return
+      }
+      // The point under the cursor stays where it is: the content around it
+      // grows or shrinks by the ratio the zoom applies.
+      const ratio = next / base
+      const bounds = element.getBoundingClientRect()
+      const x = event.clientX - bounds.left
+      const y = event.clientY - bounds.top
+      // Another pinch may not have rendered yet: it left its scroll here.
+      const from = pending.current
+      const left = from === null ? element.scrollLeft : from.left
+      const top = from === null ? element.scrollTop : from.top
+      pending.current = { left: (left + x) * ratio - x, top: (top + y) * ratio - y }
       current.current = { actual: true, zoom: next }
       setActual(true)
       setZoom(next)
     }
     element.addEventListener('wheel', wheel, { passive: false })
     return () => element.removeEventListener('wheel', wheel)
-  }, [])
+  }, [fittedScale])
 
   const fit = useCallback(() => {
     current.current = { actual: false, zoom: 1 }
@@ -147,27 +194,33 @@ export default function ImagePreview({ path, blob }: ImagePreviewProps) {
     setZoom(1)
   }, [])
 
-  // step leaves the fit for the image's own size on its first press, so a
-  // fitted image does not jump to a scale nobody asked for.
-  const step = useCallback((direction: -1 | 1) => {
-    const next = current.current.actual
-      ? steppedZoom(current.current.zoom, direction)
-      : direction === 1
-        ? 1
-        : steppedZoom(1, -1)
-    current.current = { actual: true, zoom: next }
-    setActual(true)
-    setZoom(next)
-  }, [])
+  // step leaves the fit for the next quarter step from the scale the fit
+  // draws the image at, so a fitted image is never enlarged by a zoom out.
+  const step = useCallback(
+    (direction: -1 | 1) => {
+      const fit = fittedScale()
+      const next = steppedZoom(current.current.actual ? current.current.zoom : fit, direction, fit)
+      if (!current.current.actual && next === fit) {
+        return
+      }
+      current.current = { actual: true, zoom: next }
+      setActual(true)
+      setZoom(next)
+    },
+    [fittedScale],
+  )
 
-  // Actual size is the mode the fitted image left: pressed, the image is
-  // drawn at its own size or at a scale the controls then set.
+  // The toggle is pressed only at the image's own size (R22): from any
+  // other scale it goes to 100%, and from 100% it goes back to the fit.
   const toggleActual = useCallback(() => {
-    const next = !current.current.actual
-    current.current = { actual: next, zoom: 1 }
-    setActual(next)
+    if (current.current.actual && current.current.zoom === 1) {
+      fit()
+      return
+    }
+    current.current = { actual: true, zoom: 1 }
+    setActual(true)
     setZoom(1)
-  }, [])
+  }, [fit])
 
   const onLoad = useCallback(() => {
     applyZoom(current.current.zoom)
@@ -227,7 +280,7 @@ export default function ImagePreview({ path, blob }: ImagePreviewProps) {
   return (
     <div className={styles.view}>
       <div className={styles.toolbar}>
-        <button type="button" className={styles.toggle} aria-pressed={actual} onClick={toggleActual}>
+        <button type="button" className={styles.toggle} aria-pressed={actual && zoom === 1} onClick={toggleActual}>
           Actual size
         </button>
         <div className={styles.zoomControls}>

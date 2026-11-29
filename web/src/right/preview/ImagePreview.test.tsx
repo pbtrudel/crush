@@ -24,8 +24,17 @@ function size(region: HTMLElement, content: [number, number], box: [number, numb
   })
 }
 
+// fitted gives the image the natural size and the width the pane shrank it
+// to: jsdom lays neither out, and the zoom starts from their ratio.
+function fitted(image: HTMLElement, naturalWidth: number, clientWidth: number): void {
+  Object.defineProperties(image, {
+    naturalWidth: { configurable: true, value: naturalWidth },
+    clientWidth: { configurable: true, value: clientWidth },
+  })
+}
+
 // written names every property the component set on the image, so a test
-// can pin that only the zoom properties ride it.
+// can pin that only the scaled width rides it.
 function written(element: HTMLElement): string[] {
   return Array.from({ length: element.style.length }, (_, index) => element.style[index])
 }
@@ -119,56 +128,126 @@ describe('ImagePreview', () => {
     expect(image.dataset.pan, 'the pan is bound at actual size').toBe('none')
   })
 
-  // The zoom rides custom properties the sheet consumes, never a style
-  // attribute React writes: the page's CSP allows no inline style.
-  it('zooms in quarter steps from the image’s own size and clamps both ends', () => {
+  // The zoom starts from the scale the fit drew the image at: a wide image
+  // is never enlarged by a zoom out, and the scale rides the custom property
+  // the sheet consumes, never a style attribute React writes (CSP).
+  it('zooms in quarter steps from the fitted scale and clamps both ends', () => {
     render(<ImagePreview path="a.png" blob={png()} />)
     const image = screen.getByRole('img', { name: 'a.png' })
+    fitted(image, 1000, 500)
     const into = screen.getByRole('button', { name: 'Zoom in' })
     const out = screen.getByRole('button', { name: 'Zoom out' })
     expect(screen.getByText('Fit')).toBeInTheDocument()
     fireEvent.click(into)
-    expect(screen.getByText('100%')).toBeInTheDocument()
+    expect(screen.getByText('75%'), 'the step above a 50% fit').toBeInTheDocument()
     expect(image.dataset.fit).toBe('false')
-    expect(image.style.getPropertyValue('--image-zoom')).toBe('1')
+    expect(image.style.getPropertyValue('--image-zoom-width')).toBe('750px')
+    fireEvent.click(into)
+    expect(screen.getByText('100%')).toBeInTheDocument()
     fireEvent.click(into)
     expect(screen.getByText('125%')).toBeInTheDocument()
-    expect(image.style.getPropertyValue('--image-zoom')).toBe('1.25')
-    expect(written(image), 'only the zoom properties are written').toEqual(['--image-zoom'])
+    expect(image.style.getPropertyValue('--image-zoom-width')).toBe('1250px')
+    expect(written(image), 'only the scaled width is written').toEqual(['--image-zoom-width'])
     for (let press = 0; press < 20; press++) {
       fireEvent.click(into)
     }
     expect(screen.getByText('400%')).toBeInTheDocument()
-    expect(image.style.getPropertyValue('--image-zoom')).toBe('4')
+    expect(image.style.getPropertyValue('--image-zoom-width')).toBe('4000px')
     for (let press = 0; press < 30; press++) {
       fireEvent.click(out)
     }
     expect(screen.getByText('25%')).toBeInTheDocument()
-    expect(image.style.getPropertyValue('--image-zoom')).toBe('0.25')
+    expect(image.style.getPropertyValue('--image-zoom-width')).toBe('250px')
   })
 
-  it('zooms on a pinch but leaves a plain wheel to the pane', () => {
+  it('steps down from the fit, never up to a fixed scale', () => {
+    render(<ImagePreview path="wide.png" blob={png()} />)
+    const image = screen.getByRole('img', { name: 'wide.png' })
+    fitted(image, 800, 400)
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }))
+    expect(screen.getByText('25%'), 'the step below a 50% fit').toBeInTheDocument()
+    expect(image).toHaveAttribute('data-fit', 'false')
+  })
+
+  it('leaves an image narrower than a quarter of the pane at its fit', () => {
+    render(<ImagePreview path="huge.png" blob={png()} />)
+    fitted(screen.getByRole('img', { name: 'huge.png' }), 4000, 360)
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }))
+    expect(screen.getByText('Fit'), 'a zoom out never enlarges it').toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    expect(screen.getByText('25%')).toBeInTheDocument()
+  })
+
+  it('takes a small image past 100% on its first zoom in', () => {
+    render(<ImagePreview path="small.png" blob={png()} />)
+    fitted(screen.getByRole('img', { name: 'small.png' }), 120, 200)
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    expect(screen.getByText('125%'), 'the fit never enlarges a small image').toBeInTheDocument()
+  })
+
+  // R22: the toggle is pressed only at the image's own size.
+  it('presses Actual size at 100% only', () => {
+    render(<ImagePreview path="a.png" blob={png()} />)
+    const image = screen.getByRole('img', { name: 'a.png' })
+    fitted(image, 120, 200)
+    const toggle = screen.getByRole('button', { name: 'Actual size' })
+    const into = screen.getByRole('button', { name: 'Zoom in' })
+    for (let press = 0; press < 6; press++) {
+      fireEvent.click(into)
+    }
+    expect(screen.getByText('250%')).toBeInTheDocument()
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(toggle)
+    expect(screen.getByText('100%')).toBeInTheDocument()
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(toggle)
+    expect(screen.getByText('Fit')).toBeInTheDocument()
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(image).toHaveAttribute('data-fit', 'true')
+  })
+
+  it('zooms a pinch around the cursor and leaves a plain wheel to the pane', () => {
     render(<ImagePreview path="a.png" blob={png()} />)
     const region = screen.getByRole('group', { name: 'Image a.png' })
+    const image = screen.getByRole('img', { name: 'a.png' })
+    fitted(image, 1000, 500)
+    size(region, [2000, 1500], [400, 300])
+    region.scrollLeft = 100
+    region.scrollTop = 50
     expect(fireEvent.wheel(region, { deltaY: 100 })).toBe(true)
     expect(screen.getByText('Fit'), 'a plain wheel scrolls the pane').toBeInTheDocument()
-    expect(fireEvent.wheel(region, { deltaY: -100, ctrlKey: true })).toBe(false)
-    const zoom = Number(screen.getByRole('img', { name: 'a.png' }).style.getPropertyValue('--image-zoom'))
-    expect(zoom).toBeGreaterThan(1)
-    expect(zoom).toBeLessThanOrEqual(4)
+    expect(fireEvent.wheel(region, { deltaY: -100, ctrlKey: true, clientX: 200, clientY: 100 })).toBe(false)
+    const ratio = Math.exp(0.4)
+    // The point under the cursor keeps its place: the content around it
+    // grows by the ratio the zoom applied.
+    expect(region.scrollLeft + 200).toBeCloseTo(300 * ratio)
+    expect(region.scrollTop + 100).toBeCloseTo(150 * ratio)
+    expect(Number.parseFloat(image.style.getPropertyValue('--image-zoom-width'))).toBeCloseTo(1000 * 0.5 * ratio)
+  })
+
+  // R21: a Reload keeps the view, so the zoom survives the new bytes.
+  it('keeps its zoom when the same file is read again', () => {
+    const { rerender } = render(<ImagePreview path="a.png" blob={png()} />)
+    fitted(screen.getByRole('img', { name: 'a.png' }), 120, 200)
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    expect(screen.getByText('125%')).toBeInTheDocument()
+    rerender(<ImagePreview path="a.png" blob={new Blob(['2'], { type: 'image/png' })} />)
+    expect(screen.getByText('125%'), 'a reload keeps the scale').toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'a.png' })).toHaveAttribute('src', created[1])
   })
 
   it('answers +, - and 0 and the arrow keys from the region itself', () => {
     render(<ImagePreview path="a.png" blob={png()} />)
     const region = screen.getByRole('group', { name: 'Image a.png' })
+    fitted(screen.getByRole('img', { name: 'a.png' }), 800, 400)
     size(region, [2000, 1600], [400, 300])
     region.focus()
     fireEvent.keyDown(region, { key: '+' })
-    expect(screen.getByText('100%')).toBeInTheDocument()
+    expect(screen.getByText('75%')).toBeInTheDocument()
     fireEvent.keyDown(region, { key: '+' })
-    expect(screen.getByText('125%')).toBeInTheDocument()
-    fireEvent.keyDown(region, { key: '-' })
     expect(screen.getByText('100%')).toBeInTheDocument()
+    fireEvent.keyDown(region, { key: '-' })
+    expect(screen.getByText('75%')).toBeInTheDocument()
     fireEvent.keyDown(region, { key: 'ArrowRight' })
     expect(region.scrollLeft).toBe(40)
     fireEvent.keyDown(region, { key: 'ArrowDown' })
@@ -185,13 +264,14 @@ describe('ImagePreview', () => {
   it('keeps panning on a held arrow key but leaves a held zoom key', () => {
     render(<ImagePreview path="a.png" blob={png()} />)
     const region = screen.getByRole('group', { name: 'Image a.png' })
+    fitted(screen.getByRole('img', { name: 'a.png' }), 800, 400)
     size(region, [2000, 1600], [400, 300])
     fireEvent.keyDown(region, { key: '+' })
     fireEvent.keyDown(region, { key: 'ArrowRight' })
     fireEvent.keyDown(region, { key: 'ArrowRight', repeat: true })
     expect(region.scrollLeft).toBe(80)
     fireEvent.keyDown(region, { key: '+', repeat: true })
-    expect(screen.getByText('100%'), 'a held + does not run the zoom away').toBeInTheDocument()
+    expect(screen.getByText('75%'), 'a held + does not run the zoom away').toBeInTheDocument()
   })
 
   it('ignores the keys an IME composition owns', () => {

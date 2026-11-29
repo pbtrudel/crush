@@ -4,7 +4,8 @@
 // web/THIRD_PARTY_NOTICES.md). Kept as it was: mouse panning of an
 // image that overflows its scrollport, pointer capture for the drag, a
 // contained image left draggable, and the cleanup. Changed: the JSDoc
-// became line comments.
+// became line comments, and the body is braced and wrapped in this
+// repository's style.
 
 // bindImagePan binds panning to the image's existing scrollport without
 // changing zoom or replacing the image, and answers the cleanup that

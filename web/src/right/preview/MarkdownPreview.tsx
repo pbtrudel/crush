@@ -39,7 +39,7 @@ export default function MarkdownPreview({ path, text, size }: MarkdownPreviewPro
         </button>
       </div>
       {clipped.clipped !== null ? <p className={styles.note}>{clipNote(clipped.clipped, size, shown)}</p> : null}
-      {plainTail ? <p className={styles.note}>{formatStops}</p> : null}
+      {!source && plainTail ? <p className={styles.note}>{formatStops}</p> : null}
       {source ? (
         <div className={styles.scroll} role="group" aria-label={`Source of ${name}`} tabIndex={0}>
           <CodeBlock code={withoutTrailingBreak(clipped.text)} language="markdown" lineNumbers />

@@ -8,8 +8,8 @@
  * Changed: the scrollport is this sheet's own focusable region; the inks
  * are local properties pinned by theme/rightColors.test.ts; the toolbar
  * with the Actual size toggle and the zoom controls is added, with the
- * image's scale riding the --image-zoom property the component sets; the
- * grab and grabbing cursors mark a pannable image. */
+ * image's scaled width riding the --image-zoom-width property the component
+ * sets; the grab and grabbing cursors mark a pannable image. */
 .view {
   --image-surface: var(--dsw-alias-bg-base);
   --image-status-fg: var(--dsw-alias-label-secondary);
@@ -125,14 +125,9 @@
   user-select: none;
 }
 
-/* The scale change is a motion of its own: it only happens for a person
- * who has not asked the system to reduce motion. */
-@media (prefers-reduced-motion: no-preference) {
-  .image {
-    transition: width 120ms ease-out;
-  }
-}
-
+/* The zoom applies at once: no transition is declared here, so no motion
+ * needs a reduced-motion gate. A transition added later belongs inside a
+ * prefers-reduced-motion: no-preference query. */
 /* At its own size the image keeps its intrinsic width, scaled by the zoom
  * the component sets, and the scrollport scrolls; the pan marks whether a
  * drag moves it. */

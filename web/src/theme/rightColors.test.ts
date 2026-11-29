@@ -139,11 +139,10 @@ describe('the image controls', () => {
     expect(rule(imageCss, '.scrollport', 'overflow'), 'the scaled image scrolls the region').toBe('auto')
   })
 
-  // The scale change is the view's only motion, and it is declared for a
-  // person who has not asked the system for less.
-  it('moves the scale only when motion is welcome', () => {
-    expect(rule(imageCss, '.image', 'transition')).toBe('width 120ms ease-out')
-    expect(imageCss).toContain('@media (prefers-reduced-motion: no-preference)')
+  // A zoom at the cursor has to bind at once, so the sheet declares no
+  // transition. One added later must sit inside a reduced-motion gate.
+  it('zooms at once, with no transition to gate', () => {
+    expect(imageCss.replace(/\/\*[\s\S]*?\*\//g, '')).not.toContain('transition')
   })
 })
 
