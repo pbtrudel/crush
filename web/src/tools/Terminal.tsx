@@ -184,6 +184,7 @@ export default function Terminal({
           // scrollable region that is not focusable is a WCAG 2.1.1 failure
           // (axe's scrollable-region-focusable).
           tabIndex={0}
+          aria-label="Command output"
           className={clsx(styles.output, follow && styles.outputFollow)}
           onScroll={(event) => {
             if (follow) {

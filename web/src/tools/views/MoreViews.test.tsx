@@ -180,6 +180,15 @@ describe('the fetch views', () => {
     expect(document.body.textContent).toContain('func main() {}')
   })
 
+  // A fetched page can be taller than its cap and scroll, so the region is
+  // in the tab order with a name (WCAG 2.1.1; axe's
+  // scrollable-region-focusable).
+  it('gives a fetched page a named, focusable scroll area', async () => {
+    await open(call('fetch', { url: 'https://charm.land', format: 'markdown' }), result(fenced('# Charm')), /Fetch/)
+    const page = screen.getByLabelText('Fetched page')
+    expect(page).toHaveAttribute('tabindex', '0')
+  })
+
   it('shows fetched HTML as text', async () => {
     await open(call('fetch', { url: 'https://charm.land', format: 'html' }), result('<h1>Charm</h1>'), /Fetch/)
     expect(screen.getByText('<h1>Charm</h1>')).toBeInTheDocument()

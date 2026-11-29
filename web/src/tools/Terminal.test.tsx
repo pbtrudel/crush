@@ -61,6 +61,7 @@ describe('Terminal follow mode', () => {
   it('makes the followed output reachable by keyboard', () => {
     const view = render(<Terminal output={stream(300)} follow />)
     expect(outputOf(view.container)).toHaveAttribute('tabindex', '0')
+    expect(outputOf(view.container)).toHaveAttribute('aria-label', 'Command output')
   })
 
   // The finished row clips at the same cap, so it scrolls too.
