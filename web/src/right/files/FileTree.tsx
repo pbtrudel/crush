@@ -2,8 +2,8 @@ import { clsx } from 'clsx'
 import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react'
 
 import { isComposingKey } from '../../composer/editor/keymap'
-import { parentPath } from '../paths'
-import { nameRefused, type RowKind, type TreeRow } from './rows'
+import { parentPath, refusedName } from '../paths'
+import type { RowKind, TreeRow } from './rows'
 import { matchRanges } from './searchTree'
 import styles from './FileTree.module.css'
 
@@ -61,7 +61,7 @@ const inertKinds = new Set<RowKind>(['loading', 'empty', 'truncated', 'other'])
 // refused reports a file or directory whose name the gateway refuses
 // (R13): it is drawn, but it can neither be previewed nor opened.
 function refused(row: TreeRow): boolean {
-  return (row.kind === 'file' || row.kind === 'directory') && nameRefused(row.path)
+  return (row.kind === 'file' || row.kind === 'directory') && refusedName(row.path)
 }
 
 // inert reports a row that never acts.

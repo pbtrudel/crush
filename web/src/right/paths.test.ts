@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { absolutePath, baseName, joinPath, parentPath, workspaceRelative } from './paths'
+import { absolutePath, baseName, joinPath, parentPath, refusedName, workspaceRelative } from './paths'
 
 describe('workspaceRelative', () => {
   it('maps a path under the working directory', () => {
@@ -31,6 +31,26 @@ describe('workspaceRelative', () => {
     expect(workspaceRelative('/repo\\a.go', '/repo')).toBeNull()
     expect(workspaceRelative('\\\\server\\share\\a.go', '/repo')).toBeNull()
     expect(workspaceRelative('c:/repo/a.go', '/repo')).toBeNull()
+  })
+})
+
+// Ruling R13: the gateway refuses a name with a backslash anywhere, and a
+// top-level name Windows reads as a volume. One predicate answers it for
+// the tree, the review tab and the chat's row actions.
+describe('refusedName', () => {
+  it('refuses the spellings the gateway refuses', () => {
+    expect(refusedName('docs')).toBe(false)
+    expect(refusedName('internal/parser.go')).toBe(false)
+    expect(refusedName('notes\\draft.md')).toBe(true)
+    expect(refusedName('C:notes.txt')).toBe(true)
+    expect(refusedName('c:')).toBe(true)
+    expect(refusedName('internal/C:notes.txt')).toBe(false)
+    expect(refusedName('a:b.txt'), 'a top-level letter-colon is a volume').toBe(true)
+    // The rule reads the start of the path it is given: an absolute path
+    // hides a volume name in its relative tail, so a caller that has the
+    // relative path asks about that one.
+    expect(refusedName('/repo/C:notes.txt')).toBe(false)
+    expect(refusedName('/repo/a\\b.go')).toBe(true)
   })
 })
 

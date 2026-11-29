@@ -23,19 +23,26 @@ function normalize(parts: string[]): string[] | null {
   return out
 }
 
-// isWindowsPath reports a Windows spelling: a backslash anywhere, or a
-// drive letter with its colon. Such a path never names a file inside this
-// workspace — the gateway refuses it on every platform — and the tab
-// offers no preview for one (R9, a known limitation).
-function isWindowsPath(path: string): boolean {
-  return path.includes('\\') || /^[A-Za-z]:/.test(path)
+// refusedName reports a path the gateway refuses to open: a backslash
+// anywhere, or a name whose first segment starts with a letter and a
+// colon, which Windows reads as a volume (Ruling R13, the R9 spelling
+// rule). Such a file is listed but never opened. It reads the start of the
+// path it is given, so a caller holding the absolute form asks about the
+// relative one it maps to.
+export function refusedName(path: string): boolean {
+  if (path.includes('\\')) {
+    return true
+  }
+  const first = path.charAt(0)
+  const letter = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')
+  return letter && path.charAt(1) === ':'
 }
 
 // workspaceRelative answers path relative to workingDir, '' for the
 // working directory itself, or null for a path outside it. A relative
 // path is taken as relative to the working directory already.
 export function workspaceRelative(path: string, workingDir: string): string | null {
-  if (path === '' || isWindowsPath(path)) {
+  if (path === '' || refusedName(path)) {
     return null
   }
   if (!path.startsWith('/')) {

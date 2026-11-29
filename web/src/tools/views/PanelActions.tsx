@@ -1,5 +1,5 @@
 import { useRightPanel } from '../../right/control'
-import { absolutePath, baseName, workspaceRelative } from '../../right/paths'
+import { absolutePath, baseName, refusedName, workspaceRelative } from '../../right/paths'
 import styles from '../Tools.module.css'
 
 export interface PanelActionsProps {
@@ -9,19 +9,6 @@ export interface PanelActionsProps {
   // review says the call changed the file with a result that did not fail,
   // so the review tab is offered too.
   review?: boolean
-}
-
-// refusedName reports a path the gateway refuses to open: one with a
-// backslash anywhere, or a top-level name Windows reads as a volume
-// (Ruling R13, the R9 spelling rule). It restates right/files/rows.ts's
-// nameRefused, which cannot be imported here: that module is reached only
-// through the lazy panel, and the chat's actions stay in first paint.
-function refusedName(path: string): boolean {
-  if (path.includes('\\')) {
-    return true
-  }
-  const first = path.charAt(0)
-  return path.charAt(1) === ':' && ((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z'))
 }
 
 // PanelActions offers a file row's file in the side panel: a preview, and

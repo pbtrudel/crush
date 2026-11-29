@@ -19,19 +19,6 @@ export interface TreeRow {
   position: number
 }
 
-// nameRefused reports a path the gateway refuses to open: one with a
-// backslash anywhere, or a top-level name Windows reads as a volume (R13,
-// the R9 spelling rule). Such a row is shown but offers no preview.
-export function nameRefused(path: string): boolean {
-  if (path.includes('\\')) {
-    return true
-  }
-  const first = path.charAt(0)
-  return (
-    path.charAt(1) === ':' && ((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z'))
-  )
-}
-
 function note(dir: string, kind: 'loading' | 'error' | 'empty' | 'truncated', level: number, name: string): TreeRow {
   return { key: `${dir}\u0000${kind}`, path: dir, name, kind, level, ignored: false, expanded: false, setSize: 1, position: 1 }
 }

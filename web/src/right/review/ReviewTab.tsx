@@ -7,8 +7,7 @@ import { diffFromPatch } from '../../tools/diff'
 import DiffView from '../../tools/DiffView'
 import { readProblem, type FileDiff, type FileSummary } from '../api'
 import type { TabBodyProps } from '../bodies'
-import { nameRefused } from '../files/rows'
-import { baseName, workspaceRelative } from '../paths'
+import { baseName, refusedName, workspaceRelative } from '../paths'
 import { diffFromCutPatch } from './cut'
 import styles from './ReviewTab.module.css'
 
@@ -214,7 +213,7 @@ export default function ReviewTab({ tab, sessionId, services, open, retarget }: 
   const relative = selected === undefined ? null : workspaceRelative(selected.path, workingDir)
   // A name the gateway refuses is listed but opens nothing (Ruling R13),
   // and a path outside the working directory has no preview either.
-  const refused = selected !== undefined && nameRefused(selected.path)
+  const refused = selected !== undefined && refusedName(selected.path)
   const openable = relative !== null && relative !== '' && !refused
   const reason = refused
     ? 'This name cannot be opened in the side panel.'

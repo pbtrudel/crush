@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { DirEntry } from '../api'
-import { nameRefused, visibleRows } from './rows'
+import { visibleRows } from './rows'
 import type { Level } from './tree'
 
 function ready(entries: [string, DirEntry['type'], boolean?][], truncated = false): Level {
@@ -76,20 +76,5 @@ describe('visibleRows', () => {
       expanded: ['link'],
     })
     expect(rows.map((row) => row.key)).toEqual(['link', 'README.md'])
-  })
-})
-
-// Ruling R13: the gateway refuses a name with a backslash, and a
-// top-level name Windows reads as a volume; such rows render but offer no
-// preview.
-describe('nameRefused', () => {
-  it('refuses the spellings the gateway refuses', () => {
-    expect(nameRefused('docs')).toBe(false)
-    expect(nameRefused('internal/parser.go')).toBe(false)
-    expect(nameRefused('notes\\draft.md')).toBe(true)
-    expect(nameRefused('C:notes.txt')).toBe(true)
-    expect(nameRefused('c:')).toBe(true)
-    expect(nameRefused('internal/C:notes.txt')).toBe(false)
-    expect(nameRefused('a:b.txt'), 'a top-level letter-colon is a volume').toBe(true)
   })
 })
