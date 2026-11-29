@@ -1,10 +1,12 @@
 import {
+  Component,
   Fragment,
   useCallback,
   useEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from 'react'
 
 import { useStore } from '../store/store'
@@ -31,6 +33,29 @@ import styles from './Dock.module.css'
 
 // rightPanelMarker is the budget check's marker for this lazy chunk.
 export const rightPanelMarker = 'crush-lazy:right-panel'
+
+interface BodyBoundaryState {
+  failed: boolean
+}
+
+// BodyBoundary keeps a body that throws inside its own tab: the strip,
+// the other pane and the rest of the page go on, and the tab says it could
+// not be shown rather than the panel failing to load. It starts over when
+// another tab takes its place, because the panel keys it by the tab.
+class BodyBoundary extends Component<{ children: ReactNode }, BodyBoundaryState> {
+  state: BodyBoundaryState = { failed: false }
+
+  static getDerivedStateFromError(): BodyBoundaryState {
+    return { failed: true }
+  }
+
+  render() {
+    if (this.state.failed) {
+      return <p className={styles.empty}>This tab could not be shown.</p>
+    }
+    return this.props.children
+  }
+}
 
 export interface RightPanelProps {
   sessionId: string
@@ -227,7 +252,7 @@ export default function RightPanel({
               onCollapse={onCollapse}
               onFocusPane={() => apply((current) => focusPane(current, index))}
             >
-              {body(layout.tabs[pane.active], index)}
+              <BodyBoundary key={pane.active}>{body(layout.tabs[pane.active], index)}</BodyBoundary>
             </Pane>
           </Fragment>
         ))}

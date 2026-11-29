@@ -1,0 +1,74 @@
+/* Adapted from DeepSeek Harness
+ * packages/client/ui-sidebar-files/src/client/FilesBody.module.css at
+ * 4b399c39a6d1479cd84ca591b4d7c88e24d38a96 (MIT; see
+ * web/THIRD_PARTY_NOTICES.md). Kept: the page's 38px header flush under
+ * the strip with the root's name and a 28px tool button, and the body
+ * that scrolls under it. Changed: no navigator column, resize edge,
+ * fullscreen or handoff rules; the inks are local properties pinned by
+ * theme/rightColors.test.ts. */
+.page {
+  --files-surface: var(--dsw-alias-bg-base);
+  --files-path-fg: var(--dsw-alias-label-secondary);
+  --files-tool-fg: var(--dsw-alias-label-secondary);
+  --files-tool-hover-bg: var(--dsw-alias-markdown-tag);
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--files-surface);
+}
+
+.header {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  box-sizing: border-box;
+  height: 38px;
+  padding: 0 6px 0 16px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+}
+
+.path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--files-path-fg);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--files-tool-fg);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.tool:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .tool:hover {
+    background: var(--files-tool-hover-bg);
+  }
+}
+
+.body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}

@@ -35,6 +35,10 @@ its header comment and lists what changed:
   (`packages/client/ui-dockkit/src/components/dockkit.module.css`).
 - `web/src/right/GuideTab.module.css`
   (`packages/client/ui-sidebar-right/src/client/tabs/guide/GuideBody.module.css`).
+- `web/src/right/files/FileTree.module.css`
+  (`packages/client/ui-sidebar-files/src/client/FileTree.module.css`).
+- `web/src/right/files/FilesTab.module.css`
+  (`packages/client/ui-sidebar-files/src/client/FilesBody.module.css`).
 
 MIT License
 

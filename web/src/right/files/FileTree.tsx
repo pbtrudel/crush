@@ -1,0 +1,203 @@
+import { clsx } from 'clsx'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+
+import { isComposingKey } from '../../composer/editor/keymap'
+import { parentPath } from '../paths'
+import { nameRefused, type RowKind, type TreeRow } from './rows'
+import styles from './FileTree.module.css'
+
+export interface FileTreeProps {
+  rows: TreeRow[]
+  label: string
+  // selectedPath is the file the tab last opened, marked current.
+  selectedPath: string | null
+  onToggle(path: string): void
+  onOpen(path: string): void
+  onRetry(path: string): void
+}
+
+const levels = [
+  styles.level0,
+  styles.level1,
+  styles.level2,
+  styles.level3,
+  styles.level4,
+  styles.level5,
+  styles.level6,
+  styles.level7,
+  styles.level8,
+  styles.level9,
+  styles.level10,
+  styles.level11,
+  styles.level12,
+  styles.level13,
+  styles.level14,
+  styles.level15,
+]
+
+// inertKinds never act: notes, and entries that cannot be opened. A file
+// whose name the gateway refuses is inert too (R13).
+const inertKinds = new Set<RowKind>(['loading', 'empty', 'truncated', 'other'])
+
+// parentRow is the nearest row above at one level up.
+function parentRow(rows: TreeRow[], at: number): TreeRow | undefined {
+  const level = rows[at].level
+  for (let index = at - 1; index >= 0; index--) {
+    if (rows[index].level === level - 1) {
+      return rows[index]
+    }
+  }
+  return undefined
+}
+
+// FileTree draws rows as one ARIA tree with a roving tab stop. A row that
+// goes away while it holds the focus hands it on instead of leaving it on
+// the body.
+export default function FileTree({ rows, label, selectedPath, onToggle, onOpen, onRetry }: FileTreeProps) {
+  // current is the row in the tab order: the last one the person reached,
+  // else the first row.
+  const [current, setCurrent] = useState<string | null>(null)
+  const nodes = useRef(new Map<string, HTMLDivElement>())
+  // held is the row that last took the focus, with where it sat, so a row
+  // that is gone can hand the keyboard to its directory or its neighbour.
+  const held = useRef<{ key: string; path: string; at: number } | null>(null)
+  const found = rows.findIndex((row) => row.key === current)
+  const stop = found === -1 ? 0 : found
+
+  useEffect(() => {
+    const was = held.current
+    if (was === null || rows.some((row) => row.key === was.key)) {
+      return
+    }
+    // Only a focus that went nowhere (the row was removed) is moved: a
+    // pointer that went to another control keeps it.
+    const dropped = document.activeElement === null || document.activeElement === document.body
+    held.current = null
+    if (!dropped) {
+      return
+    }
+    const dir = parentPath(was.path)
+    const next =
+      rows.find((row) => row.kind === 'directory' && row.path === dir) ??
+      rows[Math.min(was.at, rows.length - 1)] ??
+      rows[0]
+    if (next === undefined) {
+      return
+    }
+    setCurrent(next.key)
+    nodes.current.get(next.key)?.focus()
+  })
+
+  const reach = (row: TreeRow | undefined) => {
+    if (row === undefined) {
+      return
+    }
+    setCurrent(row.key)
+    nodes.current.get(row.key)?.focus()
+  }
+
+  const act = (row: TreeRow) => {
+    if (row.kind === 'directory') {
+      onToggle(row.path)
+    } else if (row.kind === 'file' && !nameRefused(row.path)) {
+      onOpen(row.path)
+    } else if (row.kind === 'error') {
+      onRetry(row.path)
+    }
+  }
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>, row: TreeRow, at: number) => {
+    // A held key, an IME commit or a key a control already handled never
+    // moves, toggles or opens a row (Ruling R8).
+    if (event.defaultPrevented || event.repeat || isComposingKey(event.nativeEvent)) {
+      return
+    }
+    switch (event.key) {
+      case 'ArrowDown':
+        reach(rows[at + 1])
+        break
+      case 'ArrowUp':
+        reach(rows[at - 1])
+        break
+      case 'Home':
+        reach(rows[0])
+        break
+      case 'End':
+        reach(rows[rows.length - 1])
+        break
+      case 'ArrowRight':
+        if (row.kind === 'directory' && !row.expanded) {
+          onToggle(row.path)
+        } else if (row.kind === 'directory' && rows[at + 1]?.level === row.level + 1) {
+          reach(rows[at + 1])
+        }
+        break
+      case 'ArrowLeft':
+        if (row.kind === 'directory' && row.expanded) {
+          onToggle(row.path)
+        } else {
+          reach(parentRow(rows, at))
+        }
+        break
+      case 'Enter':
+      case ' ':
+        act(row)
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+  }
+
+  return (
+    <div role="tree" aria-label={label} className={styles.tree}>
+      {rows.map((row, at) => {
+        const directory = row.kind === 'directory'
+        const inert = inertKinds.has(row.kind) || (row.kind === 'file' && nameRefused(row.path))
+        const selected = row.kind === 'file' && row.path === selectedPath
+        return (
+          <div
+            key={row.key}
+            ref={(node) => {
+              if (node === null) {
+                nodes.current.delete(row.key)
+              } else {
+                nodes.current.set(row.key, node)
+              }
+            }}
+            role="treeitem"
+            tabIndex={at === stop ? 0 : -1}
+            aria-level={row.level + 1}
+            aria-setsize={row.setSize}
+            aria-posinset={row.position}
+            aria-expanded={directory ? row.expanded : undefined}
+            aria-disabled={inert ? true : undefined}
+            aria-current={selected ? 'true' : undefined}
+            data-kind={row.kind}
+            className={clsx(
+              styles.row,
+              levels[Math.min(row.level, levels.length - 1)],
+              row.ignored && styles.hidden,
+              inert && styles.other,
+              row.kind === 'error' && styles.error,
+              selected && styles.current,
+            )}
+            onFocus={() => {
+              held.current = { key: row.key, path: row.path, at }
+            }}
+            onClick={() => {
+              setCurrent(row.key)
+              act(row)
+            }}
+            onKeyDown={(event) => onKeyDown(event, row, at)}
+          >
+            <span className={styles.icon} aria-hidden="true">
+              {directory ? (row.expanded ? '▾' : '▸') : ''}
+            </span>
+            <span className={styles.name}>{row.name}</span>
+          </div>
+        )
+      })}
+    </div>
+  )
+}

@@ -42,11 +42,12 @@ export default function Pane({
   const canMove = !isQuiet(layout, active) && (count === 2 || pane.tabs.length > 1)
 
   // A strip whose tabs overflow starts at its left edge, which can leave
-  // the active tab past it; the mount brings it back into view. jsdom has
-  // no layout, so a missing scrollIntoView is fine.
+  // the active tab past it; the mount, and every activation a body makes
+  // without focusing the tab, brings it back into view. jsdom has no
+  // layout, so a missing scrollIntoView is fine.
   useEffect(() => {
     document.getElementById(tabDomId(active))?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-  }, [])
+  }, [active])
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // A held key, an IME commit or a key a control already handled never
@@ -170,7 +171,7 @@ export default function Pane({
               className={styles.iconButton}
               aria-label="Collapse the side panel"
               title="Collapse the side panel"
-              onClick={onCollapse}
+              onClick={() => onCollapse()}
             >
               <span aria-hidden="true">»</span>
             </button>

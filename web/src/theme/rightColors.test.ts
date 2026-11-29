@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import dockCss from '../right/Dock.module.css?raw'
+import filesCss from '../right/files/FilesTab.module.css?raw'
+import treeCss from '../right/files/FileTree.module.css?raw'
 import guideCss from '../right/GuideTab.module.css?raw'
 import columnCss from '../right/RightColumn.module.css?raw'
 import toggleCss from '../right/RightToggle.module.css?raw'
@@ -67,6 +69,37 @@ pinned('the header toggle', toggleCss, [
   ['toggle-fg', 'toggle-surface'],
   ['toggle-fg', 'toggle-hover-bg'],
 ])
+
+pinned('the file tree', treeCss, [
+  ['tree-fg', 'tree-surface'],
+  ['tree-hidden-fg', 'tree-surface'],
+  ['tree-other-fg', 'tree-surface'],
+  ['tree-error-fg', 'tree-surface'],
+  ['tree-fg', 'tree-current-bg'],
+  ['tree-hidden-fg', 'tree-current-bg'],
+  ['tree-other-fg', 'tree-current-bg'],
+])
+
+pinned('the files header', filesCss, [
+  ['files-path-fg', 'files-surface'],
+  ['files-tool-fg', 'files-surface'],
+  ['files-tool-fg', 'files-tool-hover-bg'],
+])
+
+describe('the file tree error ink', () => {
+  // The light error token is 4.50:1 on white, below AA once rounded down,
+  // so the row ink is DiffView's mix toward red-900; the dark token mixes
+  // toward red-100.
+  it('pins the mixes', () => {
+    const { lightLocal, darkLocal } = themes(treeCss)
+    expect(lightLocal.get('tree-error-fg')).toBe(
+      'color-mix(in srgb, var(--dsw-static-red-600) 85%, var(--dsw-static-red-900))',
+    )
+    expect(darkLocal.get('tree-error-fg')).toBe(
+      'color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100))',
+    )
+  })
+})
 
 // Ruling R17: the tab strip shows a thin scrollbar rather than hiding it,
 // so a pointer user can see and reach the tabs past the strip's edge. The

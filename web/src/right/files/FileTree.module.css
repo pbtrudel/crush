@@ -1,0 +1,104 @@
+/* Adapted from DeepSeek Harness
+ * packages/client/ui-sidebar-files/src/client/FileTree.module.css at
+ * 4b399c39a6d1479cd84ca591b4d7c88e24d38a96 (MIT; see
+ * web/THIRD_PARTY_NOTICES.md). Kept: the row geometry (a 5px 10px inset,
+ * the md radius, a 6px gap between glyph and name), the 22px indent per
+ * level, the ellipsis, the subdued hidden row, the greyed other row, the
+ * current row's fill. Changed: the tree is one flat ARIA tree whose rows
+ * carry their level in a class (level0 to level15: an inline indent would
+ * break the CSP); the glyphs are text; the hover fill is the opaque tag
+ * fill; the inks are local properties pinned by
+ * theme/rightColors.test.ts, and a refused level's ink is DiffView's
+ * error mix. */
+.tree {
+  --tree-surface: var(--dsw-alias-bg-base);
+  --tree-fg: var(--dsw-alias-label-primary);
+  --tree-hidden-fg: var(--dsw-alias-label-secondary);
+  --tree-other-fg: var(--dsw-alias-label-tertiary);
+  --tree-current-bg: var(--dsw-alias-markdown-tag);
+  --tree-error-fg: color-mix(in srgb, var(--dsw-static-red-600) 85%, var(--dsw-static-red-900));
+  display: flex;
+  flex-direction: column;
+  padding: 4px 6px 12px;
+  background: var(--tree-surface);
+  color: var(--tree-fg);
+  font-size: 13px;
+}
+
+[data-ds-theme='dark'] .tree {
+  --tree-error-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100));
+}
+
+.row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  padding: 5px 10px;
+  border-radius: var(--dsw-radius-md);
+  cursor: pointer;
+  user-select: none;
+}
+
+.row:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .row:hover {
+    background: var(--tree-current-bg);
+  }
+
+  .other:hover {
+    background: transparent;
+  }
+}
+
+.current {
+  background: var(--tree-current-bg);
+}
+
+.level0 { padding-left: 10px; }
+.level1 { padding-left: 32px; }
+.level2 { padding-left: 54px; }
+.level3 { padding-left: 76px; }
+.level4 { padding-left: 98px; }
+.level5 { padding-left: 120px; }
+.level6 { padding-left: 142px; }
+.level7 { padding-left: 164px; }
+.level8 { padding-left: 186px; }
+.level9 { padding-left: 208px; }
+.level10 { padding-left: 230px; }
+.level11 { padding-left: 252px; }
+.level12 { padding-left: 274px; }
+.level13 { padding-left: 296px; }
+.level14 { padding-left: 318px; }
+.level15 { padding-left: 340px; }
+
+.icon {
+  flex: 0 0 auto;
+  width: 12px;
+  color: var(--tree-other-fg);
+  text-align: center;
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.hidden {
+  color: var(--tree-hidden-fg);
+}
+
+.other {
+  color: var(--tree-other-fg);
+  cursor: default;
+}
+
+.error {
+  color: var(--tree-error-fg);
+}

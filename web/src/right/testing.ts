@@ -6,6 +6,7 @@ import type { Bootstrap } from '../api/wire'
 import { memoryStorage } from '../app/storage'
 import { createAppStore } from '../store/app'
 import type { FileBody, RightApi } from './api'
+import { createFileTree } from './files/tree'
 import type { RightServices } from './services'
 
 export const testBootstrap = {
@@ -70,5 +71,5 @@ export function fakeRightApi(overrides: Partial<RightApi> = {}): RightApi {
 export function rightServices(api: RightApi = fakeRightApi()): RightServices {
   const store = createAppStore(memoryStorage())
   store.applyBootstrap(testBootstrap)
-  return { api, store }
+  return { api, store, files: createFileTree(api) }
 }

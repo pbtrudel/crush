@@ -49,6 +49,19 @@ function renderPanel(
   return { ...view, layouts, onCollapse, onFocused }
 }
 
+// quiet stops jsdom reporting a body's own throw to the console, and
+// silences React's dev-mode log of it; a test of a boundary has to let the
+// error happen.
+function quiet() {
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const prevent = (event: Event) => event.preventDefault()
+  window.addEventListener('error', prevent)
+  return () => {
+    window.removeEventListener('error', prevent)
+    logged.mockRestore()
+  }
+}
+
 // three is a layout with the file tree and two previews, b.md active.
 function three(): DockLayout {
   return openTab(openTab(openTab(initialLayout(), 'files', ''), 'preview', 'a.md'), 'preview', 'b.md')
@@ -202,6 +215,8 @@ describe('RightPanel', () => {
     expect(screen.getAllByRole('button', { name: 'Collapse the side panel' })).toHaveLength(1)
     await userEvent.click(screen.getByRole('button', { name: 'Collapse the side panel' }))
     expect(onCollapse).toHaveBeenCalledTimes(1)
+    // No MouseEvent reaches the shell's dismissal reason.
+    expect(onCollapse.mock.calls[0]).toEqual([])
   })
 
   it('focuses the active tab when asked, once', () => {
@@ -281,5 +296,68 @@ describe('RightPanel', () => {
   it('says a saved tab of a kind with no body cannot be shown', () => {
     renderPanel(openTab(initialLayout(), 'review', ''), { only: { files: FakeBody } })
     expect(screen.getByRole('tabpanel')).toHaveTextContent('This tab cannot be shown.')
+  })
+
+  // A tab a body opens without focusing it is still brought into view.
+  it('brings a tab that becomes active into view', async () => {
+    const original = Element.prototype.scrollIntoView
+    const seen: Element[] = []
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: vi.fn(function (this: Element) {
+        seen.push(this)
+      }),
+    })
+    try {
+      renderPanel(three())
+      await userEvent.click(screen.getByRole('tab', { name: 'Files' }))
+      expect(seen.at(-1), 'the tab now in use is the one brought into view').toBe(
+        screen.getByRole('tab', { name: 'Files' }),
+      )
+    } finally {
+      if (original === undefined) {
+        Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+      } else {
+        Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: original })
+      }
+    }
+  })
+
+  // Every body renders inside its own boundary: a body that throws reads
+  // as that tab failing, not as the panel failing to load.
+  it('keeps a body that throws inside its own boundary', () => {
+    function ThrowingBody(): never {
+      throw new Error('a body bug')
+    }
+    const restore = quiet()
+    try {
+      renderPanel(openTab(initialLayout(), 'files', ''), { only: { files: ThrowingBody } })
+      expect(screen.getByRole('tabpanel')).toHaveTextContent('This tab could not be shown.')
+      expect(screen.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true')
+    } finally {
+      restore()
+    }
+  })
+
+  it('starts its body boundary over when another tab takes the place', async () => {
+    function SometimesBody({ tab }: TabBodyProps) {
+      if (tab.target === 'boom.md') {
+        throw new Error('a body bug')
+      }
+      return <p>Body of {tab.kind}:{tab.target}</p>
+    }
+    const restore = quiet()
+    try {
+      renderPanel(openTab(openTab(initialLayout(), 'preview', 'boom.md'), 'preview', 'ok.md'), {
+        only: { preview: SometimesBody },
+      })
+      expect(screen.getByRole('tabpanel')).toHaveTextContent('Body of preview:ok.md')
+      await userEvent.click(screen.getByRole('tab', { name: 'boom.md' }))
+      expect(screen.getByRole('tabpanel')).toHaveTextContent('This tab could not be shown.')
+      await userEvent.click(screen.getByRole('tab', { name: 'ok.md' }))
+      expect(screen.getByRole('tabpanel')).toHaveTextContent('Body of preview:ok.md')
+    } finally {
+      restore()
+    }
   })
 })

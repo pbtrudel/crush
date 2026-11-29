@@ -19,6 +19,7 @@ import AppFrame from './layout/AppFrame'
 import { createRightApi } from './right/api'
 import { RightPanelContext, type RightDismissReason, type RightPanelControl } from './right/control'
 import { openTab, setOpen } from './right/dock'
+import { createFileTree } from './right/files/tree'
 import { createRightLayouts, layoutOf } from './right/layouts'
 import RightColumn from './right/RightColumn'
 import type { RightServices } from './right/services'
@@ -73,11 +74,15 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
   const [launcher] = useState(createSignInLauncher)
   const signInRequest = useSyncExternalStore(launcher.subscribe, launcher.get)
   // The side panel: every session's layout, saved in storage; the
-  // workspace client its tabs read through; and the control the header
-  // toggle and the chat reach it by.
+  // workspace client and the one file tree its tabs read through; and the
+  // control the header toggle and the chat reach it by.
   const [layouts] = useState(() => createRightLayouts(storage))
   const rightApi = useMemo(() => createRightApi(client), [client])
-  const services = useMemo<RightServices>(() => ({ api: rightApi, store }), [rightApi, store])
+  // The tree is the shell's: there is one working directory, so closing the
+  // Files tab or changing session keeps the levels read and the directories
+  // open.
+  const files = useMemo(() => createFileTree(rightApi), [rightApi])
+  const services = useMemo<RightServices>(() => ({ api: rightApi, store, files }), [files, rightApi, store])
   const sessionId = useStore(store, (state) => state.selectedSessionId)
   const workingDir = useStore(store, (state) => state.bootstrap?.working_dir ?? '')
   const rightOpen = useStore(layouts, (state) => sessionId !== null && layoutOf(state, sessionId).open)

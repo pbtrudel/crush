@@ -1,0 +1,196 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+
+import FileTree from './FileTree'
+import { visibleRows } from './rows'
+import type { Level } from './tree'
+
+const levels: Record<string, Level> = {
+  '': {
+    state: 'ready',
+    entries: [
+      { name: 'internal', type: 'directory', size: 0, ignored: false },
+      { name: 'docs', type: 'directory', size: 0, ignored: false },
+      { name: 'elsewhere', type: 'other', size: 0, ignored: false },
+      { name: 'README.md', type: 'file', size: 9, ignored: false },
+    ],
+    truncated: false,
+  },
+  internal: { state: 'ready', entries: [{ name: 'parser.go', type: 'file', size: 15, ignored: false }], truncated: false },
+  docs: { state: 'error', message: 'This folder no longer exists.' },
+}
+
+// refused is the root of the R13 case: names the gateway refuses, at the
+// top of the tree and under a directory.
+const refused: Record<string, Level> = {
+  '': {
+    state: 'ready',
+    entries: [
+      { name: 'internal', type: 'directory', size: 0, ignored: false },
+      { name: 'notes\\draft.md', type: 'file', size: 3, ignored: false },
+      { name: 'C:notes.txt', type: 'file', size: 3, ignored: false },
+      { name: 'README.md', type: 'file', size: 9, ignored: false },
+    ],
+    truncated: false,
+  },
+  internal: {
+    state: 'ready',
+    entries: [
+      { name: 'parser.go', type: 'file', size: 15, ignored: false },
+      { name: 'D:notes.txt', type: 'file', size: 3, ignored: false },
+    ],
+    truncated: false,
+  },
+}
+
+function handlers() {
+  return { onToggle: vi.fn(), onOpen: vi.fn(), onRetry: vi.fn() }
+}
+
+function tree(shown: Record<string, Level>, expanded: string[], own = handlers()) {
+  return (
+    <FileTree
+      rows={visibleRows({ levels: shown, expanded })}
+      label="Workspace files"
+      selectedPath="README.md"
+      {...own}
+    />
+  )
+}
+
+function renderTree(expanded: string[] = ['internal', 'docs'], shown: Record<string, Level> = levels) {
+  const own = handlers()
+  const view = render(tree(shown, expanded, own))
+  return { ...own, ...view, own }
+}
+
+function item(name: string) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return screen.getByRole('treeitem', { name: new RegExp(`^${escaped}`) })
+}
+
+describe('FileTree', () => {
+  it('draws an ARIA tree with one row in the tab order', () => {
+    renderTree()
+    expect(screen.getByRole('tree', { name: 'Workspace files' })).toBeInTheDocument()
+    const rows = screen.getAllByRole('treeitem')
+    expect(rows.filter((row) => row.tabIndex === 0)).toHaveLength(1)
+    expect(item('internal')).toHaveAttribute('aria-expanded', 'true')
+    expect(item('internal')).toHaveAttribute('aria-level', '1')
+    expect(item('parser.go')).toHaveAttribute('aria-level', '2')
+    expect(item('parser.go').hasAttribute('aria-expanded')).toBe(false)
+    expect(item('elsewhere')).toHaveAttribute('aria-disabled', 'true')
+    expect(item('README.md')).toHaveAttribute('aria-current', 'true')
+    expect(item('README.md')).toHaveAttribute('aria-posinset', '4')
+    expect(item('README.md')).toHaveAttribute('aria-setsize', '4')
+  })
+
+  it('moves with the arrows, Home and End', () => {
+    renderTree()
+    const first = item('internal')
+    first.focus()
+    fireEvent.keyDown(first, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(item('parser.go'))
+    expect(item('parser.go').tabIndex).toBe(0)
+    fireEvent.keyDown(document.activeElement as Element, { key: 'ArrowLeft' })
+    expect(document.activeElement, 'Left on a child goes to its parent').toBe(item('internal'))
+    fireEvent.keyDown(document.activeElement as Element, { key: 'ArrowRight' })
+    expect(document.activeElement, 'Right on an open directory goes to its first child').toBe(item('parser.go'))
+    fireEvent.keyDown(document.activeElement as Element, { key: 'End' })
+    expect(document.activeElement).toBe(item('README.md'))
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Home' })
+    expect(document.activeElement).toBe(item('internal'))
+  })
+
+  it('toggles a directory with the arrows and Enter', () => {
+    const { onToggle } = renderTree([])
+    const internal = item('internal')
+    internal.focus()
+    fireEvent.keyDown(internal, { key: 'ArrowRight' })
+    expect(onToggle).toHaveBeenLastCalledWith('internal')
+    fireEvent.keyDown(internal, { key: 'Enter' })
+    expect(onToggle).toHaveBeenCalledTimes(2)
+  })
+
+  it('closes an open directory with Left', () => {
+    const { onToggle } = renderTree()
+    fireEvent.keyDown(item('internal'), { key: 'ArrowLeft' })
+    expect(onToggle).toHaveBeenCalledWith('internal')
+  })
+
+  it('opens a file, retries a refused level, and never opens an other entry', async () => {
+    const { onOpen, onRetry } = renderTree()
+    fireEvent.keyDown(item('parser.go'), { key: 'Enter' })
+    expect(onOpen).toHaveBeenCalledWith('internal/parser.go')
+    await userEvent.click(item('This folder no longer exists.'))
+    expect(onRetry).toHaveBeenCalledWith('docs')
+    fireEvent.keyDown(item('elsewhere'), { key: 'Enter' })
+    await userEvent.click(item('elsewhere'))
+    expect(onOpen).toHaveBeenCalledTimes(1)
+  })
+
+  // Ruling R8: a held key or an IME commit never moves, toggles or opens a
+  // row.
+  it('leaves a held or IME key to the row it belongs to', () => {
+    const { onOpen, onToggle } = renderTree()
+    const first = item('internal')
+    first.focus()
+    fireEvent.keyDown(first, { key: 'ArrowDown', repeat: true })
+    expect(document.activeElement, 'a held key does not move').toBe(first)
+    fireEvent.keyDown(first, { key: 'ArrowRight', isComposing: true })
+    fireEvent.keyDown(first, { key: 'Enter', keyCode: 229 })
+    fireEvent.keyDown(item('parser.go'), { key: 'Enter', isComposing: true })
+    expect(onToggle).not.toHaveBeenCalled()
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
+  // Ruling R13: a name the gateway refuses renders but offers no preview.
+  it('renders a refused name without opening it', async () => {
+    const { onOpen } = renderTree(['internal'], refused)
+    expect(item('notes\\draft.md')).toHaveAttribute('aria-disabled', 'true')
+    expect(item('C:notes.txt')).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.keyDown(item('notes\\draft.md'), { key: 'Enter' })
+    await userEvent.click(item('notes\\draft.md'))
+    fireEvent.keyDown(item('C:notes.txt'), { key: ' ' })
+    await userEvent.click(item('C:notes.txt'))
+    expect(onOpen).not.toHaveBeenCalled()
+    // A refused spelling is refused at the top of the tree only.
+    fireEvent.keyDown(item('D:notes.txt'), { key: 'Enter' })
+    expect(onOpen).toHaveBeenCalledWith('internal/D:notes.txt')
+  })
+
+  // A directory that closes while its child holds the focus must not drop
+  // the keyboard to the body: its row takes the focus.
+  it('keeps the focus on the directory row when its child goes away', () => {
+    const own = handlers()
+    const { rerender } = render(tree(levels, ['internal', 'docs'], own))
+    item('parser.go').focus()
+    rerender(tree(levels, ['docs'], own))
+    expect(screen.queryByRole('treeitem', { name: /^parser\.go/ })).toBeNull()
+    expect(document.activeElement, 'the directory row takes the focus').toBe(item('internal'))
+    expect(item('internal').tabIndex).toBe(0)
+  })
+
+  // A refresh that removes the focused row hands the focus to the nearest
+  // row that is still there.
+  it('keeps the focus on the nearest row when a refresh removes the focused one', () => {
+    const own = handlers()
+    const { rerender } = render(tree(levels, ['internal', 'docs'], own))
+    item('README.md').focus()
+    const fewer: Record<string, Level> = {
+      ...levels,
+      '': {
+        state: 'ready',
+        entries: [
+          { name: 'internal', type: 'directory', size: 0, ignored: false },
+          { name: 'docs', type: 'directory', size: 0, ignored: false },
+          { name: 'elsewhere', type: 'other', size: 0, ignored: false },
+        ],
+        truncated: false,
+      },
+    }
+    rerender(tree(fewer, ['internal', 'docs'], own))
+    expect(document.activeElement, 'the nearest row takes the focus').toBe(item('elsewhere'))
+  })
+})
