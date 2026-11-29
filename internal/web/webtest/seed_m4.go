@@ -44,14 +44,9 @@ func m4Providers() []catwalk.Provider {
 	}
 }
 
-// SeedM4 adds what the M4 browser surfaces show: the M3 seeds, a sign-in
-// provider catalog, an API key check and the scripted OAuth flows. done
-// releases a flow still waiting when webfake shuts down, and clock dates
-// the seeded sessions.
-func SeedM4(f *Fake, done <-chan struct{}, clock time.Time) (M4Seams, error) {
-	if err := SeedM3(f, clock); err != nil {
-		return M4Seams{}, err
-	}
+// SignInSeams answers the scripted sign-in seams and puts their catalog in
+// the fake. done releases a flow still waiting when webfake shuts down.
+func SignInSeams(f *Fake, done <-chan struct{}) M4Seams {
 	known := m4Providers()
 	f.SetCatalog(known)
 	return M4Seams{
@@ -65,7 +60,16 @@ func SeedM4(f *Fake, done <-chan struct{}, clock time.Time) (M4Seams, error) {
 		SignInFlow: func(providerID string) (signin.Flow, error) {
 			return m4Flow(providerID, done), nil
 		},
-	}, nil
+	}
+}
+
+// SeedM4 adds what the M4 browser surfaces show: the M3 seeds and the
+// sign-in seams. clock dates the seeded sessions.
+func SeedM4(f *Fake, done <-chan struct{}, clock time.Time) (M4Seams, error) {
+	if err := SeedM3(f, clock); err != nil {
+		return M4Seams{}, err
+	}
+	return SignInSeams(f, done), nil
 }
 
 // m4Flow scripts one provider's sign-in. A device flow blocks until it is

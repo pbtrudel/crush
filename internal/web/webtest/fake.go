@@ -99,6 +99,12 @@ type Fake struct {
 	// agent, so a test or webfake can play the user's part.
 	decisions chan permission.PermissionNotification
 	answers   chan []question.Answer
+	// batchMu guards batchSessions, the session each published question
+	// batch belongs to, so an answer can publish the notification the
+	// real question service does. It is its own lock: Emit runs from
+	// callers that may hold mu.
+	batchMu       sync.Mutex
+	batchSessions map[string]string
 
 	// WorkDir is what WorkingDir returns; webfake points it at the repo
 	// so @ completion has real files.
@@ -232,6 +238,7 @@ func NewFake() *Fake {
 		sessionSeq:    1,
 		decisions:     make(chan permission.PermissionNotification, 16),
 		answers:       make(chan []question.Answer, 16),
+		batchSessions: make(map[string]string),
 		WorkDir:       "/tmp/project",
 		Resolve:       true,
 	}
@@ -248,8 +255,14 @@ func (f *Fake) record(call string) {
 // copied under subsMu and then released, so a blocked Emit never holds
 // the lock CurrentSessionID and the other getters need. It waits for a
 // full subscriber buffer, but gives up on a subscriber whose context
-// ends.
+// ends. A published question batch is remembered, so its answer can
+// publish the notification the real question service does.
 func (f *Fake) Emit(ev any) {
+	if q, ok := ev.(pubsub.Event[question.Request]); ok {
+		f.batchMu.Lock()
+		f.batchSessions[q.Payload.ID] = q.Payload.SessionID
+		f.batchMu.Unlock()
+	}
 	f.subsMu.Lock()
 	subs := make([]*subscriber, 0, len(f.subs))
 	for s := range f.subs {
@@ -1541,12 +1554,32 @@ func (f *Fake) QuestionAnswer(batchID string, a []question.Answer) bool {
 	case f.answers <- a:
 	default:
 	}
+	f.notifyQuestion(batchID)
 	return true
 }
 
 func (f *Fake) QuestionCancel(batchID string) bool {
 	f.record("QuestionCancel:" + batchID)
-	return f.Resolve
+	if !f.Resolve {
+		return false
+	}
+	f.notifyQuestion(batchID)
+	return true
+}
+
+// notifyQuestion publishes the resolution of a batch the fake published,
+// as question.Service does on an answer or a cancel.
+func (f *Fake) notifyQuestion(batchID string) {
+	f.batchMu.Lock()
+	sessionID, ok := f.batchSessions[batchID]
+	delete(f.batchSessions, batchID)
+	f.batchMu.Unlock()
+	if !ok {
+		return
+	}
+	f.Emit(pubsub.Event[question.Notification]{Type: pubsub.CreatedEvent, Payload: question.Notification{
+		BatchID: batchID, SessionID: sessionID,
+	}})
 }
 
 // AddPinentryPrompt opens a GPG prompt and publishes the request event.

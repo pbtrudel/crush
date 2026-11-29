@@ -72,9 +72,12 @@ func main() {
 	// with the basename of this path, so an unpinned root would make every
 	// baseline depend on the folder name.
 	scenario := os.Getenv("WEBFAKE_SCENARIO")
-	m3 := scenario == "m3"
-	m4b := scenario == "m4b"
-	m4 := scenario == "m4" || m4b
+	// m4 is the interactions scenario: the m3 composer seeds plus every
+	// request waiting at once. m4b keeps the old web mode's seeds.
+	interactions := scenario == "m4"
+	m3 := scenario == "m3" || interactions
+	legacyM4 := scenario == "m4b"
+	signIn := interactions || legacyM4
 	projectDir := os.Getenv("WEBFAKE_PROJECT_DIR")
 	if projectDir == "" && m3 {
 		dir, err := os.MkdirTemp("", "webfake-project-")
@@ -139,29 +142,23 @@ func main() {
 		Now: now,
 	}
 	// The m3 scenario carries the M3 seeds and the plan handoff the terminal
-	// would confirm; the m4 scenario adds the sign-in and secure prompt
-	// surfaces on top of the same seeds. The default scenario stays exactly
-	// as it was.
+	// would confirm; the m4 scenario adds the interactions requests on top
+	// of the same seeds, and m4b keeps the old web mode's seeds. The default
+	// scenario stays exactly as it was.
 	planRequests := make(chan struct{}, 8)
 	// signinDone releases a flow still waiting when the server shuts down.
 	signinDone := make(chan struct{})
 	defer close(signinDone)
 	var seams webtest.M4Seams
-	if m4b {
+	if legacyM4 {
 		seams, err = webtest.SeedM4b(fake, signinDone, clock)
-	} else if m4 {
-		seams, err = webtest.SeedM4(fake, signinDone, clock)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "webfake:", err)
 		cleanup()
 		os.Exit(1)
 	}
-	if m4 {
-		opts.KnownProviders = seams.KnownProviders
-		opts.TestAPIKey = seams.TestAPIKey
-	}
-	if m4b {
+	if legacyM4 {
 		// WEBFAKE_DOCKER_MCP=0 exercises the unavailable Docker MCP state.
 		opts.DockerMCPAvailable = func() bool {
 			return os.Getenv("WEBFAKE_DOCKER_MCP") != "0" && seams.DockerMCPAvailable()
@@ -182,19 +179,25 @@ func main() {
 		fake.OnRun = webtest.ComposerRun(fake, webtest.Scripted(fake))
 		opts.OnAutomation = fake.ComposerAutomation
 	}
-	if m3 || m4 {
-		opts.LoadCommands = func(*config.Config) ([]commands.CustomCommand, error) {
-			return webtest.M3Commands(), nil
-		}
-		opts.OnPlanHandoff = func(string, bool) { planRequests <- struct{}{} }
+	if interactions {
+		seams = webtest.SignInSeams(fake, signinDone)
+		webtest.SeedInteractions(fake, clock)
 	}
-	if m4 {
+	if signIn {
+		opts.KnownProviders = seams.KnownProviders
+		opts.TestAPIKey = seams.TestAPIKey
 		ms, ok := signinMS()
 		if !ok {
 			cleanup()
 			os.Exit(1)
 		}
 		opts.SignInFlow = signInFlow(seams.SignInFlow, ms)
+	}
+	if m3 || legacyM4 {
+		opts.LoadCommands = func(*config.Config) ([]commands.CustomCommand, error) {
+			return webtest.M3Commands(), nil
+		}
+		opts.OnPlanHandoff = func(string, bool) { planRequests <- struct{}{} }
 	}
 	// The terminal has no agent until it has a model, which the browser
 	// shows as the starting state on every route that needs one.
@@ -246,7 +249,7 @@ func main() {
 			g.SetInputMode(plan)
 		}
 	}()
-	if m3 || m4 {
+	if m3 || legacyM4 {
 		go func() {
 			for range planRequests {
 				g.SetPlanReady("")
@@ -264,12 +267,27 @@ func main() {
 		g.SetInputMode(true)
 		g.SetPlanReady(webtest.ComposerPlanSession)
 	}
-	if m4 {
+	if signIn {
 		if kind := os.Getenv("WEBFAKE_SECURE_PROMPT"); kind != "" {
 			go playSecurePrompt(runCtx, fake, kind)
 		}
 		if os.Getenv("WEBFAKE_AWS_SSO") == "1" {
 			go playAWSSSO(runCtx, fake)
+		}
+	}
+	if interactions {
+		webtest.PlayInteractions(fake)
+		// The "Approve later" request waits for the spec's file, so it
+		// lands on a page that already holds a draft there.
+		if file := os.Getenv("WEBFAKE_M4_PERMISSION_ON_FILE"); file != "" {
+			go func() {
+				if waitForFile(runCtx, file) {
+					webtest.PlayLaterPermission(fake)
+				}
+			}()
+		}
+		if os.Getenv("WEBFAKE_REAUTH") == "1" {
+			time.AfterFunc(500*time.Millisecond, func() { webtest.PlayReauth(fake) })
 		}
 	}
 	if os.Getenv("WEBFAKE_PLAN_READY") == "1" {
