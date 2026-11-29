@@ -20,14 +20,55 @@ export function layoutOf(state: RightLayoutsState, sessionId: string): DockLayou
   return state.bySession[sessionId] ?? fallback
 }
 
+// capped answers bySession without the oldest sessions past
+// maxSavedLayouts, and the same object when it is under the cap.
+function capped(bySession: Record<string, DockLayout>): Record<string, DockLayout> {
+  const keys = Object.keys(bySession)
+  const extra = keys.length - maxSavedLayouts
+  if (extra <= 0) {
+    return bySession
+  }
+  const out: Record<string, DockLayout> = { ...bySession }
+  for (const old of keys.slice(0, extra)) {
+    delete out[old]
+  }
+  return out
+}
+
+// replaceNewest answers bySession with one session replaced, moved to the
+// end so the cap drops the least recently changed. The other sessions keep
+// their identity.
+function replaceNewest(
+  bySession: Record<string, DockLayout>,
+  sessionId: string,
+  layout: DockLayout,
+): Record<string, DockLayout> {
+  const out: Record<string, DockLayout> = { ...bySession }
+  delete out[sessionId]
+  out[sessionId] = layout
+  return capped(out)
+}
+
+// keepLive answers bySession without the sessions that are gone, and the
+// same object when every one of them is live.
+function keepLive(bySession: Record<string, DockLayout>, live: ReadonlySet<string>): Record<string, DockLayout> {
+  if (Object.keys(bySession).every((sessionId) => live.has(sessionId))) {
+    return bySession
+  }
+  return Object.fromEntries(Object.entries(bySession).filter(([sessionId]) => live.has(sessionId)))
+}
+
 // createRightLayouts is the side panel's store: every session's layout,
-// read from storage once and written back on every change. A write reads
-// storage again and replaces only the changed session, so a second tab of
-// the app keeps its own sessions (R13; the same session edited in both
-// keeps the last writer). A changed session moves to the end, so the cap
-// drops the least recently changed.
+// read from storage once and written back on every change. The page's map
+// is the truth for what it renders; only a write merges storage, so a
+// second tab of the app keeps its own sessions and a storage that refuses
+// writes or reads costs the page nothing (R13; the same session edited in
+// both keeps the last writer).
 export function createRightLayouts(storage: Storage): RightLayouts {
   const store = createStore<RightLayoutsState>({ bySession: readLayouts(storage) })
+  // changed lists the sessions this page has written. Its value, not a
+  // stored one, is what a merge keeps for them.
+  const changed = new Set<string>()
   return {
     ...store,
     layoutFor: (sessionId) => layoutOf(store.get(), sessionId),
@@ -37,19 +78,14 @@ export function createRightLayouts(storage: Storage): RightLayouts {
       if (next === current) {
         return
       }
-      // What is stored now is the truth: a second tab may have written
-      // since this one read. Only the changed session is replaced, and the
-      // store takes the merged value so its own readers see the tab's
-      // siblings too.
-      const bySession: Record<string, DockLayout> = { ...readLayouts(storage) }
-      delete bySession[sessionId]
-      bySession[sessionId] = next
-      const keys = Object.keys(bySession)
-      for (const old of keys.slice(0, Math.max(0, keys.length - maxSavedLayouts))) {
-        delete bySession[old]
-      }
-      store.set({ bySession })
-      writeLayouts(storage, bySession)
+      // The change replaces its one session and leaves the others as they
+      // are, so nothing else re-renders even when storage is refusing.
+      const memory = replaceNewest(store.get().bySession, sessionId, next)
+      changed.add(sessionId)
+      store.set({ bySession: memory })
+      // The write starts from what is stored now, so a session the other
+      // tab wrote since this one read survives; only this session changes.
+      writeLayouts(storage, replaceNewest(readLayouts(storage), sessionId, next))
     },
     prune: (liveIds) => {
       // A list with no session says nothing about which sessions still
@@ -59,19 +95,29 @@ export function createRightLayouts(storage: Storage): RightLayouts {
       }
       const live = new Set(liveIds)
       const current = store.get().bySession
-      // What is stored now may hold a session a second tab wrote since
-      // this one read, so both are pruned: a live session of the other tab
-      // is not this tab's to drop.
-      const merged: Record<string, DockLayout> = { ...current, ...readLayouts(storage) }
-      const kept = Object.fromEntries(Object.entries(merged).filter(([sessionId]) => live.has(sessionId)))
-      const keptKeys = Object.keys(kept)
-      if (keptKeys.length === Object.keys(current).length && keptKeys.every((id) => current[id] !== undefined)) {
-        // Nothing this tab held is gone; a session only storage knows waits
-        // for the next write.
-        return
+      const memory = keepLive(current, live)
+      // The write starts from storage, so a session only the other tab
+      // knows survives; a session this page changed keeps this page's value,
+      // which also retries a write storage refused earlier.
+      const stored = readLayouts(storage)
+      let written: Record<string, DockLayout> = stored
+      for (const [sessionId, layout] of Object.entries(current)) {
+        if (!changed.has(sessionId)) {
+          continue
+        }
+        if (written === stored) {
+          written = { ...stored }
+        }
+        written[sessionId] = layout
       }
-      store.set({ bySession: kept })
-      writeLayouts(storage, kept)
+      // Two tabs' sessions together can pass the cap; the newest win.
+      written = capped(keepLive(written, live))
+      if (memory !== current) {
+        store.set({ bySession: memory })
+      }
+      if (written !== stored) {
+        writeLayouts(storage, written)
+      }
     },
   }
 }

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { memoryStorage } from '../app/storage'
 import { initialLayout, openTab, setOpen } from './dock'
 import { createRightLayouts, layoutOf } from './layouts'
-import { maxSavedLayouts, readLayouts } from './persist'
+import { maxSavedLayouts, readLayouts, rightLayoutsKey, writeLayouts } from './persist'
 
 describe('createRightLayouts', () => {
   it('answers one stable default for a session with no layout', () => {
@@ -68,7 +68,9 @@ describe('createRightLayouts', () => {
     first.update('s1', (layout) => openTab(layout, 'files', ''))
     second.update('s2', (layout) => openTab(layout, 'review', ''))
     expect(Object.keys(readLayouts(storage))).toEqual(['s1', 's2'])
-    expect(second.layoutFor('s1'), 'the second store learns what it wrote').toEqual(first.layoutFor('s1'))
+    // Another tab's session reaches this one on reload, not before: the
+    // page's own map is what it renders.
+    expect(second.layoutFor('s1'), 'no session is learned from storage').toEqual(initialLayout())
 
     // The same session edited in both: the last writer wins, and nothing
     // else goes with it.
@@ -88,6 +90,101 @@ describe('createRightLayouts', () => {
     second.update('s3', (layout) => openTab(layout, 'files', ''))
     first.prune(['s2', 's3'])
     expect(Object.keys(readLayouts(storage))).toEqual(['s2', 's3'])
+  })
+
+  it('keeps the page’s layouts when storage refuses writes', () => {
+    const storage = memoryStorage()
+    storage.setItem = () => {
+      throw new DOMException('full', 'QuotaExceededError')
+    }
+    const layouts = createRightLayouts(storage)
+    layouts.update('s1', (layout) => openTab(layout, 'files', ''))
+    const afterS1 = layouts.layoutFor('s1')
+    layouts.update('s2', (layout) => openTab(layout, 'review', ''))
+    expect(layouts.layoutFor('s1'), 'a refused write costs no other session').toBe(afterS1)
+    expect(layouts.layoutFor('s2').open).toBe(true)
+    expect(readLayouts(storage)).toEqual({})
+  })
+
+  it('keeps the page’s layouts when storage refuses reads', () => {
+    const storage = memoryStorage()
+    storage.getItem = () => {
+      throw new DOMException('blocked', 'SecurityError')
+    }
+    const layouts = createRightLayouts(storage)
+    layouts.update('s1', (layout) => openTab(layout, 'files', ''))
+    const afterS1 = layouts.layoutFor('s1')
+    layouts.update('s2', (layout) => openTab(layout, 'review', ''))
+    expect(layouts.layoutFor('s1')).toBe(afterS1)
+    expect(layouts.layoutFor('s2').open).toBe(true)
+  })
+
+  it('keeps a page’s unsaved layout when it prunes over a stale stored copy', () => {
+    const storage = memoryStorage()
+    // s2 is gone, so the prune really drops something and rewrites the map.
+    writeLayouts(storage, { s1: openTab(initialLayout(), 'files', ''), s2: initialLayout() })
+    const layouts = createRightLayouts(storage)
+    storage.setItem = () => {
+      throw new DOMException('full', 'QuotaExceededError')
+    }
+    layouts.update('s1', (layout) => openTab(layout, 'preview', 'a.md'))
+    const unsaved = layouts.layoutFor('s1')
+    layouts.prune(['s1'])
+    expect(layouts.layoutFor('s1'), 'the stored copy never overrides the page').toBe(unsaved)
+    expect(layouts.layoutFor('s1').panes[0].tabs).toHaveLength(2)
+  })
+
+  it('keeps a stored session it never changed when it prunes', () => {
+    const storage = memoryStorage()
+    writeLayouts(storage, { s1: openTab(initialLayout(), 'files', '') })
+    const layouts = createRightLayouts(storage)
+    const stored = readLayouts(storage).s1
+    layouts.prune(['s1'])
+    expect(layouts.layoutFor('s1'), 'what the page read stays').toEqual(stored)
+    expect(readLayouts(storage).s1, 'the stored value wins for it').toEqual(stored)
+  })
+
+  it('keeps the identity of sessions a change leaves alone', () => {
+    const storage = memoryStorage()
+    const layouts = createRightLayouts(storage)
+    layouts.update('s1', (layout) => openTab(layout, 'files', ''))
+    const first = layouts.get().bySession.s1
+    layouts.update('s2', (layout) => openTab(layout, 'review', ''))
+    expect(layouts.get().bySession.s1, 'an untouched session is not rebuilt').toBe(first)
+  })
+
+  it('writes at most maxSavedLayouts when it prunes two tabs’ sessions', () => {
+    const storage = memoryStorage()
+    const set = storage.setItem
+    const first = createRightLayouts(storage)
+    for (let i = 0; i < maxSavedLayouts; i++) {
+      first.update(`a${i}`, (layout) => setOpen(layout, true))
+    }
+    const second = createRightLayouts(storage)
+    // This tab's writes are refused, so its sessions live only in memory.
+    storage.setItem = () => {
+      throw new DOMException('full', 'QuotaExceededError')
+    }
+    for (let i = 0; i < maxSavedLayouts; i++) {
+      second.update(`b${i}`, (layout) => setOpen(layout, true))
+    }
+    storage.setItem = set
+    const live = Array.from({ length: maxSavedLayouts * 2 }, (_, i) =>
+      i < maxSavedLayouts ? `a${i}` : `b${i - maxSavedLayouts}`,
+    )
+    second.prune(live)
+    // readLayouts caps what it answers too, so count the stored value.
+    const raw = JSON.parse(storage.getItem(rightLayoutsKey) ?? '{"bySession":{}}') as { bySession: object }
+    expect(Object.keys(raw.bySession)).toHaveLength(maxSavedLayouts)
+  })
+
+  it('leaves the map alone when prune finds nothing gone', () => {
+    const storage = memoryStorage()
+    const layouts = createRightLayouts(storage)
+    layouts.update('s1', (layout) => setOpen(layout, true))
+    const before = layouts.get()
+    layouts.prune(['s1'])
+    expect(layouts.get(), 'no re-render for a prune that drops nothing').toBe(before)
   })
 
   it('keeps every layout when the session list is empty', () => {
