@@ -153,7 +153,10 @@ export default function KeyForm({ target, api, titleId, onDone, onBack }: KeyFor
   }
 
   // Back never leaves a half-typed key in a field that stays mounted, and
-  // never leaves while the check it would abandon is out.
+  // it stays blocked while a check is out: the list it would return to
+  // belongs to the same request, so the late answer would close it.
+  // Escape and Close may end the dialog during the check, because the
+  // answer then only toasts (Ruling M20).
   const back = () => {
     if (waiting.current) {
       return

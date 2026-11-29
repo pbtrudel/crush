@@ -5,7 +5,7 @@ import { isComposingKey } from '../../composer/editor/keymap'
 import type { AppState, AppStore } from '../../store/app'
 import type { Store } from '../../store/store'
 import type { InteractionApi, SignInTarget } from '../api'
-import Modal from '../Modal'
+import Modal, { writesText } from '../Modal'
 import modal from '../Modal.module.css'
 import { swallowButtonKey, withinReflex } from '../reflex'
 import KeyForm from './KeyForm'
@@ -35,14 +35,6 @@ export function signedInText(name: string): string {
 // viewFor opens a provider on its default method the dialog can run.
 function viewFor(target: SignInTarget): SignInView {
   return { kind: 'key', target }
-}
-
-// textEntry is what the Modal treats as writing text (Ruling M4).
-const textEntry = 'input, textarea, [contenteditable="true"]'
-
-// writesText reports a focus that would take a key typed on the way in.
-function writesText(node: Element | null): boolean {
-  return node !== null && node.closest(textEntry) !== null
 }
 
 // SignInDialog lists the providers Crush can sign in to and runs one
@@ -120,9 +112,15 @@ export default function SignInDialog({ api, launcher, request }: SignInDialogPro
     setView(viewFor(target))
   }
 
+  // The answer belongs to the dialog that asked: a person who closed it
+  // and opened another one keeps the new one open. The launcher builds a
+  // fresh request per open, so the identity says which dialog this is
+  // (Ruling M20).
   const done = (target: SignInTarget) => {
     toasts.push('info', signedInText(target.name))
-    launcher.close()
+    if (launcher.get() === request) {
+      launcher.close()
+    }
   }
 
   // A focused button answers its own Enter or Space, and Chromium fires a
@@ -173,7 +171,7 @@ export default function SignInDialog({ api, launcher, request }: SignInDialogPro
                     onKeyDown={onButtonKey}
                   >
                     {target.name}
-                    {target.configured ? <span className={styles.status}> Signed in</span> : null}
+                    {target.configured ? <span className={styles.status}> Configured</span> : null}
                   </button>
                 </li>
               ))}

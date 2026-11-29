@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -241,6 +241,26 @@ describe('KeyForm', () => {
     fireEvent.keyDown(field, { key: 'Enter' })
     await vi.waitFor(() => expect(field).toHaveAccessibleDescription('The provider did not accept this key.'))
     expect(document.activeElement).not.toBe(field)
+  })
+
+  // Ruling M20: Back stays blocked while a check is out. The list it would
+  // return to belongs to the same request, and the late answer would close
+  // it; Escape and Close may end the dialog instead, where the answer only
+  // toasts.
+  it('keeps Back blocked while the key is being checked', async () => {
+    const pending = deferred()
+    const signInKey = vi.fn(async () => pending.promise)
+    const { field, onBack } = setup(signInKey)
+    await userEvent.type(field, 'sk-ant')
+    tick(600)
+    await userEvent.keyboard('{Enter}')
+    const back = screen.getByRole('button', { name: 'Back' })
+    expect(back).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.click(back)
+    expect(onBack).not.toHaveBeenCalled()
+    await act(async () => {
+      pending.resolve(accepted)
+    })
   })
 
   it('empties the field when Back leaves the form', async () => {

@@ -16,10 +16,12 @@ const focusable =
 
 // textEntry is the selector for an element that writes text: a key typed
 // on the way into the dialog would land there, so the dialog takes the
-// focus itself instead of the field it just put under it (Ruling M4).
-const textEntry = 'input, textarea, [contenteditable="true"]'
+// focus itself instead of the field it just put under it (Ruling M4). A
+// dialog that opens over a text entry asks writesText the same question.
+export const textEntry = 'input, textarea, [contenteditable="true"]'
 
-function writesText(node: Element | null): boolean {
+// writesText reports a focus that would take a key typed on the way in.
+export function writesText(node: Element | null): boolean {
   return node !== null && node.closest(textEntry) !== null
 }
 

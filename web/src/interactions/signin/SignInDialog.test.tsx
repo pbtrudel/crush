@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { StrictMode, useRef, useSyncExternalStore } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,8 +7,8 @@ import { HttpError } from '../../api/http'
 import { memoryStorage } from '../../app/storage'
 import { ToastContext, createToasts } from '../../app/toasts'
 import { createAppStore } from '../../store/app'
-import type { InteractionApi, SignInTarget } from '../api'
-import { createSignInLauncher } from './launcher'
+import type { InteractionApi, KeySignInResult, SignInTarget } from '../api'
+import { createSignInLauncher, type SignInRequest } from './launcher'
 import SignInDialog, { signedInText } from './SignInDialog'
 
 // inert is the attribute React 18 types do not know; App passes it the same
@@ -36,18 +36,29 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+function deferred() {
+  let resolve: (value: KeySignInResult) => void = () => undefined
+  const promise = new Promise<KeySignInResult>((yes) => {
+    resolve = yes
+  })
+  return { promise, resolve }
+}
+
 function setup(api: Partial<InteractionApi>, provider: string | null = null) {
   const store = createAppStore(memoryStorage())
   const toasts = createToasts()
   const launcher = createSignInLauncher()
   launcher.open(provider)
+  // The request is the launcher's own object, which is what App hands the
+  // dialog: the identity is how a late answer knows which dialog asked.
+  const request = launcher.get() as SignInRequest
   const view = render(
     <ToastContext.Provider value={toasts}>
       <SignInDialog
         api={{ signInProviders: async () => targets, ...api } as InteractionApi}
         store={store}
         launcher={launcher}
-        request={{ provider }}
+        request={request}
       />
     </ToastContext.Provider>,
   )
@@ -91,12 +102,66 @@ function setupFromEditor(provider: string | null) {
   return { launcher, toasts }
 }
 
+// setupReopening mounts the dialog the way App does: it unmounts when the
+// launcher closes and mounts afresh when the person opens it again.
+function setupReopening(signInKey: InteractionApi['signInKey']) {
+  const store = createAppStore(memoryStorage())
+  const toasts = createToasts()
+  const launcher = createSignInLauncher()
+  launcher.open('openrouter')
+  function Harness() {
+    const request = useSyncExternalStore(launcher.subscribe, launcher.get)
+    return (
+      <ToastContext.Provider value={toasts}>
+        {request === null ? null : (
+          <SignInDialog
+            api={{ signInProviders: async () => targets, signInKey } as InteractionApi}
+            store={store}
+            launcher={launcher}
+            request={request}
+          />
+        )}
+      </ToastContext.Provider>
+    )
+  }
+  render(<Harness />)
+  return { launcher, toasts }
+}
+
 describe('SignInDialog', () => {
-  it('lists the providers and says which are signed in', async () => {
+  it('lists the providers and says which are configured', async () => {
     setup({})
     expect(screen.getByRole('dialog', { name: 'Sign in to a provider' })).toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: 'Anthropic Signed in' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Anthropic Configured' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'OpenRouter' })).toBeInTheDocument()
+  })
+
+  // Ruling M20: the answer belongs to the dialog that asked. A person who
+  // closed the dialog while the check was out and opened it again keeps the
+  // new one; the late answer only toasts.
+  it('keeps a reopened dialog open when a late key answer lands', async () => {
+    const pending = deferred()
+    const signInKey = vi.fn(async () => pending.promise)
+    const { launcher, toasts } = setupReopening(signInKey)
+    const field = await screen.findByLabelText('API key')
+    await userEvent.type(field, 'sk-or-1')
+    tick(600)
+    await userEvent.keyboard('{Enter}')
+    expect(signInKey).toHaveBeenCalledWith('openrouter', 'sk-or-1')
+    expect(screen.getByRole('button', { name: 'Checking…' })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    expect(launcher.get()).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await act(async () => {
+      launcher.open('openrouter')
+    })
+    expect(await screen.findByRole('dialog', { name: 'Sign in to OpenRouter' })).toBeInTheDocument()
+    await act(async () => {
+      pending.resolve({ signed_in: true, model_applied: false, reason: '' })
+    })
+    expect(toasts.get()).toMatchObject([{ tone: 'info', text: signedInText('OpenRouter') }])
+    expect(launcher.get()).not.toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Sign in to OpenRouter' })).toBeInTheDocument()
   })
 
   it('signs in with a key, then closes and says so', async () => {
@@ -255,6 +320,7 @@ describe('SignInDialog', () => {
     const toasts = createToasts()
     const launcher = createSignInLauncher()
     launcher.open('anthropic')
+    const request = launcher.get() as SignInRequest
     render(
       <div {...inert}>
         <ToastContext.Provider value={toasts}>
@@ -262,7 +328,7 @@ describe('SignInDialog', () => {
             api={{ signInProviders: async () => targets } as InteractionApi}
             store={store}
             launcher={launcher}
-            request={{ provider: 'anthropic' }}
+            request={request}
           />
         </ToastContext.Provider>
       </div>,
@@ -282,6 +348,7 @@ describe('SignInDialog', () => {
     const toasts = createToasts()
     const launcher = createSignInLauncher()
     launcher.open(null)
+    const request = launcher.get() as SignInRequest
     render(
       <StrictMode>
         <ToastContext.Provider value={toasts}>
@@ -289,7 +356,7 @@ describe('SignInDialog', () => {
             api={{ signInProviders: async () => targets } as InteractionApi}
             store={store}
             launcher={launcher}
-            request={{ provider: null }}
+            request={request}
           />
         </ToastContext.Provider>
       </StrictMode>,
