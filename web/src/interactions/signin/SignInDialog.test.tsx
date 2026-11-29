@@ -4,6 +4,7 @@ import { StrictMode, useRef, useSyncExternalStore } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { HttpError } from '../../api/http'
+import type { SignInState } from '../../api/wire'
 import { memoryStorage } from '../../app/storage'
 import { ToastContext, createToasts } from '../../app/toasts'
 import { createAppStore } from '../../store/app'
@@ -18,6 +19,8 @@ const inert = { inert: '' }
 const targets: SignInTarget[] = [
   { id: 'anthropic', name: 'Anthropic', configured: true, methods: ['api_key'], oauth_kind: '' },
   { id: 'openrouter', name: 'OpenRouter', configured: false, methods: ['api_key'], oauth_kind: '' },
+  { id: 'copilot', name: 'GitHub Copilot', configured: false, methods: ['oauth'], oauth_kind: 'device' },
+  { id: 'openai', name: 'OpenAI', configured: false, methods: ['oauth', 'api_key'], oauth_kind: 'browser' },
 ]
 
 // The dialog waits out the reflex window before Escape or a Close click
@@ -44,8 +47,9 @@ function deferred() {
   return { promise, resolve }
 }
 
-function setup(api: Partial<InteractionApi>, provider: string | null = null) {
+function setup(api: Partial<InteractionApi>, provider: string | null = null, seed: SignInState | null = null) {
   const store = createAppStore(memoryStorage())
+  store.set({ signIn: seed })
   const toasts = createToasts()
   const launcher = createSignInLauncher()
   launcher.open(provider)
@@ -221,10 +225,11 @@ describe('SignInDialog', () => {
     setup({
       signInProviders: async () => [
         ...targets,
-        { id: 'bedrock', name: 'Bedrock', configured: false, methods: ['oauth'], oauth_kind: 'device' },
+        { id: 'bedrock', name: 'Bedrock', configured: false, methods: ['aws_sso'], oauth_kind: '' },
       ],
     })
     await screen.findByRole('button', { name: 'OpenRouter' })
+    expect(screen.getByRole('button', { name: 'GitHub Copilot' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Bedrock' })).toBeNull()
   })
 
@@ -313,6 +318,18 @@ describe('SignInDialog', () => {
     expect(launcher.get()).toBeNull()
   })
 
+  // Ruling M4: an OAuth provider the launcher opened from a text entry
+  // keeps the focus on the dialog; only a pick moves it.
+  it('keeps the focus on the dialog for an OAuth provider from a text entry', async () => {
+    setupFromEditor('copilot')
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }))
+    const dialog = screen.getByRole('dialog')
+    const start = await screen.findByRole('button', { name: 'Start the sign-in' })
+    expect(screen.getByRole('dialog', { name: 'Sign in to GitHub Copilot' })).toBe(dialog)
+    expect(document.activeElement).toBe(dialog)
+    expect(document.activeElement).not.toBe(start)
+  })
+
   // A secure prompt that arrives over the dialog owns the focus: the key
   // form under it must not take it back when the list resolves.
   it('takes no focus while a dialog stands over it', async () => {
@@ -362,5 +379,290 @@ describe('SignInDialog', () => {
       </StrictMode>,
     )
     expect(await screen.findAllByRole('button', { name: 'OpenRouter' })).toHaveLength(1)
+  })
+
+  it('runs an OAuth provider on its own flow', async () => {
+    const signInStart = vi.fn(async () => ({
+      flow_id: 'f1',
+      provider: 'copilot',
+      state: 'waiting',
+      kind: 'device',
+      user_code: 'AB-CD',
+    }))
+    setup({ signInStart })
+    await userEvent.click(await screen.findByRole('button', { name: 'GitHub Copilot' }))
+    expect(await screen.findByText('AB-CD')).toBeInTheDocument()
+    expect(signInStart).toHaveBeenCalledWith('copilot')
+  })
+
+  // Ruling M9: the request leaves from the pick's click handler, so
+  // StrictMode's second mount finds it already made.
+  it('starts one flow per pick under StrictMode', async () => {
+    const store = createAppStore(memoryStorage())
+    const toasts = createToasts()
+    const launcher = createSignInLauncher()
+    launcher.open(null)
+    const request = launcher.get() as SignInRequest
+    const signInStart = vi.fn(async () => ({
+      flow_id: 'f1',
+      provider: 'copilot',
+      state: 'waiting',
+      kind: 'device',
+      user_code: 'AB-CD',
+    }))
+    render(
+      <StrictMode>
+        <ToastContext.Provider value={toasts}>
+          <SignInDialog
+            api={{ signInProviders: async () => targets, signInStart } as unknown as InteractionApi}
+            store={store}
+            launcher={launcher}
+            request={request}
+          />
+        </ToastContext.Provider>
+      </StrictMode>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'GitHub Copilot' }))
+    expect(await screen.findByText('AB-CD')).toBeInTheDocument()
+    expect(signInStart).toHaveBeenCalledTimes(1)
+  })
+
+  it('picks up a waiting flow instead of starting another', async () => {
+    const signInStart = vi.fn()
+    setup({ signInStart }, 'copilot', {
+      flow_id: 'f7',
+      provider: 'copilot',
+      provider_name: 'GitHub Copilot',
+      state: 'waiting',
+      kind: 'device',
+      user_code: 'WDJB-MJHT',
+      verification_url: 'https://github.com/login/device',
+    })
+    expect(await screen.findByText('WDJB-MJHT')).toBeInTheDocument()
+    expect(signInStart).not.toHaveBeenCalled()
+  })
+
+  it('leaves a waiting flow alone when it only remounts', async () => {
+    const store = createAppStore(memoryStorage())
+    store.set({
+      signIn: {
+        flow_id: 'f7',
+        provider: 'copilot',
+        state: 'waiting',
+        kind: 'device',
+        user_code: 'WDJB-MJHT',
+      },
+    })
+    const toasts = createToasts()
+    const launcher = createSignInLauncher()
+    launcher.open(null)
+    const request = launcher.get() as SignInRequest
+    const signInCancel = vi.fn(async () => undefined)
+    const view = render(
+      <StrictMode>
+        <ToastContext.Provider value={toasts}>
+          <SignInDialog
+            api={{ signInProviders: async () => targets, signInCancel } as unknown as InteractionApi}
+            store={store}
+            launcher={launcher}
+            request={request}
+          />
+        </ToastContext.Provider>
+      </StrictMode>,
+    )
+    await screen.findByText('WDJB-MJHT')
+    view.unmount()
+    expect(signInCancel).not.toHaveBeenCalled()
+  })
+
+  it('cancels a waiting flow when it closes on Escape', async () => {
+    const signInCancel = vi.fn(async () => undefined)
+    const { launcher } = setup({
+      signInStart: async () => ({
+        flow_id: 'f1',
+        provider: 'copilot',
+        state: 'waiting',
+        kind: 'device',
+        user_code: 'AB-CD',
+      }),
+      signInCancel,
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'GitHub Copilot' }))
+    await screen.findByText('AB-CD')
+    tick(600)
+    await userEvent.keyboard('{Escape}')
+    expect(signInCancel).toHaveBeenCalledWith('f1')
+    expect(launcher.get()).toBeNull()
+  })
+
+  it('lets a provider with both methods switch to a key', async () => {
+    const signInStart = vi.fn(async () => ({
+      flow_id: 'f3',
+      provider: 'openai',
+      state: 'waiting',
+      kind: 'browser',
+      verification_url: 'https://auth.openai.com/x',
+    }))
+    const signInCancel = vi.fn(async () => undefined)
+    setup({ signInStart, signInCancel })
+    await userEvent.click(await screen.findByRole('button', { name: 'OpenAI' }))
+    await screen.findByRole('link', { name: 'Open the sign-in page' })
+    await userEvent.click(screen.getByRole('button', { name: 'Use an API key instead' }))
+    expect(screen.getByLabelText('API key')).toBeInTheDocument()
+    expect(signInCancel).toHaveBeenCalledWith('f3')
+  })
+
+  it('lets a provider with both methods switch back to its page', async () => {
+    // The gateway gives every start a new flow id.
+    const signInStart = vi
+      .fn()
+      .mockResolvedValueOnce({
+        flow_id: 'f4',
+        provider: 'openai',
+        state: 'waiting',
+        kind: 'browser',
+        verification_url: 'https://auth.openai.com/y',
+      })
+      .mockResolvedValueOnce({
+        flow_id: 'f5',
+        provider: 'openai',
+        state: 'waiting',
+        kind: 'browser',
+        verification_url: 'https://auth.openai.com/y',
+      })
+    const signInCancel = vi.fn(async () => undefined)
+    const { store } = setup({ signInStart, signInCancel })
+    await userEvent.click(await screen.findByRole('button', { name: 'OpenAI' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Use an API key instead' }))
+    // The gateway answers the cancel with a frame; until it lands the old
+    // flow still reads as waiting, so the switch back picks it up.
+    act(() =>
+      store.applyFrame({
+        seq: 1,
+        type: 'signin',
+        payload: { flow_id: 'f4', provider: 'openai', state: 'cancelled', kind: 'browser' },
+      }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: "Use the provider's sign-in page instead" }))
+    expect(signInStart).toHaveBeenCalledTimes(2)
+    expect(await screen.findByRole('link', { name: 'Open the sign-in page' })).toBeInTheDocument()
+  })
+
+  it('offers no method switch to a provider with one method', async () => {
+    setup({
+      signInStart: async () => ({
+        flow_id: 'f1',
+        provider: 'copilot',
+        state: 'waiting',
+        kind: 'device',
+        user_code: 'AB-CD',
+      }),
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'GitHub Copilot' }))
+    await screen.findByText('AB-CD')
+    expect(screen.queryByRole('button', { name: 'Use an API key instead' })).toBeNull()
+  })
+
+  it('opens a provider on its first offered method', async () => {
+    const signInStart = vi.fn(async () => ({
+      flow_id: 'f1',
+      provider: 'local',
+      state: 'waiting',
+      kind: 'device',
+      user_code: 'LO-CAL',
+    }))
+    setup(
+      {
+        signInStart,
+        signInProviders: async () => [
+          ...targets,
+          { id: 'local', name: 'Local', configured: false, methods: ['api_key', 'oauth'], oauth_kind: 'device' },
+        ],
+      },
+      'local',
+    )
+    expect(await screen.findByLabelText('API key')).toBeInTheDocument()
+    expect(signInStart).not.toHaveBeenCalled()
+  })
+
+  it('opens an OAuth provider on its sign-in page', async () => {
+    setup({ signInStart: vi.fn() }, 'openai')
+    expect(await screen.findByRole('button', { name: 'Start the sign-in' })).toBeInTheDocument()
+  })
+
+  it('shows the list with a note when the provider it was asked for is unknown', async () => {
+    setup({}, 'mystery')
+    expect(await screen.findByText('Crush cannot sign in to that provider here.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'OpenRouter' })).toBeInTheDocument()
+  })
+
+  it("toasts the flow's own provider name when it finishes", async () => {
+    const { toasts, launcher, store } = setup({
+      signInStart: async () => ({
+        flow_id: 'f1',
+        provider: 'copilot',
+        state: 'waiting',
+        kind: 'device',
+        user_code: 'AB-CD',
+      }),
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'GitHub Copilot' }))
+    await screen.findByText('AB-CD')
+    act(() =>
+      store.applyFrame({
+        seq: 1,
+        type: 'signin',
+        payload: {
+          flow_id: 'f1',
+          provider: 'copilot',
+          provider_name: 'GitHub Copilot',
+          state: 'done',
+          kind: 'device',
+          imported: true,
+        },
+      }),
+    )
+    await vi.waitFor(() => expect(launcher.get()).toBeNull())
+    expect(toasts.get()).toMatchObject([{ tone: 'info', text: signedInText('GitHub Copilot') }])
+  })
+
+  // A re-authentication toast can open the dialog again while it stands on
+  // another view; the provider it names is the one that shows.
+  it('opens the provider it is asked for while it stands on another view', async () => {
+    const signInStart = vi.fn(async () => ({
+      flow_id: 'f1',
+      provider: 'copilot',
+      state: 'waiting',
+      kind: 'device',
+      user_code: 'AB-CD',
+    }))
+    const store = createAppStore(memoryStorage())
+    const toasts = createToasts()
+    const launcher = createSignInLauncher()
+    launcher.open(null)
+    function Harness() {
+      const request = useSyncExternalStore(launcher.subscribe, launcher.get)
+      return (
+        <ToastContext.Provider value={toasts}>
+          {request === null ? null : (
+            <SignInDialog
+              api={{ signInProviders: async () => targets, signInStart } as unknown as InteractionApi}
+              store={store}
+              launcher={launcher}
+              request={request}
+            />
+          )}
+        </ToastContext.Provider>
+      )
+    }
+    render(<Harness />)
+    await userEvent.click(await screen.findByRole('button', { name: 'OpenRouter' }))
+    expect(screen.getByLabelText('API key')).toBeInTheDocument()
+    await act(async () => {
+      launcher.open('copilot')
+    })
+    expect(await screen.findByRole('button', { name: 'Start the sign-in' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Sign in to GitHub Copilot' })).toBeInTheDocument()
+    expect(signInStart).not.toHaveBeenCalled()
   })
 })

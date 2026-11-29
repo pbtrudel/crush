@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 
+import type { SignInState } from '../../api/wire'
 import { errorText, useToasts } from '../../app/toasts'
 import { isComposingKey } from '../../composer/editor/keymap'
 import type { AppState, AppStore } from '../../store/app'
@@ -9,45 +10,62 @@ import Modal, { writesText } from '../Modal'
 import modal from '../Modal.module.css'
 import { swallowButtonKey, withinReflex } from '../reflex'
 import KeyForm from './KeyForm'
+import OAuthFlow, { startFlow, waitingFlow, type FlowStart } from './OAuthFlow'
 import type { SignInLauncher, SignInRequest } from './launcher'
 import styles from './SignInDialog.module.css'
 
 export interface SignInDialogProps {
   api: InteractionApi
-  // store is the tab's store: Task 11 reads the OAuth flow from it and
-  // reads the signInGeneration M9 captures before passing a route's answer
-  // to applySignIn. A key sign-in answers with a result, not a flow state,
-  // so there is nothing here to apply.
+  // store is the tab's store: the dialog reads the flow a reload or another
+  // tab left waiting before it starts one of its own, cancels it when the
+  // dialog closes, and OAuthFlow applies every route answer through it with
+  // the signInGeneration captured when the request began (Ruling M9).
   store: Store<AppState> & AppStore
   launcher: SignInLauncher
   request: SignInRequest
 }
 
-export type SignInView = { kind: 'list' } | { kind: 'key'; target: SignInTarget }
+export type SignInView =
+  | { kind: 'list' }
+  | { kind: 'key'; target: SignInTarget }
+  | { kind: 'oauth'; target: SignInTarget; start: FlowStart | null }
 
-// offeredMethods are the methods this dialog can run. Task 11 widens it.
-export const offeredMethods: readonly string[] = ['api_key']
+// offeredMethods are the methods this dialog can run: a key, and the
+// provider's own OAuth flow.
+export const offeredMethods: readonly string[] = ['oauth', 'api_key']
+
+// askedNote explains an open on a provider the gateway did not offer,
+// instead of leaving the person on a list they did not ask for.
+const askedNote = 'Crush cannot sign in to that provider here.'
+
+// hasBoth reports a provider the dialog can sign in to either way.
+function hasBoth(target: SignInTarget): boolean {
+  return target.methods.includes('oauth') && target.methods.includes('api_key')
+}
 
 export function signedInText(name: string): string {
   return `Signed in to ${name}.`
 }
 
-// viewFor opens a provider on its default method the dialog can run.
-function viewFor(target: SignInTarget): SignInView {
-  return { kind: 'key', target }
+// viewFor opens a provider on its first offered method. The OAuth branch is
+// a request-less view: the caller adds the flow its click starts.
+function viewFor(target: SignInTarget, method?: string): SignInView {
+  const chosen = method ?? target.methods.find((entry) => offeredMethods.includes(entry))
+  return chosen === 'oauth' ? { kind: 'oauth', target, start: null } : { kind: 'key', target }
 }
 
 // SignInDialog lists the providers Crush can sign in to and runs one
 // sign-in. It opens on the provider it was asked for, once the list says
 // how that provider signs in. A dialog that opened while the person was
-// typing keeps the focus the Modal put on it, so the first key they type
-// is not the provider's (Ruling M4); a provider they pick afterwards moves
-// the focus into the key form.
-export default function SignInDialog({ api, launcher, request }: SignInDialogProps) {
+// typing keeps the focus the Modal put on it, so the first key they type is
+// not the provider's (Ruling M4); a provider they pick afterwards moves the
+// focus into the form it opens.
+export default function SignInDialog({ api, store, launcher, request }: SignInDialogProps) {
   const titleId = useId()
   const toasts = useToasts()
   const [targets, setTargets] = useState<SignInTarget[] | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
   const [view, setView] = useState<SignInView>({ kind: 'list' })
   // started is when the dialog appeared: an Escape or a Close in its first
   // moment may have been aimed at the composer, so it waits for the reflex
@@ -56,8 +74,8 @@ export default function SignInDialog({ api, launcher, request }: SignInDialogPro
   // openerWritesText is what the Modal saw when the dialog opened. It is
   // read at the first render, before the Modal places the focus.
   const openerWritesText = useRef(writesText(document.activeElement))
-  // picked says the key form came from the person's click or Enter, not
-  // from the provider the launcher asked for.
+  // picked says the form came from the person's click or Enter, not from
+  // the provider the launcher asked for.
   const picked = useRef(false)
 
   useEffect(() => {
@@ -69,9 +87,31 @@ export default function SignInDialog({ api, launcher, request }: SignInDialogPro
         }
         const offered = list.filter((target) => target.methods.some((method) => offeredMethods.includes(method)))
         setTargets(offered)
+        setNote(null)
+        // A flow that still waits, from a reload or another tab, is picked
+        // up instead of replaced by a second start. The person's own
+        // provider wins over a flow for another one.
+        const waiting = store.get().signIn
+        const resumed =
+          waiting !== null &&
+          waiting.state === 'waiting' &&
+          (request.provider === null || waiting.provider === request.provider)
+            ? offered.find((target) => target.id === waiting.provider)
+            : undefined
+        if (resumed !== undefined) {
+          setView({ kind: 'oauth', target: resumed, start: null })
+          return
+        }
         const asked = offered.find((target) => target.id === request.provider)
         if (asked !== undefined) {
+          // Opening on a provider is not a pick: the OAuth view offers its
+          // own Start button, so no request leaves from an effect
+          // (Ruling M9).
           setView(viewFor(asked))
+          return
+        }
+        if (request.provider !== null) {
+          setNote(askedNote)
         }
       },
       (cause: unknown) => {
@@ -81,43 +121,89 @@ export default function SignInDialog({ api, launcher, request }: SignInDialogPro
       },
     )
     return () => controller.abort()
-  }, [api, request.provider])
+  }, [api, request.provider, store])
 
-  // A key form the person chose takes the focus. One that opens on the
-  // provider the launcher asked for keeps the Modal's choice when the
-  // opener writes text (Ruling M4).
+  // A form the person opens takes the focus. One that opens on the provider
+  // the launcher asked for keeps the Modal's choice when the opener writes
+  // text (Ruling M4). An OAuth view with a Start button focuses it; one
+  // that is already starting focuses the dialog itself, so a key pressed
+  // on the way in lands nowhere and Escape still reaches the dialog.
   useEffect(() => {
-    if (view.kind !== 'key') {
+    if (view.kind === 'list') {
       return
     }
     if (!picked.current && openerWritesText.current) {
       return
     }
     const dialog = document.getElementById(titleId)?.closest('[role="dialog"]') ?? null
-    if (dialog === null || dialog.closest('[inert]') !== null) {
+    if (!(dialog instanceof HTMLElement) || dialog.closest('[inert]') !== null) {
       return
     }
-    dialog.querySelector<HTMLInputElement>('input')?.focus()
+    const target = dialog.querySelector<HTMLElement>('[data-autofocus]') ?? dialog
+    target.focus()
   }, [titleId, view])
 
-  const close = useCallback(() => {
+  // openView builds a provider's view and, for OAuth, sends the flow request
+  // from the click handler that asked for it (Ruling M9). A flow already
+  // waiting for the provider is picked up instead.
+  const openView = (target: SignInTarget, method?: string): SignInView => {
+    const next = viewFor(target, method)
+    if (next.kind !== 'oauth') {
+      return next
+    }
+    return waitingFlow(store.get().signIn, next.target) === null
+      ? { ...next, start: startFlow(api, store, next.target) }
+      : next
+  }
+
+  // stopWaiting ends a flow the person leaves waiting, as the terminal's
+  // dialog does. Only a click path calls this: never a cleanup, which
+  // StrictMode's second mount would also run (Ruling M9).
+  const stopWaiting = () => {
+    if (view.kind !== 'oauth') {
+      return
+    }
+    const waiting = waitingFlow(store.get().signIn, view.target)
+    if (waiting === null) {
+      return
+    }
+    void api.signInCancel(waiting.flow_id).catch((cause: unknown) => toasts.push('error', errorText(cause)))
+  }
+
+  const close = () => {
     if (withinReflex(performance.now(), started.current, Number.NEGATIVE_INFINITY)) {
       return
     }
+    stopWaiting()
     launcher.close()
-  }, [launcher])
+  }
 
   const pick = (target: SignInTarget) => {
     picked.current = true
-    setView(viewFor(target))
+    setView(openView(target))
   }
 
-  // The answer belongs to the dialog that asked: a person who closed it
-  // and opened another one keeps the new one open. The launcher builds a
-  // fresh request per open, so the identity says which dialog this is
-  // (Ruling M20).
-  const done = (target: SignInTarget) => {
-    toasts.push('info', signedInText(target.name))
+  // The switch leaves the method on screen for the other one: a waiting
+  // flow is cancelled, and a flow to switch to starts from this click.
+  const switchMethod = () => {
+    if (view.kind === 'list') {
+      return
+    }
+    picked.current = true
+    const target = view.target
+    if (view.kind === 'oauth') {
+      stopWaiting()
+      setView({ kind: 'key', target })
+      return
+    }
+    setView(openView(target, 'oauth'))
+  }
+
+  // The answer belongs to the dialog that asked: a person who closed it and
+  // opened another one keeps the new one open (Ruling M20). The flow's own
+  // provider name is the one to toast when it has one.
+  const done = (target: SignInTarget, state?: SignInState) => {
+    toasts.push('info', signedInText(state?.provider_name || target.name))
     if (launcher.get() === request) {
       launcher.close()
     }
@@ -150,12 +236,26 @@ export default function SignInDialog({ api, launcher, request }: SignInDialogPro
           onDone={() => done(view.target)}
           onBack={() => setView({ kind: 'list' })}
         />
-      ) : (
+      ) : null}
+      {view.kind === 'oauth' ? (
+        <OAuthFlow
+          key={view.target.id}
+          target={view.target}
+          api={api}
+          store={store}
+          titleId={titleId}
+          start={view.start}
+          onDone={(state) => done(view.target, state)}
+          onBack={() => setView({ kind: 'list' })}
+        />
+      ) : null}
+      {view.kind === 'list' ? (
         <div className={modal.form}>
           <h2 id={titleId} className={modal.title}>
             Sign in to a provider
           </h2>
           {failure !== null ? <p className={modal.error}>{failure}</p> : null}
+          {note !== null ? <p className={modal.message}>{note}</p> : null}
           {targets === null && failure === null ? <p className={modal.message}>Loading providers…</p> : null}
           {targets !== null && targets.length === 0 ? (
             <p className={modal.message}>No provider can be signed in to here.</p>
@@ -183,7 +283,14 @@ export default function SignInDialog({ api, launcher, request }: SignInDialogPro
             </button>
           </div>
         </div>
-      )}
+      ) : null}
+      {view.kind !== 'list' && hasBoth(view.target) ? (
+        <div className={modal.actions}>
+          <button type="button" className={modal.button} onClick={switchMethod} onKeyDown={onButtonKey}>
+            {view.kind === 'key' ? "Use the provider's sign-in page instead" : 'Use an API key instead'}
+          </button>
+        </div>
+      ) : null}
     </Modal>
   )
 }

@@ -225,14 +225,17 @@ describe('dialog and notice colours', () => {
 describe('sign-in dialog colours', () => {
   // The sign-in dialog draws on the modal's sheet: its provider rows and
   // its signed-in note spend the modal inks, and the sheet declares no
-  // surface of its own, so the dialog's opaque one shows through.
+  // surface of its own, so the dialog's opaque one shows through. The
+  // flow's code and link spend the dialog's own inks, and its host and
+  // copy button reuse the pinned label tokens.
   const modal = themes(modalCss)
   const pairs: [string, string][] = [
     ['modal-fg', 'modal-surface'],
     ['modal-secondary-fg', 'modal-surface'],
+    ['var(--dsw-alias-label-primary)', 'modal-surface'],
   ]
 
-  it('keeps the provider row and the signed-in note at 4.5:1 in both themes', () => {
+  it('keeps the provider row, the flow and the signed-in note at 4.5:1 in both themes', () => {
     expect(below(light, modal.lightLocal, pairs)).toEqual([])
     expect(below(dark, modal.darkLocal, pairs)).toEqual([])
   })
@@ -241,6 +244,9 @@ describe('sign-in dialog colours', () => {
     expect(rule(signInCss, '.provider', 'color')).toBe('var(--modal-fg)')
     expect(rule(signInCss, '.provider', 'background')).toBe('transparent')
     expect(rule(signInCss, '.status', 'color')).toBe('var(--modal-secondary-fg)')
+    expect(rule(signInCss, '.code', 'color')).toBe('var(--modal-fg)')
+    expect(rule(signInCss, '.link', 'color')).toBe('var(--modal-fg)')
+    expect(rule(signInCss, '.host', 'color')).toBe('var(--modal-secondary-fg)')
     // No ink of its own: a local colour here would escape the modal's pins.
     expect(vars(signInCss, 'light').size).toBe(0)
     expect(rgbOf(modal.lightLocal.get('modal-surface') ?? '', light)).toEqual([255, 255, 255])
