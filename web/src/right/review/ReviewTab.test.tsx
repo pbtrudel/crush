@@ -26,7 +26,18 @@ const unified = [
 ].join('\n')
 
 function diffOf(path: string, overrides: Partial<FileDiff> = {}): FileDiff {
-  return { path, from: 0, to: 1, old: '', new: '', unified, language: 'go', truncated: false, ...overrides }
+  return {
+    path,
+    from: 0,
+    to: 1,
+    old: '',
+    new: '',
+    unified,
+    language: 'go',
+    truncated: false,
+    unified_cut: false,
+    ...overrides,
+  }
 }
 
 // cutHunks is two hunks whose text was cut inside the second, the way the
@@ -41,6 +52,17 @@ const cutHunks = [
   '@@ -10,2 +10,2 @@',
   ' ten',
   '-func Before() {}',
+  '',
+].join('\n')
+
+// created is a created file's diff cut inside its only hunk: the header
+// declares 100 rows and 50 arrived, the way the gateway's 1 MiB cut leaves a
+// 14,000-line file.
+const created = [
+  '--- a/gen/big.txt',
+  '+++ b/gen/big.txt',
+  '@@ -0,0 +1,100 @@',
+  ...Array.from({ length: 50 }, (_, index) => `+line ${index}`),
   '',
 ].join('\n')
 
@@ -241,7 +263,7 @@ describe('ReviewTab', () => {
   // last hunk half there. jsdiff refuses the whole text then, and the tab
   // drew "No changes" for a diff it had most of: the complete hunks are
   // drawn, and the note says the rest was cut.
-  it('draws the hunks that arrived of a diff the gateway cut, and says it is cut', async () => {
+  it('draws every hunk that arrived of a diff the gateway cut, and says it is cut', async () => {
     const fileDiff = vi.fn(async (_sessionId: string, path: string) =>
       diffOf(path, { truncated: true, unified: cutHunks }),
     )
@@ -249,7 +271,7 @@ describe('ReviewTab', () => {
     expect(await screen.findByText('The diff is cut at 1 MiB.')).toBeInTheDocument()
     const region = screen.getByRole('group', { name: 'Diff' })
     expect(region.querySelector('[data-kind="add"]')).toHaveTextContent('func Parse() error { return nil }')
-    expect(container.textContent, 'the half hunk is not drawn').not.toContain('func Before() {}')
+    expect(container.textContent, 'the half hunk keeps the rows that arrived').toContain('func Before() {}')
     expect(screen.queryByText('No changes')).toBeNull()
   })
 
@@ -264,15 +286,32 @@ describe('ReviewTab', () => {
     expect(screen.queryByText('The diff is cut at 1 MiB.')).toBeNull()
   })
 
-  it('says a cut diff arrived with no complete hunk, and draws no "No changes"', async () => {
-    const half = cutHunks.slice(cutHunks.indexOf('@@ -10'))
+  // One hunk is all a created file has: the rows that arrived are drawn
+  // under a header counting them, with the note beside them (no "No
+  // changes" over a diff the gateway holds most of).
+  it('draws the rows of a cut single-hunk diff, and says it is cut', async () => {
     const fileDiff = vi.fn(async (_sessionId: string, path: string) =>
-      diffOf(path, { truncated: true, unified: half }),
+      diffOf(path, { truncated: true, unified: created }),
+    )
+    const { container } = renderReview('', { fileDiff })
+    expect(await screen.findByText('The diff is cut at 1 MiB.')).toBeInTheDocument()
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-kind="add"]')).toHaveLength(50))
+    // jsdiff numbers a hunk that holds no old lines from 1.
+    expect(screen.getByText('@@ -1,0 +1,50 @@')).toBeInTheDocument()
+    expect(screen.queryByText('No changes')).toBeNull()
+  })
+
+  // Ruling R23: the gateway marks a cut unified text on the wire, so a cut
+  // that landed between hunks takes the note too (the parse drops nothing
+  // then).
+  it('takes the cut note from the gateway flag when the cut landed between hunks', async () => {
+    const fileDiff = vi.fn(async (_sessionId: string, path: string) =>
+      diffOf(path, { truncated: true, unified_cut: true }),
     )
     renderReview('', { fileDiff })
-    expect(await screen.findByText('The diff is cut at 1 MiB.')).toBeInTheDocument()
-    expect(screen.queryByText('No changes')).toBeNull()
-    expect(screen.queryByRole('group', { name: 'Diff' })).toBeNull()
+    expect(await screen.findByRole('group', { name: 'Diff' })).toBeInTheDocument()
+    expect(screen.getByText('func Parse() error { return nil }')).toBeInTheDocument()
+    expect(screen.getByText('The diff is cut at 1 MiB.')).toBeInTheDocument()
   })
 
   it('caps a huge diff and says where it stops', async () => {
@@ -520,6 +559,23 @@ describe('ReviewTab', () => {
     })
     await vi.waitFor(() => expect(screen.queryByText('The changed files could not be listed.')).toBeNull())
     expect(screen.getByRole('combobox', { name: 'Changed file' })).toBeInTheDocument()
+  })
+
+  // Only a read the person started marks the Refresh control: a session
+  // event's re-read is the session's, and the control keeps its name.
+  it('leaves the Refresh control alone when a session event re-reads the list', async () => {
+    const second = deferredList()
+    const sessionFiles = vi.fn().mockResolvedValueOnce(summaries).mockImplementationOnce(() => second.promise)
+    const { services } = renderReview('', { sessionFiles })
+    await screen.findByRole('button', { name: 'Refresh the changed files' })
+    filesChanged(services)
+    await vi.waitFor(() => expect(sessionFiles).toHaveBeenCalledTimes(2))
+    const idle = screen.getByRole('button', { name: 'Refresh the changed files' })
+    expect(idle).not.toHaveAttribute('aria-busy')
+    await act(async () => {
+      second.resolve(summaries)
+    })
+    expect(screen.getByRole('button', { name: 'Refresh the changed files' })).not.toHaveAttribute('aria-busy')
   })
 
   // A re-read says so on the control that started it, which is where the

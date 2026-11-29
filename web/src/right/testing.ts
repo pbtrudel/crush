@@ -63,6 +63,7 @@ export function fakeRightApi(overrides: Partial<RightApi> = {}): RightApi {
       unified: '',
       language: 'text',
       truncated: false,
+      unified_cut: false,
     })),
     ...overrides,
   }

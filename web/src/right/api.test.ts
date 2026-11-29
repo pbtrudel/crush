@@ -47,12 +47,16 @@ describe('createRightApi', () => {
   it('reads the review list and one diff', async () => {
     const summary = { path: '/repo/a.go', versions: 2, additions: 1, removals: 0, updated_at: 5 }
     const diff = { path: '/repo/a.go', from: 0, to: 1, old: 'a\n', new: 'a\nb\n', unified: '+b', language: 'go', truncated: false }
+    const cutDiff = { ...diff, path: '/repo/b.go', truncated: true, unified_cut: true }
     const { api } = fake({
       '/api/sessions/s%201/files': [summary],
       '/api/sessions/s%201/files/diff?path=%2Frepo%2Fa.go': diff,
+      '/api/sessions/s%201/files/diff?path=%2Frepo%2Fb.go': cutDiff,
     })
     expect(await api.sessionFiles('s 1')).toEqual([summary])
-    expect(await api.fileDiff('s 1', '/repo/a.go')).toEqual(diff)
+    // An answer from before the flag existed reads as a whole unified text.
+    expect(await api.fileDiff('s 1', '/repo/a.go')).toEqual({ ...diff, unified_cut: false })
+    expect(await api.fileDiff('s 1', '/repo/b.go')).toEqual(cutDiff)
   })
 
   it('reads text and images by the type the gateway set', async () => {

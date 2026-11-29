@@ -2,14 +2,16 @@
 // cut lands on a line break, so the last hunk can arrive with fewer rows
 // than its header declares; jsdiff refuses the whole text then, and a tab
 // that called it would draw "No changes" over a diff it holds most of. The
-// complete hunks are parsed instead, and the caller is told one was
-// dropped.
+// short last hunk is kept with its header rewritten to the rows that
+// arrived, so a reader sees every row the gateway sent; a hunk holding a
+// row the format does not allow is dropped. Either way the caller is told
+// the text was cut.
 import { diffFromPatch, type DiffLine } from '../../tools/diff'
 
 export interface CutDiff {
   lines: DiffLine[]
-  // cut reports that a hunk arrived short of its own counts and was
-  // dropped: the text the gateway sent is missing its tail.
+  // cut reports that a hunk was short of its own counts, or held a row the
+  // format does not allow: the text the gateway sent is missing its tail.
   cut: boolean
 }
 
@@ -18,15 +20,15 @@ export interface CutDiff {
 // format's default.
 const hunkHeader = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 
-// complete reports a hunk whose rows hold exactly the lines its header
-// declares, read the way the format counts them.
-function complete(header: string, rows: readonly string[]): boolean {
-  const match = hunkHeader.exec(header)
-  if (match === null) {
-    return false
-  }
-  const wantOld = match[2] === undefined ? 1 : Number(match[2])
-  const wantNew = match[4] === undefined ? 1 : Number(match[4])
+interface Counts {
+  old: number
+  added: number
+  valid: boolean
+}
+
+// counted reads how many old and new lines a hunk's rows hold, and whether
+// every row is one the format allows.
+function counted(rows: readonly string[]): Counts {
   let old = 0
   let added = 0
   for (const row of rows) {
@@ -36,7 +38,7 @@ function complete(header: string, rows: readonly string[]): boolean {
       continue
     }
     if (mark !== ' ' && mark !== '-' && mark !== '+') {
-      return false
+      return { old, added, valid: false }
     }
     if (mark !== '+') {
       old += 1
@@ -45,7 +47,27 @@ function complete(header: string, rows: readonly string[]): boolean {
       added += 1
     }
   }
-  return old === wantOld && added === wantNew
+  return { old, added, valid: true }
+}
+
+interface Head {
+  oldStart: number
+  oldCount: number
+  newStart: number
+  newCount: number
+}
+
+function head(header: string): Head | null {
+  const match = hunkHeader.exec(header)
+  if (match === null) {
+    return null
+  }
+  return {
+    oldStart: Number(match[1]),
+    oldCount: match[2] === undefined ? 1 : Number(match[2]),
+    newStart: Number(match[3]),
+    newCount: match[4] === undefined ? 1 : Number(match[4]),
+  }
 }
 
 export function diffFromCutPatch(unified: string): CutDiff {
@@ -71,11 +93,24 @@ export function diffFromCutPatch(unified: string): CutDiff {
   const kept: string[][] = []
   let cut = false
   for (const hunk of hunks) {
-    if (!complete(hunk[0], hunk.slice(1))) {
+    const counts = counted(hunk.slice(1))
+    const declared = head(hunk[0])
+    if (!counts.valid || declared === null) {
+      // A row the format does not allow, or a header that is not one:
+      // this hunk and everything after it cannot be trusted.
       cut = true
       break
     }
-    kept.push(hunk)
+    if (counts.old === declared.oldCount && counts.added === declared.newCount) {
+      kept.push(hunk)
+      continue
+    }
+    // The cut landed inside this hunk: its header is rewritten to the rows
+    // that arrived, so the part is drawn instead of the whole text being
+    // refused. Nothing follows a cut hunk.
+    kept.push([`@@ -${declared.oldStart},${counts.old} +${declared.newStart},${counts.added} @@`, ...hunk.slice(1)])
+    cut = true
+    break
   }
   return { lines: diffFromPatch([...header, ...kept.flat()].join('\n')), cut }
 }

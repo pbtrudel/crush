@@ -361,6 +361,34 @@ func TestFileDiffTruncatesLargePair(t *testing.T) {
 	require.Contains(t, d.Unified, "+one more line")
 	require.LessOrEqual(t, len(d.Unified), maxDiffBytes)
 	require.Equal(t, "text", d.Language)
+	require.False(t, d.UnifiedCut, "the unified text arrived whole")
+}
+
+// TestFileDiffMarksACutUnified pins the flag a reader needs when the cut
+// landed between hunks: a pair whose diff is itself over the cap loses the
+// tail of its unified text, and only the gateway knows it did.
+func TestFileDiffMarksACutUnified(t *testing.T) {
+	t.Parallel()
+	g, fake := startTest(t)
+	fake.AddHistory(history.File{
+		ID: "cut-0", SessionID: "s1", Path: "/repo/rewritten.txt", Version: 0, CreatedAt: 1, UpdatedAt: 1,
+		Content: lines("o", 600),
+	})
+	fake.AddHistory(history.File{
+		ID: "cut-1", SessionID: "s1", Path: "/repo/rewritten.txt", Version: 1, CreatedAt: 2, UpdatedAt: 2,
+		Content: lines("p", 600),
+	})
+	rsp, body := doJSON(t, authedClient(t, g), http.MethodGet, diffURL(g, "s1", "/repo/rewritten.txt", ""), "")
+	rsp.Body.Close()
+	require.Equal(t, http.StatusOK, rsp.StatusCode, string(body))
+	var d FileDiff
+	require.NoError(t, json.Unmarshal(body, &d))
+	require.True(t, d.Truncated)
+	require.True(t, d.UnifiedCut, "the unified text lost its tail")
+	require.NotEmpty(t, d.Unified)
+	require.LessOrEqual(t, len(d.Unified), maxDiffBytes)
+	require.Empty(t, d.Old)
+	require.Empty(t, d.New)
 }
 
 // TestBuildDiffKeepsUnifiedForLargePair is the unit-level twin: the old and
@@ -378,7 +406,27 @@ func TestBuildDiffKeepsUnifiedForLargePair(t *testing.T) {
 	require.Empty(t, d.Old)
 	require.Empty(t, d.New)
 	require.Contains(t, d.Unified, "+one more line")
+	require.False(t, d.UnifiedCut, "a one-line edit's unified text is far under the cap")
 	require.Equal(t, "text", d.Language)
+}
+
+// TestBuildDiffCutsACreatedFilesOneHunk is the reviewer's repro: a created
+// file of 14,000 rows is one hunk, and its unified text is longer than the
+// answer cap, so the cut lands inside that hunk. The flag says so even
+// though the text holds no hunk boundary to see it at.
+func TestBuildDiffCutsACreatedFilesOneHunk(t *testing.T) {
+	t.Parallel()
+	// 80 bytes a row: the side is far under the per-side limit, the unified
+	// text is over the answer cap.
+	big := strings.Repeat(strings.Repeat("g", 79)+"\n", 14_000)
+	d := buildDiff("/repo/gen/big.txt", history.File{Version: 0}, history.File{Version: 1, Content: big}, 0, 1)
+	require.True(t, d.Truncated)
+	require.True(t, d.UnifiedCut, "the one hunk lost its tail")
+	require.LessOrEqual(t, len(d.Unified), maxDiffBytes)
+	require.Contains(t, d.Unified, "@@ -0,0 +1,14000 @@")
+	// Fewer rows arrived than the header declares, which is what the
+	// review tab's header rewrite counts.
+	require.Less(t, strings.Count(d.Unified, "\n+g"), 14_000)
 }
 
 // TestBuildDiffRefusesAHugeSide pins the only answer with no unified text:

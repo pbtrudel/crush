@@ -76,9 +76,10 @@ export default function ReviewTab({ tab, sessionId, services, open, retarget }: 
   const workingDir = useStore(services.store, (state) => state.bootstrap?.working_dir ?? '')
   const [attempt, setAttempt] = useState(0)
   const [list, setList] = useState<ListState>({ state: 'loading' })
-  // reading says a list read is in flight, so the Refresh control can say
-  // so while it holds the focus.
-  const [reading, setReading] = useState(true)
+  // manual names the read the person asked for: its attempt and the
+  // revision it was asked under. Only that read marks the Refresh control,
+  // and a newer attempt or a session event takes the mark away.
+  const [manual, setManual] = useState<{ attempt: number; revision: number } | null>(null)
   const [diff, setDiff] = useState<DiffState>({ state: 'loading' })
   const [wrap, setWrap] = useState(false)
   const frame = useRef<HTMLDivElement>(null)
@@ -94,12 +95,11 @@ export default function ReviewTab({ tab, sessionId, services, open, retarget }: 
   // the read failed: a failed refresh never takes away what is listed.
   useEffect(() => {
     const controller = new AbortController()
-    setReading(true)
     services.api.sessionFiles(sessionId, controller.signal).then(
       (files) => {
         if (!controller.signal.aborted) {
           setList({ state: 'ready', files, error: null })
-          setReading(false)
+          setManual(null)
         }
       },
       (cause: unknown) => {
@@ -108,7 +108,7 @@ export default function ReviewTab({ tab, sessionId, services, open, retarget }: 
           setList((current) =>
             current.state === 'ready' ? { ...current, error: message } : { state: 'error', message },
           )
-          setReading(false)
+          setManual(null)
         }
       },
     )
@@ -200,11 +200,16 @@ export default function ReviewTab({ tab, sessionId, services, open, retarget }: 
   }, [shownDiff])
   const lines = parsed.lines
   const shown = lines.length > maxReviewLines ? lines.slice(0, maxReviewLines) : lines
-  const again = () => setAttempt((count) => count + 1)
-  // Only a re-read says so on the Refresh control: the first read has its
-  // own loading line, and a control that names itself "Refreshing" before
-  // anything is on screen would say nothing a person can act on.
-  const refreshing = reading && list.state !== 'loading'
+  // again asks for a read the person started: it names that read, so the
+  // Refresh control says it is working only for a read someone asked for.
+  const again = () => {
+    const next = attempt + 1
+    setManual({ attempt: next, revision })
+    setAttempt(next)
+  }
+  // A session event's re-read is the session's, not the person's: it leaves
+  // the control's name and aria-busy alone.
+  const refreshing = manual !== null && manual.attempt === attempt && manual.revision === revision
   const refreshLabel = refreshing ? 'Refreshing the changed files' : 'Refresh the changed files'
   const relative = selected === undefined ? null : workspaceRelative(selected.path, workingDir)
   // A name the gateway refuses is listed but opens nothing (Ruling R13),
@@ -327,7 +332,9 @@ export default function ReviewTab({ tab, sessionId, services, open, retarget }: 
           <p className={styles.status}>This file is too large to diff.</p>
         ) : (
           <>
-            {parsed.cut ? <p className={styles.note}>The diff is cut at 1 MiB.</p> : null}
+            {parsed.cut || shownDiff.diff.unified_cut ? (
+              <p className={styles.note}>The diff is cut at 1 MiB.</p>
+            ) : null}
             {lines.length > maxReviewLines ? (
               <p className={styles.note}>
                 Showing the first {maxReviewLines.toLocaleString('en-US')} lines of the diff.

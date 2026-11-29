@@ -27,19 +27,34 @@ describe('diffFromCutPatch', () => {
 
   // The gateway cuts at the last line break, so the last hunk can arrive
   // with fewer rows than its header declares. jsdiff's parser refuses the
-  // whole text then; the complete hunks are what a reader can be shown.
-  it('keeps the complete hunks when the last one is half there', () => {
+  // whole text then; the hunk is kept with its header rewritten to the rows
+  // that arrived, so a reader sees everything the gateway sent.
+  it('keeps a short last hunk, counting only the rows that arrived', () => {
     const cutText = twoHunks.replace('+after()\n', '')
     const { lines, cut } = diffFromCutPatch(cutText)
     expect(cut).toBe(true)
-    expect(lines.map((line) => line.text)).toEqual(['@@ -1,2 +1,2 @@', 'package x', 'old()', 'new()'])
+    expect(lines.map((line) => line.text)).toEqual([
+      '@@ -1,2 +1,2 @@',
+      'package x',
+      'old()',
+      'new()',
+      '@@ -10,2 +10,1 @@',
+      'ten',
+      'before()',
+    ])
   })
 
-  it('answers nothing, and says it was cut, when no hunk is complete', () => {
-    const head = ['--- a/x.go', '+++ b/x.go', '@@ -1,2 +1,2 @@', ' package x', '-old()', ''].join('\n')
-    const { lines, cut } = diffFromCutPatch(head)
+  // A created file over 1 MiB is one hunk whose header declares more rows
+  // than arrived: dropping it drew a note over no rows at all.
+  it('keeps a single cut hunk, so a created file over 1 MiB shows its rows', () => {
+    const rows = Array.from({ length: 50 }, (_, index) => `+line ${index}`)
+    const created = ['--- a/gen/big.txt', '+++ b/gen/big.txt', '@@ -0,0 +1,100 @@', ...rows, ''].join('\n')
+    const { lines, cut } = diffFromCutPatch(created)
     expect(cut).toBe(true)
-    expect(lines).toEqual([])
+    // jsdiff numbers a hunk that holds no old lines from 1; the counts are
+    // the ones that arrived.
+    expect(lines[0].text).toBe('@@ -1,0 +1,50 @@')
+    expect(lines.filter((line) => line.kind === 'add')).toHaveLength(50)
   })
 
   // The counts are the format's own check: a row it does not allow makes

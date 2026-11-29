@@ -48,6 +48,11 @@ const fileDiffSchema = z
     unified: z.string(),
     language: z.string(),
     truncated: z.boolean(),
+    // unified_cut marks a unified text the gateway cut short. An answer
+    // from before the field existed is read as a whole text, which the
+    // review tab treats as "no note" unless the text itself is short of a
+    // hunk.
+    unified_cut: z.boolean().default(false),
   })
   .passthrough()
 export type FileDiff = z.infer<typeof fileDiffSchema>
