@@ -184,7 +184,9 @@ New:
 
 - `GET /api/bootstrap`: global state (session list with status, model,
   permission mode, input mode, LSP, MCP, team, version, branch, pending
-  interactions).
+  interactions, `plan_ready_session_id`). The model info carries
+  `can_reason`, `effort_levels`, `reasoning_effort` and `think` for the
+  picker.
 - `POST /api/sessions/{sid}/fork`.
 - `GET /api/sessions/search?q=`: title and content search with snippets,
   20 results.
@@ -194,6 +196,21 @@ New:
 - `GET /api/workspace/file?path=`: raw bytes for previews. The path is
   cleaned and must resolve (after symlinks) inside the working directory;
   otherwise 403.
+
+### Prompt endpoint
+
+`POST /api/sessions/{sid}/prompt` stays a multipart form with `prompt` and
+the repeatable `attachments` files, and gains the repeatable `mentions`
+field. A mention is a slash-separated path relative to the working
+directory, opened through the working-directory root after its symlinks are
+resolved; an absolute path, a `..` escape or a symlink that resolves
+outside is a 400 `bad_mention` for the whole prompt. At most 20 mentions go
+in one prompt (400 `too_many_mentions`), and a mentioned file over 5 MiB is
+skipped instead of refused, because the prompt still names it and the agent
+can read it in parts. Attachments and mentioned files together stay under
+the 32 MiB form cap (400 `mentions_too_large`). The 202 body is
+`{"accepted":true,"skipped":[{"path","reason"}]}`, with the path as the
+browser sent it.
 
 Removed:
 
@@ -242,20 +259,23 @@ fresh.
 - `conversation/`: header with title (inline rename) and More menu (Copy as
   Markdown, Export); chat view virtualized with `@tanstack/react-virtual`;
   turn rail; back-to-bottom. M2 ships the virtualized view and
-  back-to-bottom; the turn rail lands with M3.
+  back-to-bottom; the turn rail lands with M3. The reply status
+  (`ReplyStatus`) and end-of-turn rows (`EndOfTurn`) live here.
 - `chat/`: message bubbles with copy, markdown (micromark/mdast, Shiki,
-  KaTeX), reasoning previews, usage footer, context ring, retry row, error
-  rows, toasts. M2 ships everything up to the context ring; the retry row
-  and toasts land with M3, because the retry row needs the composer.
+  KaTeX), reasoning previews, usage footer, context ring, retry row and
+  error rows. M2 ships everything up to the context ring; the retry row
+  lands with M3, because it needs the composer. Toasts live in `app/`
+  (`Toaster`), not here, and the M1 Alert is removed.
 - `tools/`: tool-call trees with nested subcalls and one view per tool type;
   ANSI-aware terminal card; exit-code capsule; diff rendering.
 - `composer/`: Lexical editor; `/` and `@` menus with atomic chips;
   attachments with drag and drop; prompt history recall; queue display;
   Send/Stop; model and reasoning picker; permission picker; plan-mode chip;
   goal strip.
-- `interactions/`: approval card and question card replacing the composer
-  while active (Enter approves, Escape rejects); secure prompt and sign-in
-  dialogs.
+- `interactions/`: approval card and question card shown over the composer
+  while active (Enter approves, Escape rejects); the composer is hidden
+  with CSS, not unmounted, so its draft and attachments stay. Secure prompt
+  and sign-in dialogs.
 - `right/`: dock with at most two panes, layout saved per session. Tab kinds
   in this spec: guide (home), files, review/diff, document preview
   (Markdown, code via Shiki, images). The tab registry is open so the
@@ -265,6 +285,25 @@ fresh.
 - `settings/`: General (appearance, fonts), Models and Providers (sign-in
   entry), Systems (LSP/MCP), Config (reload, project init), shortcuts
   reference (`Mod+/`).
+
+### Composer
+
+- `/` opens the menu only at the start of the draft; an `@` mention opens
+  anywhere at the caret. The `!` shell prefix is deferred to M4 with the
+  interaction cards.
+- The permission picker never offers sysadmin. It shows the mode when the
+  terminal set it and can leave it.
+- Plan mode is the terminal's one global mode. "Keep planning" only hides
+  the plan card in this tab; the terminal's mode does not change.
+- M4's interaction cards hide the composer, not unmount it, so a draft and
+  its attachments stay while a card is open.
+- Lexical core and the plain-text binding load at first paint; the undo
+  history, the trigger detection and the trigger menu are lazy chunks, and
+  `web/scripts/budget.mjs` fails if their marker strings leave the lazy
+  chunks.
+- The client caps an attachment at 5 MiB per file, 31 MiB in total and 20
+  files per prompt, leaving room for the text under the gateway's 32 MiB
+  cap.
 
 ### Porting rule
 
@@ -279,6 +318,18 @@ and context.
 
 First-paint JavaScript stays under 600 KiB gzipped, enforced in CI. Shiki
 languages, KaTeX and Lexical plugins load lazily.
+
+### Known limitations (M3)
+
+- A prompt queued by the terminal reaches the tab only through the next
+  created message or the run end; no event announces the queue itself. The
+  queue clears as a whole, so a tab cannot drop one queued prompt.
+- Retry resends text only, not the attachments or the mentions of the
+  failed prompt. The turn rail covers the loaded messages only: a turn
+  whose messages are still on an unloaded page has no mark.
+- Drafts have no cross-tab sync; the last writer wins, and there is no
+  clear-drafts control until M6.
+- Chip kind names are not announced: a chip reads by its label only.
 
 ## Error handling
 
