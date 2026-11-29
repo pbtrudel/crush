@@ -17,6 +17,7 @@ import (
 
 	"charm.land/catwalk/v3/pkg/catwalk"
 	"github.com/charmbracelet/crush/internal/agent/tools/mcp"
+	"github.com/charmbracelet/crush/internal/automation"
 	"github.com/charmbracelet/crush/internal/commands"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/csync"
@@ -65,12 +66,16 @@ type Fake struct {
 	sessions    map[string]session.Session
 	messages    map[string][]message.Message
 	mode        permission.PermissionMode
+	planMode    bool
 	queued      map[string][]string
 	busy        map[string]bool
 	history     map[string][]history.File
 	diagnostics map[string]lsp.DiagnosticCounts
-	teamErr     error
-	seq         int
+	// automation is the per-session goal and loop state the composer
+	// automation answer reads, keyed by session ID.
+	automation map[string]*automation.State
+	teamErr    error
+	seq        int
 	// skillCatalog is the visible skill set; skillContent and
 	// skillDisabled back ReadSkill and the toggles. skillDiscovered is the
 	// rest of the discovered set, which only ListAllSkills reports.
@@ -143,6 +148,9 @@ type Fake struct {
 	// OnCancel, when set, runs after AgentCancel records its call, so a
 	// scripted run can stop the turn it is playing.
 	OnCancel func(sessionID string)
+	// OnClearQueue, when set, runs instead of AgentClearQueue's own
+	// delete, so a scripted run can clear under the mutex it drains with.
+	OnClearQueue func(sessionID string)
 	// EmitModeChanges makes PermissionSetMode publish the mode change the
 	// real permission service publishes. Off by default, so the tests that
 	// count events see none they did not ask for.
@@ -214,6 +222,7 @@ func NewFake() *Fake {
 		busy:          make(map[string]bool),
 		history:       make(map[string][]history.File),
 		diagnostics:   make(map[string]lsp.DiagnosticCounts),
+		automation:    make(map[string]*automation.State),
 		pinentryOpen:  make(map[string]bool),
 		sshOpen:       make(map[string]bool),
 		skillContent:  make(map[string]string),
@@ -1207,6 +1216,14 @@ func (f *Fake) SetSessionQueued(id string, prompts []string) {
 	f.queued[id] = append([]string(nil), prompts...)
 }
 
+// SetPlanMode records the terminal's input mode, so the composer's
+// automation answer can refuse /loop in plan mode as the TUI does.
+func (f *Fake) SetPlanMode(plan bool) {
+	f.mu.Lock()
+	f.planMode = plan
+	f.mu.Unlock()
+}
+
 func (f *Fake) ListMessages(ctx context.Context, id string) ([]message.Message, error) {
 	f.mu.Lock()
 	f.listMessagesCalls++
@@ -1440,10 +1457,14 @@ func (f *Fake) AgentQueuedPromptsList(id string) []string {
 }
 
 func (f *Fake) AgentClearQueue(id string) {
+	f.record("AgentClearQueue:" + id)
+	if f.OnClearQueue != nil {
+		f.OnClearQueue(id)
+		return
+	}
 	f.mu.Lock()
 	delete(f.queued, id)
 	f.mu.Unlock()
-	f.record("AgentClearQueue:" + id)
 }
 
 func (f *Fake) AgentSummarize(ctx context.Context, sessionID string) error {

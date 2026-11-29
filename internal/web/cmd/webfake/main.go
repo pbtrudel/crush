@@ -33,18 +33,6 @@ func main() {
 	defer cancelRun()
 	fake := webtest.NewFake()
 	fake.OnRun = webtest.Scripted(fake)
-	// The workspace root is the checkout, so a dev session browses the repo
-	// and @ completion sees real files. A screenshot run pins it instead:
-	// the HUD labels the tab with the basename of this path, so an unpinned
-	// root would make every baseline depend on the folder name.
-	if dir := os.Getenv("WEBFAKE_PROJECT_DIR"); dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			fmt.Fprintln(os.Stderr, "webfake: project dir:", err)
-		}
-		fake.WorkDir = dir
-	} else if wd, err := os.Getwd(); err == nil {
-		fake.WorkDir = wd
-	}
 	clock := time.Now()
 	// now pins the gateway's sign-in timestamps to the seeded clock, so a
 	// Playwright run sees a stable expires_at.
@@ -69,10 +57,46 @@ func main() {
 		fmt.Fprintln(os.Stderr, "webfake:", err)
 		os.Exit(1)
 	}
-	defer os.RemoveAll(teamDir)
+	tempProjectDir := ""
+	cleanup := func() {
+		os.RemoveAll(teamDir)
+		if tempProjectDir != "" {
+			os.RemoveAll(tempProjectDir)
+		}
+	}
+	defer cleanup()
+	// The workspace root is the checkout, so a dev session browses the repo
+	// and @ completion sees real files. The m3 scenario writes fixtures, so
+	// without WEBFAKE_PROJECT_DIR it gets a fresh temp dir nothing else
+	// uses. A screenshot run pins the dir instead: the HUD labels the tab
+	// with the basename of this path, so an unpinned root would make every
+	// baseline depend on the folder name.
+	scenario := os.Getenv("WEBFAKE_SCENARIO")
+	m3 := scenario == "m3"
+	m4b := scenario == "m4b"
+	m4 := scenario == "m4" || m4b
+	projectDir := os.Getenv("WEBFAKE_PROJECT_DIR")
+	if projectDir == "" && m3 {
+		dir, err := os.MkdirTemp("", "webfake-project-")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "webfake: project dir:", err)
+			cleanup()
+			os.Exit(1)
+		}
+		tempProjectDir = dir
+		projectDir = dir
+	}
+	if projectDir != "" {
+		if err := os.MkdirAll(projectDir, 0o755); err != nil {
+			fmt.Fprintln(os.Stderr, "webfake: project dir:", err)
+		}
+		fake.WorkDir = projectDir
+	} else if wd, err := os.Getwd(); err == nil {
+		fake.WorkDir = wd
+	}
 	if err := webtest.SeedHolodeck(fake, teamDir, clock); err != nil {
 		fmt.Fprintln(os.Stderr, "webfake:", err)
-		os.RemoveAll(teamDir)
+		cleanup()
 		os.Exit(1)
 	}
 	webtest.SeedToolCalls(fake, calls, clock)
@@ -119,10 +143,6 @@ func main() {
 	// surfaces on top of the same seeds. The default scenario stays exactly
 	// as it was.
 	planRequests := make(chan struct{}, 8)
-	scenario := os.Getenv("WEBFAKE_SCENARIO")
-	m3 := scenario == "m3"
-	m4b := scenario == "m4b"
-	m4 := scenario == "m4" || m4b
 	// signinDone releases a flow still waiting when the server shuts down.
 	signinDone := make(chan struct{})
 	defer close(signinDone)
@@ -134,7 +154,7 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "webfake:", err)
-		os.RemoveAll(teamDir)
+		cleanup()
 		os.Exit(1)
 	}
 	if m4 {
@@ -151,16 +171,16 @@ func main() {
 	if m3 {
 		if err := webtest.SeedM3(fake, clock); err != nil {
 			fmt.Fprintln(os.Stderr, "webfake:", err)
-			os.RemoveAll(teamDir)
+			cleanup()
 			os.Exit(1)
 		}
 		if err := webtest.SeedComposer(fake, clock); err != nil {
 			fmt.Fprintln(os.Stderr, "webfake:", err)
-			os.RemoveAll(teamDir)
+			cleanup()
 			os.Exit(1)
 		}
 		fake.OnRun = webtest.ComposerRun(fake, webtest.Scripted(fake))
-		opts.OnAutomation = webtest.ComposerAutomation
+		opts.OnAutomation = fake.ComposerAutomation
 	}
 	if m3 || m4 {
 		opts.LoadCommands = func(*config.Config) ([]commands.CustomCommand, error) {
@@ -171,7 +191,7 @@ func main() {
 	if m4 {
 		ms, ok := signinMS()
 		if !ok {
-			os.RemoveAll(teamDir)
+			cleanup()
 			os.Exit(1)
 		}
 		opts.SignInFlow = signInFlow(seams.SignInFlow, ms)
@@ -184,7 +204,7 @@ func main() {
 	g, err := web.Start(ctx, opts)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "webfake:", err)
-		os.RemoveAll(teamDir)
+		cleanup()
 		os.Exit(1)
 	}
 	if m1 {
@@ -222,6 +242,7 @@ func main() {
 	}
 	go func() {
 		for plan := range modeRequests {
+			fake.SetPlanMode(plan)
 			g.SetInputMode(plan)
 		}
 	}()
@@ -229,11 +250,17 @@ func main() {
 		go func() {
 			for range planRequests {
 				g.SetPlanReady("")
+				if m3 {
+					// Start coding leaves plan mode, as the TUI does.
+					fake.SetPlanMode(false)
+					g.SetInputMode(false)
+				}
 			}
 		}()
 	}
 	if m3 {
 		// The terminal reports a ready plan only in plan mode.
+		fake.SetPlanMode(true)
 		g.SetInputMode(true)
 		g.SetPlanReady(webtest.ComposerPlanSession)
 	}

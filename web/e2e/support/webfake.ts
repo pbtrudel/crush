@@ -88,12 +88,21 @@ function buildWebfake(): Promise<void> {
 async function startWebfake(options: StartOptions = {}): Promise<RunningWebfake> {
   await buildWebfake()
   const waits = options.pendingOnFile === true || options.streamOnFile === true
+  const projectDir = mkdtempSync(join(tmpdir(), 'crush-e2e-project-'))
   const pendingDir = waits ? mkdtempSync(join(tmpdir(), 'webfake-pending-')) : null
   const pendingFile = pendingDir === null ? null : join(pendingDir, 'open')
+  // Every fake gets its own project dir, so one scenario's fixtures cannot
+  // leak into another and a stopped fake leaves nothing behind.
+  const cleanupDirs = () => {
+    rmSync(projectDir, { recursive: true, force: true })
+    if (pendingDir !== null) {
+      rmSync(pendingDir, { recursive: true, force: true })
+    }
+  }
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     WEBFAKE_SCENARIO: options.scenario ?? 'm1',
-    WEBFAKE_PROJECT_DIR: join(tmpdir(), 'crush-e2e-project'),
+    WEBFAKE_PROJECT_DIR: projectDir,
   }
   if (pendingFile !== null) {
     if (options.streamOnFile) {
@@ -111,52 +120,55 @@ async function startWebfake(options: StartOptions = {}): Promise<RunningWebfake>
   // the server, and its text is not part of a test failure.
   child.stderr.resume()
 
-  const launchUrl = await new Promise<string>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL')
-      reject(new Error('webfake did not print a launch URL'))
-    }, startTimeoutMs)
-    let buffered = ''
-    child.stdout.on('data', (chunk: Buffer) => {
-      buffered += chunk.toString()
-      // A chunk can split the line, so it is only read once it has ended.
-      if (!buffered.includes('\n')) {
-        return
-      }
-      const line = buffered.split('\n')[0]?.trim()
-      if (line && line.startsWith('http://127.0.0.1:')) {
+  let launchUrl: string
+  try {
+    launchUrl = await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL')
+        reject(new Error('webfake did not print a launch URL'))
+      }, startTimeoutMs)
+      let buffered = ''
+      child.stdout.on('data', (chunk: Buffer) => {
+        buffered += chunk.toString()
+        // A chunk can split the line, so it is only read once it has ended.
+        if (!buffered.includes('\n')) {
+          return
+        }
+        const line = buffered.split('\n')[0]?.trim()
+        if (line && line.startsWith('http://127.0.0.1:')) {
+          clearTimeout(timer)
+          resolve(line)
+        }
+      })
+      child.on('error', (cause) => {
         clearTimeout(timer)
-        resolve(line)
-      }
+        reject(new Error(`webfake failed to start: ${cause.message}`))
+      })
+      child.on('exit', (code) => {
+        clearTimeout(timer)
+        reject(new Error(`webfake exited with ${code}`))
+      })
     })
-    child.on('error', (cause) => {
-      clearTimeout(timer)
-      reject(new Error(`webfake failed to start: ${cause.message}`))
-    })
-    child.on('exit', (code) => {
-      clearTimeout(timer)
-      reject(new Error(`webfake exited with ${code}`))
-    })
-  })
+  } catch (cause) {
+    cleanupDirs()
+    throw cause
+  }
 
   const stop = async () => {
-    if (pendingDir !== null) {
-      rmSync(pendingDir, { recursive: true, force: true })
-    }
-    if (child.exitCode !== null || child.signalCode !== null) {
-      return
-    }
-    await new Promise<void>((resolve) => {
-      // A server that ignores SIGTERM must not hold the run open forever.
-      const force = setTimeout(() => {
-        child.kill('SIGKILL')
-      }, 10_000)
-      child.once('exit', () => {
-        clearTimeout(force)
-        resolve()
+    if (child.exitCode === null && child.signalCode === null) {
+      await new Promise<void>((resolve) => {
+        // A server that ignores SIGTERM must not hold the run open forever.
+        const force = setTimeout(() => {
+          child.kill('SIGKILL')
+        }, 10_000)
+        child.once('exit', () => {
+          clearTimeout(force)
+          resolve()
+        })
+        child.kill('SIGTERM')
       })
-      child.kill('SIGTERM')
-    })
+    }
+    cleanupDirs()
   }
 
   return { app: { origin: launchUrl.split('/#t=')[0], launchUrl }, pendingFile, stop }

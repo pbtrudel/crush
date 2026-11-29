@@ -4,8 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/crush/internal/agent/notify"
 	"github.com/charmbracelet/crush/internal/message"
@@ -38,6 +41,26 @@ func TestSeedComposer(t *testing.T) {
 	notes, err := os.ReadFile(filepath.Join(f.WorkDir, "docs", "parser notes.md"))
 	require.NoError(t, err)
 	require.Contains(t, string(notes), "Parser notes")
+}
+
+// TestSeedComposerLeavesExistingFilesAlone pins the second guard: a file
+// already in the project directory is never overwritten, so pointing the
+// fake at a real checkout cannot clobber it.
+func TestSeedComposerLeavesExistingFilesAlone(t *testing.T) {
+	t.Parallel()
+	f := NewFake()
+	f.WorkDir = t.TempDir()
+	readme := filepath.Join(f.WorkDir, "README.md")
+	require.NoError(t, os.WriteFile(readme, []byte("ORIGINAL"), 0o644))
+	require.NoError(t, SeedComposer(f, time.Now()))
+
+	data, err := os.ReadFile(readme)
+	require.NoError(t, err)
+	require.Equal(t, "ORIGINAL", string(data))
+	// A fixture that does not exist yet still lands.
+	parser, err := os.ReadFile(filepath.Join(f.WorkDir, "internal", "parser", "parser.go"))
+	require.NoError(t, err)
+	require.Contains(t, string(parser), "package parser")
 }
 
 // recordingNext is a next run that records its prompts and returns.
@@ -130,6 +153,46 @@ func TestComposerRunFinishesItsTurn(t *testing.T) {
 	require.False(t, f.AgentIsSessionBusy("s1"))
 }
 
+// TestComposerRunStopsANormalTurnWithACanceledFinish pins the other stop
+// path: a Scripted turn waiting for a permission is canceled, and the
+// wrapper writes the canceled finish the agent would persist.
+func TestComposerRunStopsANormalTurnWithACanceledFinish(t *testing.T) {
+	t.Parallel()
+	f := NewFake()
+	events := f.SubscribeEvents(t.Context())
+	run := ComposerRun(f, Scripted(f))
+	done := make(chan error, 1)
+	go func() { done <- run(t.Context(), "s1", "ask for permission", nil) }()
+	waitForAssistantEvent(t, events)
+	f.AgentCancel("s1")
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the normal turn did not stop")
+	}
+	finish := requireLastFinish(t, f, "s1")
+	require.Equal(t, message.FinishReasonCanceled, finish.Reason)
+	require.Empty(t, f.AgentQueuedPromptsList("s1"))
+	require.False(t, f.AgentIsSessionBusy("s1"))
+}
+
+// waitForAssistantEvent waits until the scripted agent has streamed an
+// assistant update, so a stop lands mid-turn rather than before it starts.
+func waitForAssistantEvent(t *testing.T, events <-chan any) {
+	t.Helper()
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case ev := <-events:
+			if msg, ok := ev.(pubsub.Event[message.Message]); ok && msg.Payload.Role == message.Assistant {
+				return
+			}
+		case <-deadline:
+			t.Fatal("the scripted turn never streamed an assistant update")
+		}
+	}
+}
+
 // TestComposerRunStopsWhenTheContextEnds pins that a shutdown releases a
 // slow turn instead of leaving it to the five-second timer.
 func TestComposerRunStopsWhenTheContextEnds(t *testing.T) {
@@ -148,6 +211,51 @@ func TestComposerRunStopsWhenTheContextEnds(t *testing.T) {
 		t.Fatal("the canceled turn did not stop")
 	}
 	require.False(t, f.AgentIsSessionBusy("s1"))
+}
+
+// TestComposerRunClearQueueSharesTheRunMutex clears the queue while a
+// scripted run drains it; the run reads the empty queue and finishes.
+func TestComposerRunClearQueueSharesTheRunMutex(t *testing.T) {
+	t.Parallel()
+	f := NewFake()
+	started := make(chan struct{})
+	var once sync.Once
+	next := func(_ context.Context, _, _ string, _ []message.Attachment) error {
+		once.Do(func() { close(started) })
+		time.Sleep(5 * time.Millisecond)
+		return nil
+	}
+	run := ComposerRun(f, next)
+	f.SetSessionQueued("s1", []string{"second", "third"})
+	done := make(chan error, 1)
+	go func() { done <- run(t.Context(), "s1", "first", nil) }()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the run did not start")
+	}
+	f.AgentClearQueue("s1")
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("the run did not finish")
+	}
+	require.Empty(t, f.AgentQueuedPromptsList("s1"))
+	require.False(t, f.AgentIsSessionBusy("s1"))
+}
+
+// TestAgentClearQueueUsesTheHook pins that the scripted run owns the
+// clear when it installed its hook.
+func TestAgentClearQueueUsesTheHook(t *testing.T) {
+	t.Parallel()
+	f := NewFake()
+	f.SetSessionQueued("s1", []string{"later"})
+	var got string
+	f.OnClearQueue = func(sid string) { got = sid }
+	f.AgentClearQueue("s1")
+	require.Equal(t, "s1", got)
+	require.Equal(t, []string{"later"}, f.AgentQueuedPromptsList("s1"), "the hook owns the clear")
 }
 
 func TestSeedComposerPublishesModeChanges(t *testing.T) {
@@ -182,12 +290,103 @@ func TestFakePermissionSetModeIsQuietByDefault(t *testing.T) {
 	}
 }
 
-func TestComposerAutomation(t *testing.T) {
+// TestComposerAutomationGoal pins the TUI's goal wording and the
+// per-session state: another session has no goal of its own.
+func TestComposerAutomationGoal(t *testing.T) {
 	t.Parallel()
-	reply, err := ComposerAutomation(t.Context(), "s1", "goal", "ship the parser")
+	f := NewFake()
+	reply, err := f.ComposerAutomation(t.Context(), "s1", "goal", "ship the parser")
 	require.NoError(t, err)
 	require.Equal(t, "Goal set: ship the parser", reply)
-	reply, err = ComposerAutomation(t.Context(), "s1", "goal", "status")
+	reply, err = f.ComposerAutomation(t.Context(), "s1", "goal", "status")
 	require.NoError(t, err)
-	require.Equal(t, "Goal: ship the parser (in progress)", reply)
+	require.Regexp(t, `^Goal active · turn 0/100 · \d+s$`, reply)
+
+	// A padded status and an empty argument both ask for the status.
+	reply, err = f.ComposerAutomation(t.Context(), "s1", "goal", "  status  ")
+	require.NoError(t, err)
+	require.Regexp(t, `^Goal active · turn 0/100 · \d+s$`, reply)
+	reply, err = f.ComposerAutomation(t.Context(), "s1", "goal", "")
+	require.NoError(t, err)
+	require.Regexp(t, `^Goal active · turn 0/100 · \d+s$`, reply)
+
+	// The goal belongs to s1 only.
+	reply, err = f.ComposerAutomation(t.Context(), "s2", "goal", "status")
+	require.NoError(t, err)
+	require.Equal(t, "No goal set", reply)
+
+	// A budget flag is not part of the objective.
+	reply, err = f.ComposerAutomation(t.Context(), "s3", "goal", "polish the parser --max-turns 5")
+	require.NoError(t, err)
+	require.Equal(t, "Goal set: polish the parser", reply)
+	reply, err = f.ComposerAutomation(t.Context(), "s3", "goal", "status")
+	require.NoError(t, err)
+	require.Regexp(t, `^Goal active · turn 0/5 · \d+s$`, reply)
+
+	reply, err = f.ComposerAutomation(t.Context(), "s1", "goal", "clear")
+	require.NoError(t, err)
+	require.Equal(t, "Goal cleared", reply)
+	reply, err = f.ComposerAutomation(t.Context(), "s1", "goal", "clear")
+	require.NoError(t, err)
+	require.Equal(t, "No goal set", reply)
+}
+
+// TestComposerAutomationTruncatesTheGoal pins the 60-rune goal title the
+// TUI shows after "Goal set: ".
+func TestComposerAutomationTruncatesTheGoal(t *testing.T) {
+	t.Parallel()
+	f := NewFake()
+	objective := strings.Repeat("é", 70)
+	reply, err := f.ComposerAutomation(t.Context(), "s1", "goal", objective)
+	require.NoError(t, err)
+	title, ok := strings.CutPrefix(reply, "Goal set: ")
+	require.True(t, ok)
+	require.Equal(t, 60, utf8.RuneCountInString(title))
+	require.True(t, strings.HasSuffix(title, "…"), "got %q", title)
+}
+
+// TestComposerAutomationLoopRefusesInPlanMode pins the TUI's refusal, and
+// the start line's shape once plan mode is off.
+func TestComposerAutomationLoopRefusesInPlanMode(t *testing.T) {
+	t.Parallel()
+	f := NewFake()
+	f.SetPlanMode(true)
+	for _, args := range []string{"10m check the build", "status", "clear"} {
+		reply, err := f.ComposerAutomation(t.Context(), "s1", "loop", args)
+		require.NoError(t, err)
+		require.Equal(t, "Loops cannot start in plan mode; leave plan mode and run /loop again", reply)
+	}
+	f.SetPlanMode(false)
+	reply, err := f.ComposerAutomation(t.Context(), "s1", "loop", "10m check the build")
+	require.NoError(t, err)
+	require.Regexp(t, `^Loop started · [0-9a-f]{8} · every 10m$`, reply)
+	reply, err = f.ComposerAutomation(t.Context(), "s1", "loop", "check the build")
+	require.NoError(t, err)
+	require.Regexp(t, `^Loop started · [0-9a-f]{8} · self-paced$`, reply)
+}
+
+// TestComposerAutomationLoops pins status, the real start line and clear.
+func TestComposerAutomationLoops(t *testing.T) {
+	t.Parallel()
+	f := NewFake()
+	reply, err := f.ComposerAutomation(t.Context(), "s1", "loop", "status")
+	require.NoError(t, err)
+	require.Equal(t, "No loops scheduled", reply)
+	reply, err = f.ComposerAutomation(t.Context(), "s1", "loop", "  status  ")
+	require.NoError(t, err)
+	require.Equal(t, "No loops scheduled", reply)
+
+	reply, err = f.ComposerAutomation(t.Context(), "s1", "loop", "5m check the build")
+	require.NoError(t, err)
+	require.Regexp(t, `^Loop started · [0-9a-f]{8} · every 5m$`, reply)
+	reply, err = f.ComposerAutomation(t.Context(), "s1", "loop", "status")
+	require.NoError(t, err)
+	require.Regexp(t, `^Loops: [0-9a-f]{8} · every 5m · next in \d+s$`, reply)
+
+	reply, err = f.ComposerAutomation(t.Context(), "s1", "loop", "clear")
+	require.NoError(t, err)
+	require.Equal(t, "Loop stopped · 1 scheduled tasks cancelled", reply)
+	reply, err = f.ComposerAutomation(t.Context(), "s1", "loop", "status")
+	require.NoError(t, err)
+	require.Equal(t, "No loops scheduled", reply)
 }
