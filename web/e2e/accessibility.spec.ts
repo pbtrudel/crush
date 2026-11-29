@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
+import { writeFileSync } from 'node:fs'
 
 import { expect, test } from './support/webfake'
 
@@ -144,3 +145,166 @@ test('the model picker has no serious violations in the dark theme', async ({ pa
   expect(await seriousViolations(page)).toEqual([])
   expect(violations, 'the dark model picker broke the content security policy').toEqual([])
 })
+
+// The M4 surfaces are scanned in both themes with no rule exclusions. The
+// theme switches first wherever a modal stands: a modal makes the banner's
+// select inert, so it could not be reached afterwards.
+async function openM4Session(page: Page, title: string) {
+  await page.getByRole('navigation', { name: 'Sessions' }).getByText(title, { exact: true }).click()
+  await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
+}
+
+async function openM4SignIn(page: Page) {
+  await page.getByRole('button', { name: /^Model:/ }).click()
+  await page.getByRole('button', { name: 'Sign in to a provider…' }).click()
+  await expect(page.getByRole('dialog', { name: 'Sign in to a provider' })).toBeVisible()
+}
+
+// m4Scan checks the surface and the policy together: a serious rule
+// violation names its rule and target, and a refused style, eval or image
+// fails the test that caused it.
+async function m4Scan(page: Page, violations: string[], surface: string) {
+  expect(await seriousViolations(page)).toEqual([])
+  expect(violations, `the ${surface} broke the content security policy`).toEqual([])
+}
+
+// triggerPath is a per-test file the fake watches, so a scan can decide
+// when a one-shot event lands.
+function m4Trigger(name: string): string {
+  return test.info().outputPath(name)
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`the approval card with a long diff has no serious violations (${theme})`, async ({
+    page,
+    launchInteractions,
+  }) => {
+    const violations = await watchCsp(page)
+    const app = await launchInteractions()
+    await page.goto(app.launchUrl)
+    if (theme === 'dark') {
+      await darkTheme(page)
+    }
+    await openM4Session(page, 'Review an edit')
+    const card = page.getByRole('region', { name: 'Allow Edit to write?' })
+    await expect(card.locator('[data-kind="add"]').first()).toBeVisible()
+    // The diff is long enough to be a scroll area of its own: the scan has
+    // to cover the nested region, not only the card around it.
+    const diff = card.locator('pre')
+    await expect.poll(() => diff.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeGreaterThan(0)
+    await m4Scan(page, violations, `${theme} approval card`)
+  })
+
+  test(`the question card has no serious violations (${theme})`, async ({ page, launchInteractions }) => {
+    const violations = await watchCsp(page)
+    const app = await launchInteractions()
+    await page.goto(app.launchUrl)
+    if (theme === 'dark') {
+      await darkTheme(page)
+    }
+    await openM4Session(page, 'Answer questions')
+    await page.getByRole('checkbox', { name: 'lexer' }).check()
+    await m4Scan(page, violations, `${theme} question card`)
+  })
+
+  test(`the secure prompt has no serious violations (${theme})`, async ({ page, launchInteractions }) => {
+    const violations = await watchCsp(page)
+    const promptFile = m4Trigger('prompt-open')
+    const app = await launchInteractions({
+      env: { WEBFAKE_SECURE_PROMPT: 'pin', WEBFAKE_PROMPT_ON_FILE: promptFile },
+    })
+    await page.goto(app.launchUrl)
+    if (theme === 'dark') {
+      await darkTheme(page)
+    }
+    // The session proves the tab's stream is live before the file releases
+    // the prompt: the theme switches before a modal makes the banner inert.
+    await openM4Session(page, 'Compose a prompt')
+    writeFileSync(promptFile, 'open')
+    const dialog = page.getByRole('dialog', { name: 'Security key PIN' })
+    await expect(dialog).toBeVisible()
+    // The composer holds the focus on load, so the dialog takes it rather
+    // than the field it put under it (Ruling M4).
+    await expect(dialog).toBeFocused()
+    await m4Scan(page, violations, `${theme} secure prompt`)
+  })
+
+  test(`the sign-in dialog has no serious violations (${theme})`, async ({ page, launchInteractions }) => {
+    const violations = await watchCsp(page)
+    const app = await launchInteractions()
+    await page.goto(app.launchUrl)
+    if (theme === 'dark') {
+      await darkTheme(page)
+    }
+    await openM4Session(page, 'Compose a prompt')
+    await openM4SignIn(page)
+    await expect(page.getByRole('button', { name: /^Anthropic/ })).toBeVisible()
+    await m4Scan(page, violations, `${theme} sign-in list`)
+
+    await page.getByRole('button', { name: /^Anthropic/ }).click()
+    await expect(page.getByLabel('API key')).toBeFocused()
+    await expect(page.getByRole('dialog', { name: 'Sign in to Anthropic' })).toBeVisible()
+    await m4Scan(page, violations, `${theme} sign-in key form`)
+
+    await page.getByRole('button', { name: 'Back' }).click()
+    await expect(page.getByRole('button', { name: /^GitHub Copilot/ })).toBeVisible()
+    await page.getByRole('button', { name: /^GitHub Copilot/ }).click()
+    // The device code waits for the person: the flow stays on its waiting
+    // view, which is the one to scan.
+    await expect(page.getByText('WDJB-MJHT')).toBeVisible()
+    await m4Scan(page, violations, `${theme} sign-in OAuth view`)
+  })
+
+  test(`the AWS card has no serious violations (${theme})`, async ({ page, launchInteractions }) => {
+    const violations = await watchCsp(page)
+    const app = await launchInteractions({ env: { WEBFAKE_AWS_SSO: '1' } })
+    await page.goto(app.launchUrl)
+    const card = page.getByRole('region', { name: 'Refreshing AWS credentials' })
+    await expect(card.getByRole('link', { name: 'Open the AWS sign-in page' })).toBeVisible()
+    if (theme === 'dark') {
+      await darkTheme(page)
+    }
+    await m4Scan(page, violations, `${theme} AWS card`)
+  })
+
+  test(`the live shell card has no serious violations (${theme})`, async ({ page, launchInteractions }) => {
+    const violations = await watchCsp(page)
+    const app = await launchInteractions()
+    await page.goto(app.launchUrl)
+    await openM4Session(page, 'Compose a prompt')
+    if (theme === 'dark') {
+      await darkTheme(page)
+    }
+    await page.getByRole('textbox', { name: 'Message' }).click()
+    await page.keyboard.type('!slow loop')
+    await page.keyboard.press('Enter')
+    const live = page.getByRole('region', { name: 'Shell command' })
+    await expect(live).toContainText('tick')
+    // The followed output is a scroll area of its own once it fills: the
+    // scan runs on that state, not on the first line.
+    const output = live.locator('pre')
+    await expect.poll(() => output.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeGreaterThan(0)
+    await m4Scan(page, violations, `${theme} live shell card`)
+    await live.getByRole('button', { name: 'Stop the command' }).click()
+    await expect(live).toBeHidden()
+  })
+
+  test(`the re-auth toast has no serious violations (${theme})`, async ({ page, launchInteractions }) => {
+    const violations = await watchCsp(page)
+    const reauthFile = m4Trigger('reauth')
+    const app = await launchInteractions({ env: { WEBFAKE_REAUTH_ON_FILE: reauthFile } })
+    await page.goto(app.launchUrl)
+    if (theme === 'dark') {
+      await darkTheme(page)
+    }
+    // The session proves the tab's stream is live: a re-authentication
+    // notice is one frame, and a page still connecting would miss it.
+    await openM4Session(page, 'Compose a prompt')
+    writeFileSync(reauthFile, 'open')
+    // The provider's display name is the one the tab has read from the
+    // sign-in list; the toast is an error toast and stays for the scan.
+    await expect(page.getByRole('region', { name: 'Notifications' })).toContainText(/asked you to sign in again\./)
+    await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+    await m4Scan(page, violations, `${theme} re-auth toast`)
+  })
+}

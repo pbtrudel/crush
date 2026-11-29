@@ -22,9 +22,20 @@ export interface StreamWebfake extends Webfake {
   streamFile: string
 }
 
+// InteractionsWebfake is an m4 fake; pendingFile is the file that releases
+// the "Approve later" request, when the test asked for one.
+export interface InteractionsWebfake extends Webfake {
+  pendingFile: string | null
+}
+
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 const binary = join(tmpdir(), `webfake-e2e-${process.pid}`)
 const startTimeoutMs = 120_000
+
+export interface LaunchOptions {
+  env?: Record<string, string>
+  laterOnFile?: boolean
+}
 
 // A running fake is one process; stop terminates it and waits for the exit so
 // a later fake cannot find the old server still holding a port.
@@ -37,14 +48,20 @@ interface RunningWebfake {
 }
 
 interface StartOptions {
-  // scenario picks the seed; m1 is the default the shell specs use.
-  scenario?: 'm1' | 'm2' | 'm3'
+  // scenario picks the seed; m1 is the default the shell specs use, m4 the
+  // interactions scenario.
+  scenario?: 'm1' | 'm2' | 'm3' | 'm4'
   // pendingOnFile asks the fake to hold the M1 permission until the spec
   // writes the file, so the change never races a slow page load.
   pendingOnFile?: boolean
   // streamOnFile asks the M2 fake to start streaming its reply once the spec
   // writes the file.
   streamOnFile?: boolean
+  // env adds webfake variables, such as WEBFAKE_SECURE_PROMPT.
+  env?: Record<string, string>
+  // laterOnFile holds the m4 "Approve later" request until the spec writes
+  // the file.
+  laterOnFile?: boolean
 }
 
 // buildWebfake compiles the fake gateway once per test process. It has to be a
@@ -87,7 +104,7 @@ function buildWebfake(): Promise<void> {
 // error.
 async function startWebfake(options: StartOptions = {}): Promise<RunningWebfake> {
   await buildWebfake()
-  const waits = options.pendingOnFile === true || options.streamOnFile === true
+  const waits = options.pendingOnFile === true || options.streamOnFile === true || options.laterOnFile === true
   const projectDir = mkdtempSync(join(tmpdir(), 'crush-e2e-project-'))
   const pendingDir = waits ? mkdtempSync(join(tmpdir(), 'webfake-pending-')) : null
   const pendingFile = pendingDir === null ? null : join(pendingDir, 'open')
@@ -103,9 +120,12 @@ async function startWebfake(options: StartOptions = {}): Promise<RunningWebfake>
     ...process.env,
     WEBFAKE_SCENARIO: options.scenario ?? 'm1',
     WEBFAKE_PROJECT_DIR: projectDir,
+    ...(options.env ?? {}),
   }
   if (pendingFile !== null) {
-    if (options.streamOnFile) {
+    if (options.laterOnFile) {
+      env.WEBFAKE_M4_PERMISSION_ON_FILE = pendingFile
+    } else if (options.streamOnFile) {
       env.WEBFAKE_M2_STREAM_ON_FILE = pendingFile
     } else {
       env.WEBFAKE_M1_PENDING_ON_FILE = pendingFile
@@ -181,7 +201,12 @@ process.once('exit', () => {
 })
 
 export const test = base.extend<
-  { freshApp: PendingWebfake; streamApp: StreamWebfake; composerApp: Webfake },
+  {
+    freshApp: PendingWebfake
+    streamApp: StreamWebfake
+    composerApp: Webfake
+    launchInteractions: (options?: LaunchOptions) => Promise<InteractionsWebfake>
+  },
   { app: Webfake; chatApp: Webfake }
 >({
   // app is the worker's gateway, shared by every spec that just needs a seeded
@@ -227,6 +252,19 @@ export const test = base.extend<
     const running = await startWebfake({ scenario: 'm3' })
     await use(running.app)
     await running.stop()
+  },
+  // launchInteractions starts m4 gateways for one test: a secure prompt, a
+  // sign-in or an answer changes what waits, so no two tests share one.
+  launchInteractions: async ({}, use) => {
+    const running: RunningWebfake[] = []
+    await use(async (options: LaunchOptions = {}) => {
+      const fake = await startWebfake({ scenario: 'm4', env: options.env, laterOnFile: options.laterOnFile })
+      running.push(fake)
+      return { ...fake.app, pendingFile: fake.pendingFile }
+    })
+    for (const fake of running) {
+      await fake.stop()
+    }
   },
   // freshApp is a gateway started for one test, for a spec that has to see a
   // change happen on a page that is already open. Its M1 permission waits for
