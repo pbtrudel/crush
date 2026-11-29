@@ -3,9 +3,9 @@
 // than its header declares; jsdiff refuses the whole text then, and a tab
 // that called it would draw "No changes" over a diff it holds most of. The
 // short last hunk is kept with its header rewritten to the rows that
-// arrived, so a reader sees every row the gateway sent; a hunk holding a
-// row the format does not allow is dropped. Either way the caller is told
-// the text was cut.
+// arrived, so a reader sees every row the gateway sent; a last hunk the cut
+// left with no rows at all, and a hunk holding a row the format does not
+// allow, are dropped. Either way the caller is told the text was cut.
 import { diffFromPatch, type DiffLine } from '../../tools/diff'
 
 export interface CutDiff {
@@ -104,6 +104,14 @@ export function diffFromCutPatch(unified: string): CutDiff {
     if (counts.old === declared.oldCount && counts.added === declared.newCount) {
       kept.push(hunk)
       continue
+    }
+    // The cut landed right after this hunk's header, so none of its rows
+    // arrived: a header rewritten to zero counts is a hunk jsdiff refuses,
+    // and an empty one draws nothing. The hunk is dropped, and nothing
+    // follows a cut.
+    if (counts.old === 0 && counts.added === 0) {
+      cut = true
+      break
     }
     // The cut landed inside this hunk: its header is rewritten to the rows
     // that arrived, so the part is drawn instead of the whole text being

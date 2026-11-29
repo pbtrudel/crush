@@ -57,6 +57,22 @@ describe('diffFromCutPatch', () => {
     expect(lines.filter((line) => line.kind === 'add')).toHaveLength(50)
   })
 
+  // The cut can land right after a hunk's header, so the last hunk arrives
+  // with no rows at all. A header rewritten to zero counts is a hunk jsdiff
+  // refuses, and an empty one draws nothing under a note: the hunk is
+  // dropped instead, and the text is still named cut (Task 12 carry).
+  it('drops a last hunk that arrived with no rows', () => {
+    const boundary = `${twoHunks.slice(0, twoHunks.indexOf('@@ -10'))}@@ -10,2 +10,2 @@\n`
+    const { lines, cut } = diffFromCutPatch(boundary)
+    expect(cut).toBe(true)
+    expect(lines.map((line) => line.text)).toEqual([
+      '@@ -1,2 +1,2 @@',
+      'package x',
+      'old()',
+      'new()',
+    ])
+  })
+
   // The counts are the format's own check: a row it does not allow makes
   // the hunk incomplete, so the tab never shows a row it cannot trust.
   it('drops a hunk holding a row the format does not allow', () => {
