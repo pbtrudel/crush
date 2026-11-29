@@ -12,6 +12,7 @@ import {
 import type { ModelInfo } from '../api/wire'
 import { errorText, useToasts } from '../app/toasts'
 import type { ComposerApi, ModelChoice } from './api'
+import { isComposingKey } from './editor/keymap'
 import styles from './Picker.module.css'
 import { usePending } from './usePending'
 
@@ -59,7 +60,7 @@ export function usePopover(): {
       }
       // An Escape that closes an IME composition, or that a control inside
       // the panel already took, is not the popover's.
-      if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) {
+      if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event.nativeEvent)) {
         return
       }
       event.preventDefault()
@@ -74,7 +75,7 @@ export function usePopover(): {
     const onKey = (event: KeyboardEvent) => {
       // An Escape that closes an IME composition, or that a control inside
       // the panel already took, is not the popover's.
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) {
+      if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event)) {
         return
       }
       event.preventDefault()

@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -19,12 +20,12 @@ import type { SessionStatus } from '../api/wire'
 import { useToasts } from '../app/toasts'
 import Attachments from './Attachments'
 import { addFiles, namesOnly, refusalText, type PendingFile } from './attachments'
-import { draftText, emptyDraft, isDraftEmpty, leadingCommand, type Draft } from './draft'
+import { draftText, emptyDraft, isDraftEmpty, leadingCommand, remainderAfter, type Draft } from './draft'
 import { loadDraft, saveDraft } from './drafts'
 import { ContentEditable } from './editor/ContentEditable'
 import editorStyles from './editor/Editor.module.css'
 import { readDraft } from './editor/editor'
-import { registerSubmitKeys } from './editor/keymap'
+import { isComposingKey, registerSubmitKeys } from './editor/keymap'
 import { registerRecallKeys } from './editor/recallKeys'
 import QueueStrip from './QueueStrip'
 import { createRecall } from './recall'
@@ -84,8 +85,8 @@ export interface ComposerProps {
   // committed beside the selection: the container sets a ref before the
   // store's sync-lane selection commits, and this answer is already true.
   wasOpenedByMe?(id: string): boolean
-  // toolbar holds the pickers (Tasks 14 to 16); above holds the cards
-  // that sit over the editor (Tasks 11, 12 and 16).
+  // toolbar holds the pickers; above holds the cards that sit over the
+  // editor.
   toolbar?: ReactNode
   above?: ReactNode
   // onEscape closes a card above the editor. It is called only for a key
@@ -225,6 +226,38 @@ export default function Composer({
       writeFiles([])
     }
   }, [sessionId, writeFiles])
+
+  // carryInto moves the text typed during a first send into the session
+  // that send created, the way the rail carries its files. Only the part
+  // after the submitted draft goes, so a sent prompt never reappears, and
+  // ~new is left empty.
+  const carryInto = useCallback(
+    (id: string, remainder: Draft) => {
+      saveDraft(storage, null, emptyDraft)
+      if (isDraftEmpty(remainder)) {
+        return
+      }
+      saveDraft(storage, id, remainder)
+      replace(remainder)
+    },
+    [replace, storage],
+  )
+  // carryPending holds a first send's remainder while the switch to the
+  // session it created has not rendered. The remainder is read from the
+  // ~new editor at success, before the switch flushes or forgets it. This
+  // layout effect runs after the editor's own and moves it into the new
+  // session.
+  const carryPending = useRef<Draft | null>(null)
+  useLayoutEffect(() => {
+    if (carryPending.current === null || sessionId === null) {
+      return
+    }
+    const remainder = carryPending.current
+    carryPending.current = null
+    if (wasOpenedByMeNow.current?.(sessionId) === true) {
+      carryInto(sessionId, remainder)
+    }
+  }, [carryInto, sessionId])
 
   // A paste that carries only files attaches them. A clipboard that carries
   // text beside the file (a copied image often comes with a URL or some alt
@@ -486,6 +519,22 @@ export default function Composer({
           const sentIds = new Set(sentFiles.map((entry) => entry.id))
           writeFiles(filesRef.current.filter((entry) => !sentIds.has(entry.id)))
         }
+        // A first send that created its session carries the text typed
+        // during it, like the files above: only the part after the
+        // submitted draft goes to the session, and ~new is left empty.
+        if (mounted.current && target === null) {
+          const opened = currentSession.current
+          const remainder = home
+            ? remainderAfter(readDraft(editor), submitted)
+            : remainderAfter(loadDraft(storage, null), submitted)
+          if (opened !== null && wasOpenedByMeNow.current?.(opened) === true) {
+            carryInto(opened, remainder)
+          } else if (home) {
+            // The selection has not rendered yet; the layout effect above
+            // moves the remainder once the switch has happened.
+            carryPending.current = remainder
+          }
+        }
         if (mounted.current && home) {
           // Clear only what the send delivered: text typed while it was in
           // flight stays where it is.
@@ -589,7 +638,7 @@ export default function Composer({
   // trigger menu that already used the key calls preventDefault, and an
   // IME's Escape is never a dismissal.
   const onComposerKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) {
+    if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event.nativeEvent)) {
       return
     }
     onEscape?.()

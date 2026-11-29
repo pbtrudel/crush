@@ -31,19 +31,32 @@ export interface AttachmentsProps {
   onRemove(id: string): void
 }
 
+// removeLabel names a Remove button. A repeated file name is numbered, so
+// two files with the same name still have distinct labels: "Remove
+// image.png (2)".
+function removeLabel(name: string, count: number): string {
+  return count === 1 ? `Remove ${name}` : `Remove ${name} (${count})`
+}
+
 // Attachments is the rail of files waiting to be sent with the prompt.
 export default function Attachments({ files, onRemove }: AttachmentsProps) {
   if (files.length === 0) {
     return null
   }
+  const seen = new Map<string, number>()
+  const labels = files.map(({ file }) => {
+    const count = (seen.get(file.name) ?? 0) + 1
+    seen.set(file.name, count)
+    return removeLabel(file.name, count)
+  })
   return (
     <ul className={styles.rail} aria-label="Attachments">
-      {files.map(({ id, file }) => (
+      {files.map(({ id, file }, index) => (
         <li key={id} className={styles.card}>
           <Thumbnail file={file} />
           <span className={styles.name}>{file.name}</span>
           <span className={styles.size}>{formatBytes(file.size)}</span>
-          <button type="button" className={styles.remove} aria-label={`Remove ${file.name}`} onClick={() => onRemove(id)}>
+          <button type="button" className={styles.remove} aria-label={labels[index]} onClick={() => onRemove(id)}>
             ×
           </button>
         </li>

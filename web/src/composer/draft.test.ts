@@ -8,6 +8,7 @@ import {
   isDraftEmpty,
   leadingCommand,
   normalizeDraft,
+  remainderAfter,
   sanitizeText,
   textDraft,
 } from './draft'
@@ -86,5 +87,35 @@ describe('the draft model', () => {
       kind: 'mention',
       path: 'a.go',
     })
+  })
+})
+
+describe('remainderAfter', () => {
+  const sent = normalizeDraft([{ kind: 'text', text: 'Fix ' }, { kind: 'mention', path: 'a.go' }])
+
+  it('keeps the text typed after the sent draft', () => {
+    expect(remainderAfter(textDraft('A B'), textDraft('A'))).toEqual(textDraft(' B'))
+    expect(
+      remainderAfter(
+        normalizeDraft([{ kind: 'text', text: 'Fix ' }, { kind: 'mention', path: 'a.go' }, { kind: 'text', text: ' now' }]),
+        sent,
+      ),
+    ).toEqual(textDraft(' now'))
+  })
+
+  it('answers an unchanged draft with nothing', () => {
+    expect(remainderAfter(textDraft('A'), textDraft('A'))).toEqual({ parts: [] })
+    expect(remainderAfter(sent, sent)).toEqual({ parts: [] })
+  })
+
+  it('takes the whole draft when it does not start with the sent one', () => {
+    expect(remainderAfter(textDraft('edited'), textDraft('A'))).toEqual(textDraft('edited'))
+    expect(remainderAfter(textDraft('A'), textDraft('A longer'))).toEqual(textDraft('A'))
+    expect(
+      remainderAfter(
+        normalizeDraft([{ kind: 'text', text: 'Fix now ' }, { kind: 'mention', path: 'a.go' }]),
+        sent,
+      ),
+    ).toEqual(normalizeDraft([{ kind: 'text', text: 'Fix now ' }, { kind: 'mention', path: 'a.go' }]))
   })
 })

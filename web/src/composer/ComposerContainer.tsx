@@ -370,7 +370,7 @@ export default function ComposerContainer({
         return false
       }
       if (attachments > 0) {
-        toasts.push('info', 'Actions do not take attachments.')
+        toasts.push('info', 'Actions do not take files or skills.')
         return false
       }
       // A run that starts a turn counts against the tab's last sent

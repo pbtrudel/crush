@@ -2,8 +2,9 @@
 // packages/client/ui-conversation/src/client/input/editor/keymap.ts at
 // 4b399c39a6d1479cd84ca591b4d7c88e24d38a96 (MIT, see
 // web/THIRD_PARTY_NOTICES.md). Changed: only the Enter gesture is kept
-// here (menus, recall and paste live in later handlers), and the 10 ms
-// Safari window is a timestamp comparison instead of a timer.
+// here (menus, recall and paste live in later handlers), the 10 ms Safari
+// window is a timestamp comparison instead of a timer, and the guard is
+// exported for the composer's other key handlers.
 import { mergeRegister } from '@lexical/utils'
 import { COMMAND_PRIORITY_HIGH, KEY_ENTER_COMMAND, type LexicalEditor } from 'lexical'
 
@@ -23,6 +24,13 @@ export function isComposingEvent(event: KeyboardEvent, sinceEnd: number): boolea
   // keyCode 229 is the legacy composition signal some engines send without
   // isComposing.
   return event.isComposing || event.keyCode === 229 || sinceEnd < compositionWindow
+}
+
+// isComposingKey is isComposingEvent for a key handler outside the editor.
+// Those handlers track no compositionend, so only the event's own signals
+// can say the key belongs to an IME.
+export function isComposingKey(event: KeyboardEvent): boolean {
+  return isComposingEvent(event, Number.POSITIVE_INFINITY)
 }
 
 // registerSubmitKeys makes plain Enter submit. Shift+Enter falls through to

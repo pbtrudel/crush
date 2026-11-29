@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, type KeyboardEvent } from 'react'
 
 import Markdown from '../chat/markdown/Markdown'
+import { isComposingKey } from './editor/keymap'
 import styles from './Composer.module.css'
 
 export interface SideAnswerProps {
@@ -37,7 +38,7 @@ export default function SideAnswer({ question, answer, onClose }: SideAnswerProp
   // composer's own Escape cannot unmount the card without giving the focus
   // back, and the drawer and the toasts never see it.
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) {
+    if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event.nativeEvent)) {
       return
     }
     event.preventDefault()

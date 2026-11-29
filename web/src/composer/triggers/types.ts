@@ -12,7 +12,7 @@ export interface TriggerHit {
   end: number
 }
 
-// ActionId names the Crush actions of the / menu (Task 12).
+// ActionId names the Crush actions of the / menu.
 export type ActionId = 'compact' | 'export' | 'goal' | 'loop' | 'note' | 'ask'
 
 // ComposerPick is what a menu item does when picked.

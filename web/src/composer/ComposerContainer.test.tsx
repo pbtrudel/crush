@@ -354,6 +354,75 @@ describe('ComposerContainer', () => {
     expect(rail).not.toHaveTextContent('sent.txt')
   })
 
+  // openedByMe is the one switch whose rail carries. Leaving the session it
+  // named ends it, so opening that session again by hand starts from its
+  // own rail, not the files someone attached in the ~new view.
+  it('does not carry the ~new rail back into a session opened by hand', async () => {
+    const storage = memoryStorage()
+    const { client, store } = setup({
+      'POST /api/sessions': new Response(JSON.stringify({ id: 's9', title: 'New Session' }), { status: 201 }),
+    })
+    store.set({ selectedSessionId: null })
+    render(<Bound client={client} store={store} storage={storage} />)
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['a'], 'sent.txt'))
+    typeText(box(), 'start here')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s9'))
+    expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
+
+    act(() => store.set({ selectedSessionId: null }))
+    await waitFor(() => expect(store.get().selectedSessionId).toBeNull())
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['b'], 'leak.txt'))
+    expect(screen.getByRole('list', { name: 'Attachments' })).toHaveTextContent('leak.txt')
+
+    act(() => store.selectSession('s9'))
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s9'))
+    expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
+  })
+
+  // The ruling: after a first send succeeds, the ~new editor's remainder
+  // (the text typed while the send was in flight) carries into the session
+  // the send opened, beside the files added in flight. The sent prefix is
+  // dropped with the ~new draft.
+  it('carries text typed during a first send into the session it opens', async () => {
+    const storage = memoryStorage()
+    const { client, store, calls, gates } = gated(
+      { 'POST /api/sessions': new Response(JSON.stringify({ id: 's9', title: 'New Session' }), { status: 201 }) },
+      ['POST /api/sessions/s9/prompt'],
+    )
+    store.set({ selectedSessionId: null })
+    render(<Bound client={client} store={store} storage={storage} />)
+    typeText(box(), 'A')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(calls.some((call) => call.path === '/api/sessions/s9/prompt')).toBe(true))
+    typeText(box(), ' B')
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['y'], 'Y.txt'))
+    // Pin window.event away for the release, as the file carry's test does:
+    // the switch must commit before the success handler reads the rail.
+    const originalEvent = Object.getOwnPropertyDescriptor(window, 'event')
+    Object.defineProperty(window, 'event', { configurable: true, get: () => undefined })
+    try {
+      await act(async () => {
+        gates.get('POST /api/sessions/s9/prompt')?.release()
+      })
+    } finally {
+      if (originalEvent === undefined) {
+        delete (window as { event?: unknown }).event
+      } else {
+        Object.defineProperty(window, 'event', originalEvent)
+      }
+    }
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s9'))
+    await waitFor(() => expect(readDraft(editorIn(box()))).toEqual(textDraft(' B')))
+    expect(screen.getByRole('list', { name: 'Attachments' })).toHaveTextContent('Y.txt')
+    expect(loadDraft(storage, null)).toEqual(emptyDraft)
+
+    act(() => store.set({ selectedSessionId: null }))
+    await waitFor(() => expect(store.get().selectedSessionId).toBeNull())
+    expect(readDraft(editorIn(box()))).toEqual(emptyDraft)
+    expect(loadDraft(storage, null)).toEqual(emptyDraft)
+  })
+
   it('keeps the new-session view, the draft and the files when the first send fails', async () => {
     const storage = memoryStorage()
     const { client, store, toasts } = setup({
@@ -1596,7 +1665,7 @@ describe('ComposerContainer', () => {
     )
     pressKey(box(), 'Enter')
     await waitFor(() =>
-      expect(toasts.get()).toMatchObject([{ tone: 'info', text: 'Actions do not take attachments.' }]),
+      expect(toasts.get()).toMatchObject([{ tone: 'info', text: 'Actions do not take files or skills.' }]),
     )
     expect(calls).toHaveLength(0)
     expect(readDraft(editorIn(box())).parts).toEqual([
@@ -1616,7 +1685,7 @@ describe('ComposerContainer', () => {
     )
     pressKey(box(), 'Enter')
     await waitFor(() =>
-      expect(toasts.get()).toMatchObject([{ tone: 'info', text: 'Actions do not take attachments.' }]),
+      expect(toasts.get()).toMatchObject([{ tone: 'info', text: 'Actions do not take files or skills.' }]),
     )
     expect(calls).toHaveLength(0)
     expect(readDraft(editorIn(box())).parts).toEqual([
@@ -1637,7 +1706,7 @@ describe('ComposerContainer', () => {
     await userEvent.upload(screen.getByLabelText('Attach files'), new File(['x'], 'notes.txt'))
     pressKey(box(), 'Enter')
     await waitFor(() =>
-      expect(toasts.get()).toMatchObject([{ tone: 'info', text: 'Actions do not take attachments.' }]),
+      expect(toasts.get()).toMatchObject([{ tone: 'info', text: 'Actions do not take files or skills.' }]),
     )
     expect(calls).toHaveLength(0)
     expect(screen.getByRole('list', { name: 'Attachments' })).toHaveTextContent('notes.txt')

@@ -194,6 +194,24 @@ describe('Composer', () => {
     expect(readDraft(editorIn(box()))).toEqual(textDraft('sent more'))
   })
 
+  it('carries in-flight text when the created session opens after the success', async () => {
+    let finish: (sent: boolean) => void = () => undefined
+    const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => (finish = resolve)))
+    const storage = memoryStorage()
+    const opened = (id: string) => id === 's9'
+    const view = render(<Composer {...props({ storage, sessionId: null, onSubmit, wasOpenedByMe: opened })} />)
+    typeText(box(), 'A')
+    pressKey(box(), 'Enter')
+    typeText(box(), ' B')
+    await act(async () => finish(true))
+    // The switch has not rendered yet: the ~new editor still holds it all.
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('A B'))
+    view.rerender(<Composer {...props({ storage, sessionId: 's9', onSubmit, wasOpenedByMe: opened })} />)
+    expect(readDraft(editorIn(box()))).toEqual(textDraft(' B'))
+    expect(loadDraft(storage, null)).toEqual(emptyDraft)
+    expect(loadDraft(storage, 's9')).toEqual(textDraft(' B'))
+  })
+
   it('clears the sent draft in its own session when the reply lands after a switch', async () => {
     let finish: (sent: boolean) => void = () => undefined
     const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => (finish = resolve)))
@@ -1334,6 +1352,18 @@ describe('Composer', () => {
     expect(rail).toHaveTextContent('3 B')
     await userEvent.click(screen.getByRole('button', { name: 'Remove shot.png' }))
     expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
+  })
+
+  it('gives files with the same name distinct Remove labels', async () => {
+    render(<Composer {...props()} />)
+    await userEvent.upload(screen.getByLabelText('Attach files'), [
+      new File(['one'], 'image.png', { type: 'image/png', lastModified: 1 }),
+      new File(['two'], 'image.png', { type: 'image/png', lastModified: 2 }),
+    ])
+    expect(screen.getByRole('button', { name: 'Remove image.png' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Remove image.png (2)' }))
+    expect(screen.getAllByRole('button', { name: /^Remove image\.png/ })).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Remove image.png' })).toBeInTheDocument()
   })
 
   it('sends the attached files with the draft and clears them once sent', async () => {

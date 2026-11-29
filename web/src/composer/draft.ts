@@ -1,6 +1,6 @@
 // DraftPart is one piece of what the person is writing: text, or a chip.
 // A mention names a workspace file, a skill a skill to attach, and a
-// command the Crush action a leading chip dispatches to (Task 12).
+// command the Crush action a leading chip dispatches to.
 export type DraftPart =
   | { kind: 'text'; text: string }
   | { kind: 'mention'; path: string }
@@ -90,6 +90,36 @@ export function textDraft(text: string): Draft {
 
 export function isDraftEmpty(draft: Draft): boolean {
   return draft.parts.every((part) => part.kind === 'text' && part.text.trim() === '')
+}
+
+// remainderAfter returns the part of full that follows sent, when sent is
+// a prefix of it. Only the last sent text may have grown, since text typed
+// during a send appends at the caret; an edit inside the sent text or a
+// different chip order is not a prefix, and then the whole full draft is
+// the remainder.
+export function remainderAfter(full: Draft, sent: Draft): Draft {
+  let at = 0
+  for (let index = 0; index < sent.parts.length; index += 1) {
+    const part = sent.parts[index]
+    const next = full.parts[at]
+    if (next === undefined) {
+      return full
+    }
+    if (part.kind === 'text' && next.kind === 'text' && next.text.startsWith(part.text)) {
+      if (next.text !== part.text) {
+        return index === sent.parts.length - 1
+          ? normalizeDraft([
+              { kind: 'text', text: next.text.slice(part.text.length) },
+              ...full.parts.slice(at + 1),
+            ])
+          : full
+      }
+    } else if (part.kind === 'text' || JSON.stringify(part) !== JSON.stringify(next)) {
+      return full
+    }
+    at += 1
+  }
+  return normalizeDraft(full.parts.slice(at))
 }
 
 // chipLabel is the text a chip shows and copies as.

@@ -750,6 +750,24 @@ describe('Conversation', () => {
     )
   })
 
+  it('keeps Back to bottom away when a rail jump stays at the end', async () => {
+    const many = [
+      entry('u1', 'first ask', 'user'),
+      entry('a1', 'one'),
+      entry('u2', 'second ask', 'user'),
+      entry('a2', 'two'),
+    ]
+    render(<Conversation {...props({ messages: many })} />)
+    const log = screen.getByTestId('conversation-log')
+    // The whole log fits: every rail jump stays at the end, and jsdom fires
+    // no scroll event for a top that did not move, so nothing else can
+    // clear the away state.
+    scrollState(log, { scrollTop: 0, scrollHeight: 300, clientHeight: 600 })
+    fireEvent.scroll(log)
+    await userEvent.click(screen.getByRole('button', { name: 'Turn 2: second ask' }))
+    expect(screen.queryByRole('button', { name: 'Back to bottom' })).toBeNull()
+  })
+
   it('offers Retry under a canceled last turn and announces the end', () => {
     const onRetry = vi.fn()
     const canceled: WireMessage = {

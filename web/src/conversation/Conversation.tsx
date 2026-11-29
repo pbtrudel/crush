@@ -313,12 +313,15 @@ function Log({
         return
       }
       jumped.current = mark.turn
-      pinned.current = false
-      setAway(true)
       element.scrollTop = start
       // The browser may cap the jump at the end; comparing against what it
       // actually applied tells the jump's own scroll from the reader's.
       jumpTop.current = element.scrollTop
+      // A jump that cannot leave the end leaves the view pinned there, so
+      // no Back to bottom appears for a move that did not happen.
+      const atEnd = isAtEnd(element)
+      pinned.current = atEnd
+      setAway(!atEnd)
       setActiveTurn(mark.turn)
     },
     [virtualizer],

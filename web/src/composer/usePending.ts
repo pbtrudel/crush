@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-// Pending is one control's in-flight request guard. pending drives the
+// PendingRequest is one control's in-flight request guard. pending drives the
 // controls' aria-disabled and aria-busy; holds answers from the live ref for
 // a press that beats the render that marks them. start claims the guard and
 // answers false when a request already holds it; finish clears it. mounted
 // lets a late answer decide whether it may still touch the component, so a
 // control that went away mid-request writes nothing.
-export interface Pending {
+export interface PendingRequest {
   pending: boolean
   holds(): boolean
   start(): boolean
@@ -16,7 +16,7 @@ export interface Pending {
 
 // usePending is StrictMode-safe: it keeps no timer in a ref, and the mounted
 // effect re-arms on the second mount.
-export function usePending(): Pending {
+export function usePending(): PendingRequest {
   const [pending, setPending] = useState(false)
   const held = useRef(false)
   const mounted = useRef(true)

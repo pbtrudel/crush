@@ -28,9 +28,12 @@ export const actionSpecs: readonly ActionSpec[] = [
 // startsTurn reports whether a run of the action with this argument starts
 // a turn the agent delivers. It follows the TUI's /goal and /loop
 // subcommands (internal/ui/model/automation.go): a goal or loop that only
-// reports, clears or cancels works without the agent, while any other
-// argument, a bare /goal or /loop, and /compact start a turn. /export,
-// /note and /ask never do.
+// reports, clears or cancels works without the agent, while /compact
+// starts a turn. A bare or flag-only /goal counts as turn-starting on
+// purpose: the terminal is the only side that classifies its flags, and a
+// goal run may merely report its status, so the tab cannot rule a turn
+// out. A bare /loop is turn-starting too. /export, /note and /ask never
+// are.
 export function startsTurn(id: ActionId, text: string): boolean {
   const argument = text.trim()
   switch (id) {
