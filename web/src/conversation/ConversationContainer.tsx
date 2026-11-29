@@ -174,7 +174,7 @@ export default function ConversationContainer({ client, store, storage }: Conver
     () => createResolver(createInteractionApi(client), store, toasts),
     [client, store, toasts],
   )
-  // The live shell card only stops runs here; Task 15's composer starts them.
+  // The live shell card only stops a run; the composer's ! draft starts one.
   const composerApi = useMemo(() => createComposerApi(client), [client])
   // A card for the session on screen stands in for the composer.
   const concealed = useStore(

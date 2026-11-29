@@ -43,7 +43,7 @@ export default function DiffView({ lines, revealKey }: DiffViewProps) {
       {/* A long diff scrolls inside its own cap, so the region is in the
           tab order: a scrollable region that cannot take the focus is a
           WCAG 2.1.1 failure (axe's scrollable-region-focusable). */}
-      <pre className={styles.diff} tabIndex={0} aria-label="Diff">
+      <pre className={styles.diff} role="group" tabIndex={0} aria-label="Diff">
         {shown.rows.map((line, index) => (
           <span key={index} className={clsx(styles.line, styles[line.kind])} data-kind={line.kind}>
             <span className={styles.number} aria-hidden="true">

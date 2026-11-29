@@ -95,16 +95,6 @@ describe('createInteractionApi', () => {
     ])
   })
 
-  it('answers null when no sign-in has started', async () => {
-    const { api } = fake({
-      'GET /api/auth/provider/oauth/status': new Response(
-        JSON.stringify({ code: 'no_flow', error: 'no sign-in has started' }),
-        { status: 404 },
-      ),
-    })
-    expect(await api.signInStatus()).toBeNull()
-  })
-
   it('tells a request answered elsewhere from a failure', () => {
     expect(isNotPending(new HttpError(404, 'not_pending', 'permission request is no longer pending'))).toBe(true)
     expect(isNotPending(new HttpError(409, 'not_pending', 'The prompt was already answered or has expired.'))).toBe(true)

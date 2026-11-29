@@ -24,8 +24,8 @@ export interface SignInLauncher {
 }
 
 // createSignInLauncher is the tab's one sign-in dialog switch. The model
-// picker, the re-authentication toast and the starting-agent hint open it;
-// App renders the dialog while it is open.
+// picker and the re-authentication toast open it; App renders the dialog
+// while it is open.
 export function createSignInLauncher(): SignInLauncher {
   let request: SignInRequest | null = null
   let next = 1

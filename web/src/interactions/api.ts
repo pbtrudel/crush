@@ -60,7 +60,6 @@ export interface InteractionApi {
   signInProviders(signal?: AbortSignal): Promise<SignInTarget[]>
   signInKey(provider: string, apiKey: string): Promise<KeySignInResult>
   signInStart(provider: string): Promise<SignInState>
-  signInStatus(): Promise<SignInState | null>
   signInCancel(flowId: string): Promise<void>
   signInCode(flowId: string, code: string): Promise<void>
 }
@@ -97,18 +96,6 @@ export function createInteractionApi(client: ApiClient): InteractionApi {
       ),
     signInStart: async (id) =>
       signInStateSchema.parse(await client.send('POST', '/api/auth/provider/oauth/start', { provider: id }, provider)),
-    signInStatus: async () => {
-      try {
-        return signInStateSchema.parse(await client.get('/api/auth/provider/oauth/status', within))
-      } catch (cause) {
-        // No sign-in has started, or none is running any more: the picker
-        // shows its first step instead of an error.
-        if (cause instanceof HttpError && cause.code === 'no_flow') {
-          return null
-        }
-        throw cause
-      }
-    },
     signInCancel: async (flowId) => {
       await client.send('POST', '/api/auth/provider/oauth/cancel', { flow_id: flowId }, within)
     },

@@ -173,7 +173,7 @@ describe('SecurePromptDialog', () => {
     const yes = screen.getByRole('button', { name: 'Yes' })
     expect(fireEvent.keyDown(yes, { key: 'Enter', repeat: true })).toBe(false)
     expect(fireEvent.keyDown(yes, { key: 'Enter', isComposing: true })).toBe(false)
-    expect(fireEvent.keyDown(yes, { key: ' ' , repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(yes, { key: ' ', repeat: true })).toBe(false)
     expect(fireEvent.keyDown(yes, { key: 'Enter' })).toBe(false)
     expect(answerSecure).not.toHaveBeenCalled()
     tick(600)
@@ -246,7 +246,6 @@ describe('SecurePromptDialog', () => {
     expect(field).toHaveAttribute('data-bwignore')
     expect(field).toHaveAttribute('data-form-type', 'other')
   })
-
 
   it('answers once under StrictMode', async () => {
     const answerSecure = vi.fn(async () => undefined)

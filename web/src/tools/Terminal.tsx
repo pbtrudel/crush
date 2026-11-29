@@ -182,7 +182,9 @@ export default function Terminal({
           ref={outputNode}
           // A capped output scrolls, so the keyboard has to reach it: a
           // scrollable region that is not focusable is a WCAG 2.1.1 failure
-          // (axe's scrollable-region-focusable).
+          // (axe's scrollable-region-focusable). A role lets the label
+          // stand: aria-label is prohibited on a bare pre.
+          role="group"
           tabIndex={0}
           aria-label="Command output"
           className={clsx(styles.output, follow && styles.outputFollow)}

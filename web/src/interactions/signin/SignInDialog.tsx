@@ -25,6 +25,9 @@ export interface SignInDialogProps {
   // the signInGeneration captured when the request began (Ruling M9).
   store: Store<AppState> & AppStore
   launcher: SignInLauncher
+  // request must be the object launcher.get() returned: the dialog and the
+  // watcher compare it by identity, so a copy would close a dialog the
+  // launcher still holds open.
   request: SignInRequest
 }
 

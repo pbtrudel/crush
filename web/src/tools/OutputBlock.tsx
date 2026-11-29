@@ -31,7 +31,12 @@ export default function OutputBlock({ text, maxLines = 40, tone = 'plain', revea
       {/* A capped output scrolls inside its own region, so it is in the tab
           order and named: a scrollable region that cannot take the focus is
           a WCAG 2.1.1 failure (axe's scrollable-region-focusable). */}
-      <pre className={clsx(styles.pre, tone === 'error' && styles.errorText)} tabIndex={0} aria-label="Tool output">
+      <pre
+        className={clsx(styles.pre, tone === 'error' && styles.errorText)}
+        role="group"
+        tabIndex={0}
+        aria-label="Tool output"
+      >
         {shown}
       </pre>
       {!all && (clipped.lineClipped || clipped.charClipped) ? (
