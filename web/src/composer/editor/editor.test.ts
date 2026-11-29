@@ -369,21 +369,21 @@ describe('the composer editor', () => {
       ).toBe(false)
     })
 
-    // A word move can still land inside the label. If it started at one
-    // edge of the chip (or at the boundary of the text beside it) it must
-    // exit the opposite edge, not snap back to where it started.
+    // A word move can land strictly inside the label. When it started at
+    // one edge of the chip (or at the boundary of the text beside it) it
+    // must exit the opposite edge, not snap back to where it started.
     it('sends a word move that enters a chip out the opposite edge', () => {
       surrounded()
       const size = label.length
 
-      // From the chip's right edge, a carets-moving-into-the-label lands
-      // left, not back at the right edge.
+      // The caret sits at the chip's right edge when the word move starts.
       editor.update(
         () => {
           chipOf().select(size, size)
         },
         { discrete: true },
       )
+      root.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', ctrlKey: true, bubbles: true }))
       editor.update(
         () => {
           chipOf().select(size - 3, size - 3)
@@ -400,6 +400,7 @@ describe('the composer editor', () => {
         },
         { discrete: true },
       )
+      root.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true }))
       editor.update(
         () => {
           chipOf().select(3, 3)
@@ -409,9 +410,31 @@ describe('the composer editor', () => {
       expect(editor.getEditorState().read(carets)).toMatchObject({ chip: true, offset: size })
     })
 
-    // A click has no caret at the chip's edge behind it: the nearest edge
-    // still wins.
-    it('keeps the nearest edge for a click away from a chip edge', () => {
+    // A pointerdown ends a word move: a click chooses the edge it is
+    // nearest, even when the caret was at the far edge just before.
+    it('forgets a word move when a click arrives', () => {
+      surrounded()
+      const size = label.length
+      editor.update(
+        () => {
+          chipOf().select(size, size)
+        },
+        { discrete: true },
+      )
+      root.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', ctrlKey: true, bubbles: true }))
+      root.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      editor.update(
+        () => {
+          chipOf().select(size - 3, size - 3)
+        },
+        { discrete: true },
+      )
+      expect(editor.getEditorState().read(carets)).toMatchObject({ chip: true, offset: size })
+    })
+
+    // A click takes the edge it is nearest, whatever the caret was before.
+    it('keeps the nearest edge for a click', () => {
+      root.dispatchEvent(new Event('pointerdown', { bubbles: true }))
       surrounded()
       const size = label.length
       editor.update(

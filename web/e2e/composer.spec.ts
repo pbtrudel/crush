@@ -300,7 +300,10 @@ test('switches the model, its effort and the permission mode', async ({ page, co
   await page.getByRole('radio', { name: 'high' }).check()
   await expect(page.getByRole('button', { name: 'Model: Model One · high' })).toBeVisible()
   await page.getByRole('button', { name: 'Permissions: Ask' }).click()
-  await page.getByRole('radio', { name: /Auto-approve/ }).check()
+  // The permission picker closes on the answer, so Playwright's check()
+  // post-condition can race the unmount. A click plus the trigger label is
+  // the deterministic check; the optimistic radio still draws the click.
+  await page.getByRole('radio', { name: /Auto-approve/ }).click()
   await expect(page.getByRole('button', { name: 'Permissions: Auto-approve' })).toBeVisible()
 })
 
@@ -583,6 +586,83 @@ test('keeps a mention chip whole under edits', async ({ page, composerApp }) => 
   await page.keyboard.press('Backspace')
   await expect(chip).toHaveCount(0)
   expect((await draftText(page)).trim()).toBe('')
+})
+
+// A click right after a keyboard move to a chip edge must snap to the edge
+// nearest the click, not to the far edge the keyboard came from.
+test('snaps a clicked caret to the chip edge nearest the click', async ({ page, composerApp }) => {
+  await page.goto(composerApp.launchUrl)
+  await openSession(page, 'Compose a prompt')
+  const chip = editor(page).locator('[data-chip="mention"]')
+  const label = '@internal/parser/parser.go'
+  const caret = () =>
+    page.evaluate(() => {
+      const selection = window.getSelection()
+      if (selection === null || selection.rangeCount === 0) {
+        return { chip: false, offset: -1 }
+      }
+      const range = selection.getRangeAt(0)
+      const node = range.startContainer
+      const chip = node.nodeType === Node.TEXT_NODE ? node.parentElement?.closest('[data-chip]') : null
+      return { chip: chip !== null, offset: range.startOffset }
+    })
+  // Every selection change arrives on its own task; wait for it to land
+  // outside the label before the next step.
+  const settle = async () => {
+    await expect
+      .poll(
+        async () => {
+          const at = await caret()
+          return at.chip && at.offset > 0 && at.offset < label.length ? 'inside' : 'settled'
+        },
+        { timeout: 2_000 },
+      )
+      .toBe('settled')
+  }
+  const wordLeft = async () => {
+    await page.keyboard.press('Control+ArrowLeft')
+    await settle()
+  }
+  const build = async () => {
+    await clearDraft(page)
+    await page.keyboard.type('ab @parser.go')
+    await expect(files(page).getByRole('option').first()).toContainText('parser.go')
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('cd')
+    await expect(editor(page)).toHaveText(`ab ${label} cd`)
+  }
+  const clickChip = async (fraction: number) => {
+    const box = await chip.boundingBox()
+    if (box === null) {
+      throw new Error('the chip has no box')
+    }
+    await page.mouse.click(box.x + box.width * fraction, box.y + box.height / 2)
+  }
+
+  // A word move parks the caret at the chip's right edge; a click in the
+  // right half keeps it there.
+  await build()
+  await wordLeft()
+  await wordLeft()
+  await expect.poll(caret, { timeout: 2_000 }).toMatchObject({ chip: true, offset: label.length })
+  await clickChip(0.85)
+  await expect.poll(caret, { timeout: 2_000 }).toMatchObject({ chip: true, offset: label.length })
+  await page.keyboard.type('R')
+  await expect(chip).toHaveText(label)
+  await expect(editor(page)).toHaveText(`ab ${label}R cd`)
+
+  // The same at the left edge: a click in the left half keeps the left
+  // edge, and typing lands before the chip.
+  await build()
+  await wordLeft()
+  await wordLeft()
+  await wordLeft()
+  await expect.poll(caret, { timeout: 2_000 }).toMatchObject({ chip: true, offset: 0 })
+  await clickChip(0.15)
+  await expect.poll(caret, { timeout: 2_000 }).toMatchObject({ chip: true, offset: 0 })
+  await page.keyboard.type('L')
+  await expect(chip).toHaveText(label)
+  await expect(editor(page)).toHaveText(`ab L${label} cd`)
 })
 
 // A word move (Ctrl on Linux and Windows, Alt/Option on macOS) crosses a
