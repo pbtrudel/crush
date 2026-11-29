@@ -237,4 +237,86 @@ describe('FileTree', () => {
     rerender(tree(fewer, ['internal', 'docs'], own))
     expect(document.activeElement, 'the nearest row takes the focus').toBe(item('elsewhere'))
   })
+
+  // A search answer redraws the rows under the keyboard: a row the new
+  // answer still names keeps the focus, so a person is never dropped to
+  // the body by a result that arrived while they looked.
+  it('keeps the focus on a row the next rows still name', () => {
+    const own = handlers()
+    const { rerender } = render(tree(levels, ['internal', 'docs'], own))
+    item('README.md').focus()
+    rerender(tree(levels, ['docs'], own))
+    expect(screen.queryByRole('treeitem', { name: /^parser\.go/ })).toBeNull()
+    expect(document.activeElement, 'the same row keeps the focus').toBe(item('README.md'))
+  })
+
+  // The part of a name a search matched is React text inside a mark: never
+  // markup, and the name still reads as itself.
+  it('marks the part of a name that matched', () => {
+    const { container } = render(
+      <FileTree
+        rows={visibleRows({ levels, expanded: [] })}
+        label="Search results"
+        selectedPath={null}
+        query="read"
+        onToggle={vi.fn()}
+        onOpen={vi.fn()}
+        onRetry={vi.fn()}
+      />,
+    )
+    expect([...container.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['READ'])
+    expect(item('README.md')).toHaveTextContent('README.md')
+  })
+
+  // A query that matches nothing leaves the name as it is.
+  it('draws a name the query does not match without a mark', () => {
+    const { container } = render(
+      <FileTree
+        rows={visibleRows({ levels, expanded: [] })}
+        label="Search results"
+        selectedPath={null}
+        query="zzz"
+        onToggle={vi.fn()}
+        onOpen={vi.fn()}
+        onRetry={vi.fn()}
+      />,
+    )
+    expect(container.querySelectorAll('mark')).toHaveLength(0)
+  })
+
+  it('moves the focus to a requested row once it is drawn', () => {
+    const props = { onToggle: vi.fn(), onOpen: vi.fn(), onRetry: vi.fn() }
+    const request = { path: 'internal/parser.go', id: 1 }
+    const { rerender } = render(
+      <FileTree
+        rows={visibleRows({ levels, expanded: [] })}
+        label="Workspace files"
+        selectedPath={null}
+        focusRequest={request}
+        {...props}
+      />,
+    )
+    expect(document.activeElement).toBe(document.body)
+    rerender(
+      <FileTree
+        rows={visibleRows({ levels, expanded: ['internal'] })}
+        label="Workspace files"
+        selectedPath={null}
+        focusRequest={request}
+        {...props}
+      />,
+    )
+    expect(document.activeElement).toBe(item('parser.go'))
+    item('README.md').focus()
+    rerender(
+      <FileTree
+        rows={visibleRows({ levels, expanded: ['internal'] })}
+        label="Workspace files"
+        selectedPath={null}
+        focusRequest={request}
+        {...props}
+      />,
+    )
+    expect(document.activeElement, 'a request is served once').toBe(item('README.md'))
+  })
 })

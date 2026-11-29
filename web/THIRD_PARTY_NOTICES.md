@@ -39,6 +39,8 @@ its header comment and lists what changed:
   (`packages/client/ui-sidebar-files/src/client/FileTree.module.css`).
 - `web/src/right/files/FilesTab.module.css`
   (`packages/client/ui-sidebar-files/src/client/FilesBody.module.css`).
+- `web/src/right/files/searchTree.ts`
+  (`packages/client/ui-sidebar-files/src/client/search-tree.ts`).
 
 MIT License
 

@@ -9,7 +9,8 @@
  * break the CSP); the glyphs are text; the hover fill is the opaque tag
  * fill; the inks are local properties pinned by
  * theme/rightColors.test.ts, and a refused level's ink is DiffView's
- * error mix. */
+ * error mix; the search mark takes weight and underline instead of DSH's
+ * business blue, which is 4.23:1 on white. */
 .tree {
   --tree-surface: var(--dsw-alias-bg-base);
   --tree-fg: var(--dsw-alias-label-primary);
@@ -101,4 +102,14 @@
 
 .error {
   color: var(--tree-error-fg);
+}
+
+/* The part of a name a search matched: weight and underline, since the
+ * business blue DSH paints is 4.23:1 on white, and the row's own ink
+ * already clears AA on both fills. */
+.match {
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
 }

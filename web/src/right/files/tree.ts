@@ -19,6 +19,9 @@ export interface FileTreeState {
 export interface FileTreeStore extends Store<FileTreeState> {
   load(path: string): Promise<void>
   toggle(path: string): void
+  // reveal opens every folder on the way to path, and path itself, and
+  // reads the ones not read yet.
+  reveal(path: string): void
   refresh(): Promise<void>
 }
 
@@ -42,10 +45,19 @@ function onScreen(state: Pick<FileTreeState, 'expanded'>): string[] {
 // screen while it is read again, so a refresh never flashes.
 export function createFileTree(api: Pick<RightApi, 'listDirectory'>): FileTreeStore {
   const store = createStore<FileTreeState>({ levels: {}, expanded: [] })
-  // inflight holds the read of each level still on its way. It is cleared
-  // in the same handler that records the answer, so a caller that saw the
-  // answer can start the next read at once.
-  const inflight = new Map<string, Promise<void>>()
+  // read is one level's read on its way. The tree keeps the record of the
+  // read it waits for: a newer read of the same level replaces it, and the
+  // answer of a read that was replaced drops itself.
+  interface Read {
+    // started is the forget count when the read began, so an answer that
+    // crosses a forget is dropped instead of leaving an orphan level.
+    started: number
+    task: Promise<void>
+  }
+  // inflight holds the read of each level the tree is waiting for. It is
+  // cleared in the same handler that records the answer, so a caller that
+  // saw the answer can start the next read at once.
+  const inflight = new Map<string, Read>()
   // rereads holds the one extra read queued for a level already on its
   // way, so a refresh is never answered by a read that started before it.
   const rereads = new Map<string, Promise<void>>()
@@ -60,7 +72,6 @@ export function createFileTree(api: Pick<RightApi, 'listDirectory'>): FileTreeSt
   // can still be older than are trimmed, so the map stays small.
   let forgets = 0
   const forgottenAt = new Map<string, number>()
-  const began = new Map<string, number>()
 
   const setLevel = (path: string, level: Level) =>
     store.set((state) => ({ levels: { ...state.levels, [path]: level } }))
@@ -141,8 +152,8 @@ export function createFileTree(api: Pick<RightApi, 'listDirectory'>): FileTreeSt
   // mark only matters to a read that started before it.
   const trimForgets = (): void => {
     let oldest = Number.POSITIVE_INFINITY
-    for (const started of began.values()) {
-      oldest = Math.min(oldest, started)
+    for (const read of inflight.values()) {
+      oldest = Math.min(oldest, read.started)
     }
     for (const [path, at] of forgottenAt) {
       if (at <= oldest) {
@@ -151,11 +162,34 @@ export function createFileTree(api: Pick<RightApi, 'listDirectory'>): FileTreeSt
     }
   }
 
-  const settle = (path: string, level: Level, started: number): void => {
+  // dropLevel drops one level's answer, and nothing else: a directory the
+  // person opened again keeps its expansion, and the read they started for
+  // it answers where this one did not.
+  const dropLevel = (path: string): void => {
+    if (store.get().levels[path] === undefined) {
+      return
+    }
+    store.set((state) => {
+      const levels = { ...state.levels }
+      delete levels[path]
+      return { levels }
+    })
+  }
+
+  // settle records one read's answer and answers whether it was still the
+  // tree's read of that level.
+  const settle = (path: string, level: Level, read: Read): boolean => {
+    // An answer belongs to its own read: one a newer read has replaced
+    // drops itself, so it can neither overwrite fresh entries nor close a
+    // directory that was opened again.
+    if (inflight.get(path) !== read) {
+      return false
+    }
     inflight.delete(path)
-    began.delete(path)
     stale.delete(path)
-    if (!keepable(path) || forgottenSince(path, started)) {
+    if (forgottenSince(path, read.started)) {
+      dropLevel(path)
+    } else if (!keepable(path)) {
       forget([path])
     } else {
       setLevel(path, level)
@@ -164,29 +198,38 @@ export function createFileTree(api: Pick<RightApi, 'listDirectory'>): FileTreeSt
       }
     }
     trimForgets()
+    return true
   }
 
   const load = (path: string): Promise<void> => {
     const running = inflight.get(path)
-    if (running !== undefined) {
-      return running
+    // A read a forget crossed is no longer an answer for this directory:
+    // it can neither satisfy the person's reopen nor close it when it
+    // arrives, so a new read starts beside it.
+    if (running !== undefined && !forgottenSince(path, running.started)) {
+      return running.task
     }
-    const started = forgets
-    began.set(path, started)
+    // The record is in the map before its answer can arrive, so the
+    // answer finds its own read there.
+    const read: Read = { started: forgets, task: Promise.resolve() }
     if (store.get().levels[path]?.state !== 'ready') {
       setLevel(path, { state: 'loading' })
     }
-    const task = api.listDirectory(path).then(
-      (listing) => settle(path, { state: 'ready', entries: listing.entries, truncated: listing.truncated }, started),
+    read.task = api.listDirectory(path).then(
+      (listing) => {
+        settle(path, { state: 'ready', entries: listing.entries, truncated: listing.truncated }, read)
+      },
       (cause: unknown) => {
-        settle(path, { state: 'error', message: listProblem(cause) }, started)
+        if (!settle(path, { state: 'error', message: listProblem(cause) }, read)) {
+          return
+        }
         if (path !== '' && cause instanceof HttpError && cause.code === 'not_found') {
           forget(descendants(path))
         }
       },
     )
-    inflight.set(path, task)
-    return task
+    inflight.set(path, read)
+    return read.task
   }
 
   // readAfter answers a refresh's read of one level: a read already on its
@@ -201,10 +244,11 @@ export function createFileTree(api: Pick<RightApi, 'listDirectory'>): FileTreeSt
     if (queued !== undefined) {
       return queued
     }
-    const next = running.then(() => {
+    const next = running.task.then(() => {
       rereads.delete(path)
-      // The level may have gone while the earlier read was on its way.
-      if (path !== '' && store.get().levels[path] === undefined) {
+      // The level may have gone while the earlier read was on its way, and
+      // a read that started after it answers for the level already.
+      if (inflight.has(path) || (path !== '' && store.get().levels[path] === undefined)) {
         return
       }
       return load(path)
@@ -232,6 +276,24 @@ export function createFileTree(api: Pick<RightApi, 'listDirectory'>): FileTreeSt
         if (unread || stale.has(shown)) {
           stale.delete(shown)
           void load(shown)
+        }
+      }
+    },
+    reveal: (path) => {
+      if (path === '') {
+        return
+      }
+      const parts = path.split('/')
+      const chain = parts.map((_, index) => parts.slice(0, index + 1).join('/'))
+      const { expanded } = store.get()
+      const opened = chain.filter((entry) => !expanded.includes(entry))
+      if (opened.length > 0) {
+        store.set({ expanded: [...expanded, ...opened] })
+      }
+      for (const dir of ['', ...chain]) {
+        const level = store.get().levels[dir]
+        if (level === undefined || level.state === 'error') {
+          void load(dir)
         }
       }
     },

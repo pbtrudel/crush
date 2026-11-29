@@ -50,6 +50,20 @@ describe('createFileTree', () => {
     expect(listDirectory).toHaveBeenCalledTimes(1)
   })
 
+  // A directory in the search results is shown where it lives: every
+  // folder on its way opens, and is read if nobody read it yet.
+  it('reveals a directory: every folder on its way opens and is read', async () => {
+    const answers: Record<string, string[]> = { '': ['internal'], internal: ['parser'], 'internal/parser': [] }
+    const listDirectory = vi.fn(async (path: string) => listing(path, answers[path] ?? []))
+    const tree = createFileTree({ listDirectory })
+    tree.reveal('internal/parser')
+    expect(tree.get().expanded).toEqual(['internal', 'internal/parser'])
+    await vi.waitFor(() => expect(listDirectory).toHaveBeenCalledTimes(3))
+    expect(listDirectory.mock.calls.map(([path]) => path)).toEqual(['', 'internal', 'internal/parser'])
+    tree.reveal('internal')
+    expect(tree.get().expanded).toEqual(['internal', 'internal/parser'])
+  })
+
   it('words a refusal and retries it on the next open', async () => {
     const listDirectory = vi
       .fn()
@@ -240,6 +254,112 @@ describe('createFileTree', () => {
     release(listing('a/b', ['old.go']))
     await read
     expect(tree.get().levels['a/b'], 'the orphan answer is dropped').toBeUndefined()
+  })
+
+  // The Chromium repro of Task 8's re-review, folded in here: a read of
+  // a/b is on its way when a refresh drops a; another refresh lists a
+  // again, and the person reopens a and a/b. The read that crossed the
+  // forget must neither satisfy the reopened directory nor close it when
+  // it answers.
+  it('reads a directory again when a forget crossed the read still in flight', async () => {
+    const waiting: ((value: DirListing) => void)[] = []
+    const answers: Record<string, string[]> = { '': ['a'], a: ['b'], 'a/b': ['old.go'] }
+    const listDirectory = vi.fn((path: string) => {
+      if (path === 'a/b') {
+        return new Promise<DirListing>((resolve) => {
+          waiting.push(resolve)
+        })
+      }
+      return Promise.resolve(listing(path, answers[path] ?? []))
+    })
+    const tree = createFileTree({ listDirectory })
+    tree.toggle('a')
+    await vi.waitFor(() => expect(tree.get().levels.a?.state).toBe('ready'))
+    tree.toggle('a/b')
+    const crossed = tree.load('a/b')
+    // The refresh waits for the read it queued behind, so the test watches
+    // the root answer instead of awaiting the refresh.
+    answers[''] = []
+    void tree.refresh()
+    await vi.waitFor(() => {
+      const root = tree.get().levels['']
+      expect(root?.state === 'ready' ? root.entries.map((entry) => entry.name) : null).toEqual([])
+    })
+    expect(tree.get().levels.a, 'the first refresh forgot the directory').toBeUndefined()
+    answers[''] = ['a']
+    void tree.refresh()
+    await vi.waitFor(() => {
+      const root = tree.get().levels['']
+      expect(root?.state === 'ready' ? root.entries.map((entry) => entry.name) : null).toEqual(['a'])
+    })
+    tree.toggle('a')
+    await vi.waitFor(() => expect(tree.get().levels.a?.state).toBe('ready'))
+    tree.toggle('a/b')
+    expect(waiting, 'the reopened directory starts a read of its own').toHaveLength(2)
+    waiting[0](listing('a/b', ['stale.go']))
+    await crossed
+    expect(tree.get().expanded, 'the crossed answer never closes the directory again').toEqual(['a', 'a/b'])
+    expect(tree.get().levels['a/b']?.state, 'the crossed answer is dropped').toBe('loading')
+    waiting[1](listing('a/b', ['fresh.go']))
+    await vi.waitFor(() => {
+      const level = tree.get().levels['a/b']
+      expect(level?.state === 'ready' ? level.entries.map((entry) => entry.name) : []).toEqual(['fresh.go'])
+    })
+    expect(tree.get().expanded).toEqual(['a', 'a/b'])
+  })
+
+  // A crossed answer is dropped whatever it says: a refusal that arrives
+  // late must not forget the folders under a directory reopened since.
+  it('drops a crossed refusal without forgetting the directories below it', async () => {
+    const resolvers: ((value: DirListing) => void)[] = []
+    const rejecters: ((cause: unknown) => void)[] = []
+    let crossing = false
+    const answers: Record<string, string[]> = { '': ['a'], a: ['b'], 'a/b': ['sub'], 'a/b/sub': ['x.go'] }
+    const listDirectory = vi.fn((path: string) => {
+      if (path === 'a/b' && crossing) {
+        return new Promise<DirListing>((resolve, reject) => {
+          resolvers.push(resolve)
+          rejecters.push(reject)
+        })
+      }
+      return Promise.resolve(listing(path, answers[path] ?? []))
+    })
+    const tree = createFileTree({ listDirectory })
+    tree.toggle('a')
+    await vi.waitFor(() => expect(tree.get().levels.a?.state).toBe('ready'))
+    tree.toggle('a/b')
+    await vi.waitFor(() => expect(tree.get().levels['a/b']?.state).toBe('ready'))
+    tree.toggle('a/b/sub')
+    await vi.waitFor(() => expect(tree.get().levels['a/b/sub']?.state).toBe('ready'))
+    // Read a/b again, and cross that read with a forget before it answers.
+    crossing = true
+    const crossed = tree.load('a/b')
+    answers[''] = []
+    void tree.refresh()
+    await vi.waitFor(() => {
+      const root = tree.get().levels['']
+      expect(root?.state === 'ready' ? root.entries.map((entry) => entry.name) : null).toEqual([])
+    })
+    expect(tree.get().levels['a/b/sub']).toBeUndefined()
+    answers[''] = ['a']
+    void tree.refresh()
+    await vi.waitFor(() => {
+      const root = tree.get().levels['']
+      expect(root?.state === 'ready' ? root.entries.map((entry) => entry.name) : null).toEqual(['a'])
+    })
+    tree.reveal('a/b')
+    await vi.waitFor(() => expect(tree.get().levels.a?.state).toBe('ready'))
+    tree.toggle('a/b/sub')
+    await vi.waitFor(() => expect(tree.get().levels['a/b/sub']?.state).toBe('ready'))
+    // The crossed read refuses now, after the directory was reopened: the
+    // first read is the crossed one, the second the reopened one.
+    expect(rejecters).toHaveLength(2)
+    rejecters[0](new HttpError(404, 'not_found', 'server text'))
+    await crossed
+    expect(tree.get().levels['a/b/sub'], 'the reopened folder under it stays').toBeDefined()
+    expect(tree.get().expanded).toEqual(['a', 'a/b', 'a/b/sub'])
+    resolvers[1](listing('a/b', ['sub']))
+    await vi.waitFor(() => expect(tree.get().levels['a/b']?.state).toBe('ready'))
   })
 
   it('drops a level that answers after its parent has gone', async () => {

@@ -1,9 +1,10 @@
 import { clsx } from 'clsx'
-import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react'
 
 import { isComposingKey } from '../../composer/editor/keymap'
 import { parentPath } from '../paths'
 import { nameRefused, type RowKind, type TreeRow } from './rows'
+import { matchRanges } from './searchTree'
 import styles from './FileTree.module.css'
 
 export interface FileTreeProps {
@@ -11,6 +12,11 @@ export interface FileTreeProps {
   label: string
   // selectedPath is the file the tab last opened, marked current.
   selectedPath: string | null
+  // query marks the part of each name a search matched.
+  query?: string
+  // focusRequest asks for the row of path to take the focus as soon as it
+  // is drawn; each id is served once.
+  focusRequest?: { path: string; id: number } | null
   onToggle(path: string): void
   onOpen(path: string): void
   onRetry(path: string): void
@@ -65,10 +71,45 @@ function parentRow(rows: TreeRow[], at: number): TreeRow | undefined {
   return undefined
 }
 
+// marked splits a name around the query's occurrences. The parts are
+// React text, never markup: a name from the repository is never parsed.
+function marked(name: string, query: string): ReactNode {
+  const ranges = matchRanges(name, query)
+  if (ranges.length === 0) {
+    return name
+  }
+  const out: ReactNode[] = []
+  let at = 0
+  ranges.forEach(([start, end], index) => {
+    if (start > at) {
+      out.push(name.slice(at, start))
+    }
+    out.push(
+      <mark key={index} className={styles.match}>
+        {name.slice(start, end)}
+      </mark>,
+    )
+    at = end
+  })
+  if (at < name.length) {
+    out.push(name.slice(at))
+  }
+  return out
+}
+
 // FileTree draws rows as one ARIA tree with a roving tab stop. A row that
 // goes away while it holds the focus hands it on instead of leaving it on
 // the body.
-export default function FileTree({ rows, label, selectedPath, onToggle, onOpen, onRetry }: FileTreeProps) {
+export default function FileTree({
+  rows,
+  label,
+  selectedPath,
+  query = '',
+  focusRequest = null,
+  onToggle,
+  onOpen,
+  onRetry,
+}: FileTreeProps) {
   // current is the row in the tab order: the last one the person reached,
   // else the first row.
   const [current, setCurrent] = useState<string | null>(null)
@@ -78,8 +119,27 @@ export default function FileTree({ rows, label, selectedPath, onToggle, onOpen, 
   // to and where it sat, so a row that is gone can hand the keyboard to
   // that directory or to its neighbour.
   const held = useRef<{ key: string; dir: string; at: number } | null>(null)
+  // served is the last focus request handled, so a re-render with the
+  // same request never pulls the focus back.
+  const served = useRef<number | null>(null)
   const found = rows.findIndex((row) => row.key === current)
   const stop = found === -1 ? 0 : found
+
+  // A requested row takes the focus as soon as it is drawn: a reveal that
+  // opened folders reads them, so the row may arrive a render later.
+  useEffect(() => {
+    if (focusRequest === null || served.current === focusRequest.id) {
+      return
+    }
+    const row = rows.find((entry) => entry.path === focusRequest.path && entry.kind !== 'loading')
+    const node = row === undefined ? undefined : nodes.current.get(row.key)
+    if (row === undefined || node === undefined) {
+      return
+    }
+    served.current = focusRequest.id
+    setCurrent(row.key)
+    node.focus()
+  }, [focusRequest, rows])
 
   useEffect(() => {
     const was = held.current
@@ -199,6 +259,10 @@ export default function FileTree({ rows, label, selectedPath, onToggle, onOpen, 
               }
             }}
             role="treeitem"
+            // The name is the drawn text, marks and all: a mark splits the
+            // name's text nodes, which some engines would read with a space
+            // between them.
+            aria-label={row.name}
             tabIndex={at === stop ? 0 : -1}
             aria-level={row.level + 1}
             aria-setsize={row.setSize}
@@ -231,7 +295,7 @@ export default function FileTree({ rows, label, selectedPath, onToggle, onOpen, 
             <span className={styles.icon} aria-hidden="true">
               {directory ? (row.expanded ? '▾' : '▸') : ''}
             </span>
-            <span className={styles.name}>{row.name}</span>
+            <span className={styles.name}>{quiet || row.kind === 'error' ? row.name : marked(row.name, query)}</span>
           </div>
         )
       })}

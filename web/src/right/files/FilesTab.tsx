@@ -1,21 +1,60 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 
+import { HttpError } from '../../api/http'
+import { isComposingKey } from '../../composer/editor/keymap'
 import { useStore } from '../../store/store'
+import { readProblem, type SearchResult } from '../api'
 import type { TabBodyProps } from '../bodies'
 import { baseName } from '../paths'
 import FileTree from './FileTree'
 import { visibleRows } from './rows'
+import { buildSearchTree } from './searchTree'
 import styles from './FilesTab.module.css'
 
-// FilesTab is the file tree of the working directory. Its state lives in
-// the shell's tree store: there is one working directory, so the tree
-// survives the tab closing and the session changing.
+// searchDelayMs is the pause after the last keystroke before a search.
+export const searchDelayMs = 200
+
+// searchProblem words a refused search. A query over the gateway's cap
+// says so, in the sentence readProblem words for bad_query; anything else
+// is the search failing, never the reading of a file.
+function searchProblem(cause: unknown): string {
+  if (cause instanceof HttpError && cause.code === 'bad_query') {
+    return readProblem(cause)
+  }
+  return 'The search failed. Try again.'
+}
+
+// searchStatus is the line under the field once an answer is in.
+export function searchStatus(result: SearchResult): string {
+  const count = result.matches.length
+  if (count === 0) {
+    return 'No matches'
+  }
+  if (result.truncated) {
+    return `First ${count} matches`
+  }
+  return count === 1 ? '1 match' : `${count} matches`
+}
+
+type SearchState =
+  | { state: 'idle' }
+  | { state: 'searching' }
+  | { state: 'done'; result: SearchResult }
+  | { state: 'error'; message: string }
+
+// FilesTab is the file tree of the working directory, and a name search
+// over it. The tree's state lives in the shell's tree store: there is one
+// working directory, so it survives the tab closing and the session
+// changing.
 export default function FilesTab({ sessionId, services, open }: TabBodyProps) {
   const tree = services.files
   const state = useStore(tree, (current) => current)
   const workingDir = useStore(services.store, (current) => current.bootstrap?.working_dir ?? '')
   const revision = useStore(services.store, (current) => current.sessionData[sessionId]?.filesRevision ?? 0)
   const [opened, setOpened] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const [search, setSearch] = useState<SearchState>({ state: 'idle' })
+  const [focusRequest, setFocusRequest] = useState<{ path: string; id: number } | null>(null)
   const seen = useRef(revision)
 
   useEffect(() => {
@@ -33,11 +72,84 @@ export default function FilesTab({ sessionId, services, open }: TabBodyProps) {
     void tree.refresh()
   }, [revision, tree])
 
-  const rows = useMemo(() => visibleRows(state), [state])
+  // Each query waits for a pause, and a newer one aborts it. The cleanup
+  // drops both the timer and the request, so StrictMode's second run and
+  // a fast typist leave one search in flight. A caller's abort is not an
+  // answer: the rejection is ignored, never worded.
+  const trimmed = query.trim()
+  useEffect(() => {
+    if (trimmed === '') {
+      setSearch({ state: 'idle' })
+      return
+    }
+    setSearch({ state: 'searching' })
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      services.api.searchFiles(trimmed, controller.signal).then(
+        (result) => {
+          if (!controller.signal.aborted) {
+            setSearch({ state: 'done', result })
+          }
+        },
+        (cause: unknown) => {
+          if (!controller.signal.aborted) {
+            setSearch({ state: 'error', message: searchProblem(cause) })
+          }
+        },
+      )
+    }, searchDelayMs)
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
+  }, [services.api, trimmed])
+
+  // The field decides the mode: a cleared field shows the tree at once,
+  // before the effect above sets the search back to idle.
+  const searching = trimmed !== ''
+  const rows = useMemo(
+    () =>
+      searching && search.state === 'done' && search.result.matches.length > 0
+        ? visibleRows(buildSearchTree(search.result.matches))
+        : visibleRows(state),
+    [search, searching, state],
+  )
+
   const openFile = (path: string) => {
     setOpened(path)
     open('preview', path)
   }
+
+  // A folder in the results is shown where it lives: the search clears and
+  // the tree opens down to it, with the focus on its row.
+  const revealFolder = (path: string) => {
+    setQuery('')
+    tree.reveal(path)
+    setFocusRequest((current) => ({ path, id: (current?.id ?? 0) + 1 }))
+  }
+
+  // Escape clears a field that holds something, and is marked handled so
+  // the overlay the panel may stand in stays open; an empty field leaves
+  // the key to that overlay. A key an IME is composing with is never the
+  // field's (Ruling R8).
+  const onFieldKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (isComposingKey(event.nativeEvent) || event.key !== 'Escape') {
+      return
+    }
+    if (query === '') {
+      return
+    }
+    event.preventDefault()
+    setQuery('')
+  }
+
+  const status =
+    search.state === 'done'
+      ? searchStatus(search.result)
+      : search.state === 'error'
+        ? search.message
+        : 'Searching…'
+  const answered = search.state === 'done' && search.result.matches.length > 0
 
   return (
     <div className={styles.page}>
@@ -55,15 +167,33 @@ export default function FilesTab({ sessionId, services, open }: TabBodyProps) {
           <span aria-hidden="true">↻</span>
         </button>
       </div>
-      <div className={styles.body}>
-        <FileTree
-          rows={rows}
-          label="Workspace files"
-          selectedPath={opened}
-          onToggle={tree.toggle}
-          onOpen={openFile}
-          onRetry={(path) => void tree.load(path)}
+      <div className={styles.searchBar}>
+        <input
+          type="search"
+          className={styles.searchInput}
+          aria-label="Search files"
+          placeholder="Search files"
+          autoComplete="off"
+          spellCheck={false}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={onFieldKey}
         />
+      </div>
+      {searching ? <p className={styles.searchStatus}>{status}</p> : null}
+      <div className={styles.body}>
+        {searching && !answered ? null : (
+          <FileTree
+            rows={rows}
+            label={searching ? 'Search results' : 'Workspace files'}
+            selectedPath={opened}
+            query={searching ? trimmed : ''}
+            focusRequest={focusRequest}
+            onToggle={searching ? revealFolder : tree.toggle}
+            onOpen={openFile}
+            onRetry={(path) => void tree.load(path)}
+          />
+        )}
       </div>
     </div>
   )

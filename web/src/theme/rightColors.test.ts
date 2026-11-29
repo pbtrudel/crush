@@ -84,7 +84,33 @@ pinned('the files header', filesCss, [
   ['files-path-fg', 'files-surface'],
   ['files-tool-fg', 'files-surface'],
   ['files-tool-fg', 'files-tool-hover-bg'],
+  ['files-field-fg', 'files-field-bg'],
+  ['files-placeholder-fg', 'files-field-bg'],
+  ['files-status-fg', 'files-surface'],
 ])
+
+// P4: the part of a name a search matched carries weight and underline, not
+// a colour of its own: it inherits the row's ink, which the tree's pins
+// hold at 4.5:1 on both fills, where DSH's business blue is 4.23:1 on
+// white.
+describe('the search mark', () => {
+  it('takes the row ink rather than a colour of its own', () => {
+    expect(rule(treeCss, '.match', 'color')).toBe('inherit')
+    expect(rule(treeCss, '.match', 'background')).toBe('transparent')
+    expect(rule(treeCss, '.match', 'font-weight')).toBe('600')
+    expect(rule(treeCss, '.match', 'text-decoration')).toBe('underline')
+  })
+
+  it('inherits an ink that clears 4.5:1 on every row fill in both themes', () => {
+    const { lightLocal, darkLocal } = themes(treeCss)
+    const pairs: [string, string][] = [
+      ['tree-fg', 'tree-surface'],
+      ['tree-fg', 'tree-current-bg'],
+    ]
+    expect(below(lightSheet, lightLocal, pairs)).toEqual([])
+    expect(below(darkSheet, darkLocal, pairs)).toEqual([])
+  })
+})
 
 describe('the file tree error ink', () => {
   // The light error token is 4.50:1 on white, below AA once rounded down,
