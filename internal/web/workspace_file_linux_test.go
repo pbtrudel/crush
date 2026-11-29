@@ -37,10 +37,12 @@ func openFileDescriptors(t *testing.T) []string {
 func TestWorkspaceFileHoldsNoFileWhileItWaits(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	target := filepath.Join(root, "guide.md")
-	writeFile(t, target, "# Guide\n")
 	realRoot, err := filepath.EvalSymlinks(root)
 	require.NoError(t, err)
+	// The handle is opened through the resolved root, so the descriptor
+	// names the resolved path even where the temp directory is a link.
+	target := filepath.Join(realRoot, "guide.md")
+	writeFile(t, target, "# Guide\n")
 	g, _ := startTestAt(t, realRoot)
 	c := authedClient(t, g)
 

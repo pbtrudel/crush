@@ -2,8 +2,11 @@ package web
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -71,9 +74,38 @@ func isText(head []byte) bool {
 	return utf8.Valid(head)
 }
 
+// readWorkspaceFile reads at most limit bytes of a file whose stat said
+// size, sizing its buffer once from that stat so a 32 MiB read does not
+// double while it grows. It answers like readMentionData: a file over the
+// limit answers false, with no data. A file that grew past its stat grows
+// the buffer once more, for the one byte that tells a grown file from a
+// cut one.
+func readWorkspaceFile(r io.Reader, size, limit int64) ([]byte, bool, error) {
+	data := make([]byte, 0, min(size, limit)+1)
+	bounded := io.LimitReader(r, limit+1)
+	for {
+		if len(data) == cap(data) {
+			data = slices.Grow(data, 1)
+		}
+		n, err := bounded.Read(data[len(data):cap(data)])
+		data = data[:len(data)+n]
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	if int64(len(data)) > limit {
+		return nil, false, nil
+	}
+	return data, true, nil
+}
+
 // handleWorkspaceFile answers the bytes of one regular file inside the
-// working directory. The type comes from the bytes, by the rules of
-// fileContentType, and the answer carries its own inert policy.
+// working directory. The type comes from the bytes and the resolved
+// file's name, by the rules of fileContentType, and the answer carries
+// its own inert policy.
 func (g *Gateway) handleWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 	// Every answer this route gives, refusal or bytes, carries the
 	// policy that keeps a file's content inert: a browser that rendered
@@ -82,7 +114,7 @@ func (g *Gateway) handleWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", fileCSP)
 	h.Set("Content-Disposition", "attachment")
 
-	target, rel, ok := g.resolveRequest(w, r)
+	target, _, ok := g.resolveRequest(w, r, "read_workspace")
 	if !ok {
 		return
 	}
@@ -112,9 +144,10 @@ func (g *Gateway) handleWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, "file_too_large", "the file is over the 32 MiB preview cap")
 		return
 	}
-	// A file that grew after the stat is cut at the cap rather than read
-	// whole, so a growing file cannot cost more than the cap allows.
-	data, within, err := readMentionData(f, maxWorkspaceFileBytes)
+	// The read is sized from the stat, and a file that grew after it is
+	// cut at the cap rather than read whole, so a growing file cannot
+	// cost more than the cap allows.
+	data, within, err := readWorkspaceFile(f, info.Size(), maxWorkspaceFileBytes)
 	if err != nil {
 		writeInternal(w, "read_workspace", err)
 		return
@@ -123,7 +156,9 @@ func (g *Gateway) handleWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, "file_too_large", "the file is over the 32 MiB preview cap")
 		return
 	}
-	typ, ok := fileContentType(rel, data[:min(len(data), sniffBytes)])
+	// The type follows the file the link leads to, not the name the tab
+	// asked for: a link called .svg to an HTML page is served as text.
+	typ, ok := fileContentType(target.rel, data[:min(len(data), sniffBytes)])
 	if !ok {
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported_type", "the file is binary and has no preview")
 		return

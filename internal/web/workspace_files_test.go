@@ -214,24 +214,28 @@ func TestWorkspaceFilesFollowsInsideSymlinks(t *testing.T) {
 	require.Equal(t, []workspaceEntry{{Name: "file.txt", Type: entryFile, Size: 7}}, listing.Entries)
 }
 
-// TestWorkspaceFilesNeverStatsThroughAResolvedLink pins how an entry's
-// type is decided: through the open root, which follows a link inside the
-// working directory and refuses an absolute target even when it points
-// inside. The entry therefore reads as other, and no entry is ever
-// statted through a path resolved outside that root.
-func TestWorkspaceFilesNeverStatsThroughAResolvedLink(t *testing.T) {
+// TestWorkspaceFilesClassifiesLinksByTheirTarget pins how an entry's type
+// is decided: a link is resolved and refused as other when it leads out of
+// the working directory, and otherwise statted through the open root by
+// the resolved path inside it. An absolute target inside the directory
+// therefore counts like a relative one.
+func TestWorkspaceFilesClassifiesLinksByTheirTarget(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	realRoot, err := filepath.EvalSymlinks(root)
 	require.NoError(t, err)
+	outside := t.TempDir()
 	writeFile(t, filepath.Join(realRoot, "real.txt"), "inside\n")
+	writeFile(t, filepath.Join(outside, "secret.txt"), "top secret\n")
 	require.NoError(t, os.Symlink(filepath.Join(realRoot, "real.txt"), filepath.Join(realRoot, "abs.txt")))
+	require.NoError(t, os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(realRoot, "leak.txt")))
 	g, _ := startTestAt(t, realRoot)
 
 	status, listing, body := listWorkspace(t, g, authedClient(t, g), "")
 	require.Equal(t, http.StatusOK, status, body)
 	require.Equal(t, []workspaceEntry{
-		{Name: "abs.txt", Type: entryOther},
+		{Name: "abs.txt", Type: entryFile, Size: 7},
+		{Name: "leak.txt", Type: entryOther},
 		{Name: "real.txt", Type: entryFile, Size: 7},
 	}, listing.Entries)
 }

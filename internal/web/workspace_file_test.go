@@ -1,9 +1,11 @@
 package web
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -196,6 +198,95 @@ func TestWorkspaceFileAnswersAnUnreadableFileAsItsOwnFailure(t *testing.T) {
 	require.Contains(t, string(answer.body), "read_workspace")
 	require.NotContains(t, string(answer.body), "not_found")
 	require.NotContains(t, string(answer.body), "top secret")
+}
+
+// TestWorkspaceFileAnswersABlockedDirectoryAsItsOwnFailure pins the
+// other permission case: a directory on the way that the operating system
+// refuses to traverse is the workspace's failure while the path is
+// resolved, so it answers 500 rather than a 404.
+func TestWorkspaceFileAnswersABlockedDirectoryAsItsOwnFailure(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	blocked := filepath.Join(root, "blocked")
+	writeFile(t, filepath.Join(blocked, "secret.txt"), "top secret\n")
+	require.NoError(t, os.Chmod(blocked, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(blocked, 0o755) })
+	if _, err := os.Lstat(filepath.Join(blocked, "secret.txt")); err == nil {
+		t.Skip("this host does not enforce directory permissions")
+	}
+	g, _ := startTestAt(t, root)
+	c := authedClient(t, g)
+
+	answer := readWorkspace(t, g, c, "blocked/secret.txt")
+	require.Equal(t, http.StatusInternalServerError, answer.status, string(answer.body))
+	require.Contains(t, string(answer.body), "read_workspace")
+	require.NotContains(t, string(answer.body), "not_found")
+	require.NotContains(t, string(answer.body), "top secret")
+
+	status, _, body := listWorkspace(t, g, c, "blocked/deeper")
+	require.Equal(t, http.StatusInternalServerError, status, body)
+	require.Contains(t, body, "list_workspace")
+}
+
+// TestWorkspaceFileTypesFollowTheResolvedName pins that the type is
+// decided from the file a link leads to, so a link named .svg to an HTML
+// page is text and a link named .txt to an SVG is an image.
+func TestWorkspaceFileTypesFollowTheResolvedName(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "page.html"), "<script>alert(1)</script>\n")
+	svg := `<svg xmlns="http://www.w3.org/2000/svg"></svg>`
+	writeFile(t, filepath.Join(root, "logo.svg"), svg)
+	require.NoError(t, os.Symlink("page.html", filepath.Join(root, "looks.svg")))
+	require.NoError(t, os.Symlink("logo.svg", filepath.Join(root, "looks.txt")))
+	require.NoError(t, os.Symlink("logo.svg", filepath.Join(root, "also.png")))
+	g, _ := startTestAt(t, root)
+	c := authedClient(t, g)
+
+	answer := readWorkspace(t, g, c, "looks.svg")
+	require.Equal(t, http.StatusOK, answer.status, string(answer.body))
+	require.Equal(t, "text/plain; charset=utf-8", answer.header.Get("Content-Type"), "the resolved name is HTML, so it is text")
+
+	answer = readWorkspace(t, g, c, "looks.txt")
+	require.Equal(t, http.StatusOK, answer.status, string(answer.body))
+	require.Equal(t, "image/svg+xml", answer.header.Get("Content-Type"), "the resolved name is SVG")
+
+	answer = readWorkspace(t, g, c, "also.png")
+	require.Equal(t, http.StatusOK, answer.status, string(answer.body))
+	require.Equal(t, "image/svg+xml", answer.header.Get("Content-Type"), "the resolved name is SVG, whatever the link is called")
+}
+
+// countingReader counts the bytes a reader delivers.
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// TestReadWorkspaceFileSizesItsBufferFromTheStat pins the read behind the
+// route: the buffer is allocated once from the handle's stat, so a 32 MiB
+// file does not double while it grows, and the read stops at the cap plus
+// one byte like readMentionData.
+func TestReadWorkspaceFileSizesItsBufferFromTheStat(t *testing.T) {
+	t.Parallel()
+	payload := bytes.Repeat([]byte("a"), 100_000)
+	data, within, err := readWorkspaceFile(bytes.NewReader(payload), int64(len(payload)), maxWorkspaceFileBytes)
+	require.NoError(t, err)
+	require.True(t, within)
+	require.Equal(t, payload, data)
+	require.Equal(t, len(payload)+1, cap(data), "the buffer is grown from the stat, not doubled while reading")
+
+	counter := &countingReader{r: bytes.NewReader(bytes.Repeat([]byte("b"), 64))}
+	data, within, err = readWorkspaceFile(counter, 64, 8)
+	require.NoError(t, err)
+	require.False(t, within)
+	require.Nil(t, data)
+	require.Equal(t, int64(9), counter.n, "the read stops at the cap plus one")
 }
 
 // TestWorkspaceFileFailureAnswersAreNotNotFound pins the wording of the

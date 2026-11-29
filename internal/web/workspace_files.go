@@ -123,11 +123,13 @@ func hasWindowsVolume(p string) bool {
 // resolved working directory. Every symlink on the way is followed, and
 // the result must stay inside the root: a link that leads out is
 // errOutsideWorkspace, like a .. path. A path that cannot be resolved
-// answers the resolver's error, which the caller words as not found.
+// answers the resolver's error, which the caller words as not found
+// unless the operating system refused an access, which is the
+// workspace's own failure.
 func resolveWorkspacePath(realRoot, rel string) (workspaceTarget, error) {
 	resolved, err := filepath.EvalSymlinks(filepath.Join(realRoot, rel))
 	if err != nil {
-		return workspaceTarget{}, err
+		return workspaceTarget{}, openRefusal(err)
 	}
 	if !insideRoot(realRoot, resolved) {
 		return workspaceTarget{}, errOutsideWorkspace
@@ -189,9 +191,10 @@ func unavailable(err error) error {
 	return fmt.Errorf("%w: %w", errWorkspaceUnavailable, err)
 }
 
-// openRefusal words a refused open. A permission refusal is the
-// workspace's, because the path rules allow it; anything else is the
-// path's own answer, which the caller words as not found.
+// openRefusal words an open or a resolve the operating system refused.
+// A permission refusal is the workspace's, because the path rules allow
+// it; anything else is the path's own answer, which the caller words as
+// not found.
 func openRefusal(err error) error {
 	if errors.Is(err, fs.ErrPermission) {
 		return unavailable(err)
@@ -234,9 +237,10 @@ func writeWorkspacePathError(w http.ResponseWriter, err error) {
 }
 
 // resolveRequest cleans and resolves the request's path parameter. It
-// answers a refusal itself, and ok is false once it has. rel is the
-// cleaned path as the tab named it, before symlinks.
-func (g *Gateway) resolveRequest(w http.ResponseWriter, r *http.Request) (target workspaceTarget, rel string, ok bool) {
+// answers a refusal itself, and ok is false once it has; code names the
+// route for a workspace failure. rel is the cleaned path as the tab named
+// it, before symlinks.
+func (g *Gateway) resolveRequest(w http.ResponseWriter, r *http.Request, code string) (target workspaceTarget, rel string, ok bool) {
 	rel, err := cleanWorkspacePath(r.URL.Query().Get("path"))
 	if err != nil {
 		writeWorkspacePathError(w, err)
@@ -249,18 +253,19 @@ func (g *Gateway) resolveRequest(w http.ResponseWriter, r *http.Request) (target
 	}
 	target, err = resolveWorkspacePath(realRoot, rel)
 	if err != nil {
-		writeWorkspacePathError(w, err)
+		writeWorkspaceOpenError(w, code, err)
 		return workspaceTarget{}, "", false
 	}
 	return target, rel, true
 }
 
 // classifyEntry reports what one directory entry is, and a file's size.
-// A symlink is statted through the open root, which follows it inside the
-// working directory and refuses one that leads out, so an entry is never
-// statted through its resolved path: a component swapped between a
-// resolve and a stat cannot reach outside. A link that leads out, a link
-// that does not resolve and any special file are other.
+// A symlink is resolved first: one that leads out of the working
+// directory, or nowhere, is other. A link inside it is then statted
+// through the open root by its resolved path, so a component swapped in
+// between the resolve and the stat cannot reach outside, and an absolute
+// target inside the directory counts like a relative one. Any special
+// file is other too.
 func classifyEntry(root *os.Root, rel string, d fs.DirEntry) (string, int64) {
 	mode := d.Type()
 	switch {
@@ -273,7 +278,16 @@ func classifyEntry(root *os.Root, rel string, d fs.DirEntry) (string, int64) {
 		}
 		return entryFile, info.Size()
 	case mode&fs.ModeSymlink != 0:
-		info, err := root.Stat(filepath.Join(rel, d.Name()))
+		realRoot := root.Name()
+		resolved, err := filepath.EvalSymlinks(filepath.Join(realRoot, rel, d.Name()))
+		if err != nil || !insideRoot(realRoot, resolved) {
+			return entryOther, 0
+		}
+		target, err := filepath.Rel(realRoot, resolved)
+		if err != nil {
+			return entryOther, 0
+		}
+		info, err := root.Stat(target)
 		if err != nil {
 			return entryOther, 0
 		}
@@ -292,7 +306,7 @@ func classifyEntry(root *os.Root, rel string, d fs.DirEntry) (string, int64) {
 // open then goes through an os.Root, so a link swapped in after the
 // check cannot lead it outside.
 func (g *Gateway) handleWorkspaceFiles(w http.ResponseWriter, r *http.Request) {
-	target, rel, ok := g.resolveRequest(w, r)
+	target, rel, ok := g.resolveRequest(w, r, "list_workspace")
 	if !ok {
 		return
 	}
