@@ -178,7 +178,10 @@ describe('App', () => {
     // A button opener leaves the focus free for the field.
     const field = screen.getByLabelText('Passphrase')
     expect(document.activeElement).toBe(field)
-    await userEvent.keyboard('{Escape}')
+    // The terminal answers it: the empty set closes the dialog.
+    act(() => {
+      store.applyFrame({ seq: 2, type: 'secure_prompt', payload: { prompts: [] } })
+    })
     expect(screen.queryByRole('dialog')).toBeNull()
     await vi.waitFor(() => expect(document.activeElement).toBe(opener))
   })

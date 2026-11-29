@@ -67,9 +67,9 @@ func TestSecurePromptAnswerDelivers(t *testing.T) {
 }
 
 // TestSecurePromptAnswerPublishesTheFreshSet pins the web dialog's carry:
-// the answer route forgets the prompt and publishes the open set before it
-// answers, so an answered prompt cannot come back in the next frame and a
-// reload restores none of it.
+// the answer route answers first, then forgets the prompt and publishes
+// the open set, so the empty set is out by the time the route returns and
+// a reload restores none of it.
 func TestSecurePromptAnswerPublishesTheFreshSet(t *testing.T) {
 	t.Parallel()
 	g, f := startTest(t)

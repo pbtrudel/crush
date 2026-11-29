@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { StrictMode } from 'react'
+import { StrictMode, useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { HttpError } from '../api/http'
@@ -56,6 +56,36 @@ function setup(prompt: SecurePrompt, api: Partial<InteractionApi>) {
     </ToastContext.Provider>,
   )
   return { store, storage, toasts, view }
+}
+
+// setupFromEditor mounts the dialog from a text entry, the way a secure
+// prompt arrives over the composer: the Modal, not the dialog, decides
+// where the focus goes (Ruling M4).
+function setupFromEditor(prompt: SecurePrompt) {
+  const store = createAppStore(memoryStorage())
+  store.set({ securePrompts: [prompt] })
+  const toasts = createToasts()
+  function Harness() {
+    const [open, setOpen] = useState(false)
+    const editor = useRef<HTMLInputElement>(null)
+    return (
+      <ToastContext.Provider value={toasts}>
+        <input aria-label="Editor" ref={editor} />
+        <button
+          type="button"
+          onClick={() => {
+            editor.current?.focus()
+            setOpen(true)
+          }}
+        >
+          Open
+        </button>
+        {open ? <SecurePromptDialog prompt={prompt} api={{} as InteractionApi} store={store} /> : null}
+      </ToastContext.Provider>
+    )
+  }
+  render(<Harness />)
+  return { store, toasts }
 }
 
 // noTrace answers Ruling M10: the secret is nowhere in the page's text,
@@ -133,6 +163,91 @@ describe('SecurePromptDialog', () => {
     expect(answerSecure).toHaveBeenCalledWith('pinentry', 'g1', 'hunter2')
   })
 
+  // A focused button answers its own Enter, and Chromium fires a click per
+  // auto-repeat keydown: the dialog swallows that default action while a
+  // held key, an IME commit or the reflex window says the press was not
+  // meant for it (Ruling M16).
+  it('swallows a held, composed or reflex Enter on a dialog button', () => {
+    const answerSecure = vi.fn(async () => undefined)
+    setup({ ...gpg, kind: 'confirm', title: 'SSH', message: 'Continue connecting?' }, { answerSecure })
+    const yes = screen.getByRole('button', { name: 'Yes' })
+    expect(fireEvent.keyDown(yes, { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(yes, { key: 'Enter', isComposing: true })).toBe(false)
+    expect(fireEvent.keyDown(yes, { key: ' ' , repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(yes, { key: 'Enter' })).toBe(false)
+    expect(answerSecure).not.toHaveBeenCalled()
+    tick(600)
+    expect(fireEvent.keyDown(yes, { key: 'Enter' })).toBe(true)
+    expect(answerSecure).not.toHaveBeenCalled()
+  })
+
+  it('submits on Shift+Enter like Enter', async () => {
+    const answerSecure = vi.fn(async () => undefined)
+    setup(gpg, { answerSecure })
+    const field = screen.getByLabelText('Passphrase') as HTMLInputElement
+    await userEvent.type(field, 'hunter2')
+    tick(600)
+    expect(fireEvent.keyDown(field, { key: 'Enter', shiftKey: true })).toBe(false)
+    expect(answerSecure).toHaveBeenCalledTimes(1)
+    expect(answerSecure).toHaveBeenCalledWith('pinentry', 'g1', 'hunter2')
+    expect(field.value).toBe('')
+  })
+
+  // A retry comes back with a fresh id, so the dialog mounts anew: the
+  // Modal's M4 choice for a text-entry opener stands, and the dialog's own
+  // description carries the retry line it would read.
+  it('lets the Modal decide the focus on a retry that mounts fresh', async () => {
+    setupFromEditor({ ...gpg, retry: 'Bad GPG passphrase' })
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }))
+    const dialog = screen.getByRole('dialog', { name: 'GPG passphrase' })
+    expect(document.activeElement).toBe(dialog)
+    expect(document.activeElement).not.toBe(screen.getByLabelText('Passphrase'))
+    expect(dialog).toHaveAccessibleDescription(/Bad GPG passphrase/)
+  })
+
+  it('moves the focus to the field when the retry line changes on the dialog', async () => {
+    const { store, toasts, view } = setup(gpg, {})
+    screen.getByRole('button', { name: 'Unlock' }).focus()
+    expect(document.activeElement).not.toBe(screen.getByLabelText('Passphrase'))
+    view.rerender(
+      <ToastContext.Provider value={toasts}>
+        <SecurePromptDialog prompt={{ ...gpg, retry: 'Bad PIN (try 2 of 3)' }} api={{} as InteractionApi} store={store} />
+      </ToastContext.Provider>,
+    )
+    expect(document.activeElement).toBe(screen.getByLabelText('Passphrase'))
+  })
+
+  // Ruling M19: an Escape or a Cancel that may have been aimed at the
+  // composer cannot cancel the GPG or SSH operation in the dialog's first
+  // moment.
+  it('waits out the reflex window before Escape or a Cancel click', async () => {
+    const cancelSecure = vi.fn(async () => undefined)
+    const { store } = setup(gpg, { cancelSecure })
+    const field = screen.getByLabelText('Passphrase') as HTMLInputElement
+    await userEvent.type(field, 'half')
+    await userEvent.keyboard('{Escape}')
+    expect(cancelSecure).not.toHaveBeenCalled()
+    expect(field.value).toBe('half')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(cancelSecure).not.toHaveBeenCalled()
+    expect(store.get().securePrompts).toHaveLength(1)
+    tick(600)
+    await userEvent.keyboard('{Escape}')
+    expect(cancelSecure).toHaveBeenCalledWith('pinentry', 'g1')
+    expect(field.value).toBe('')
+  })
+
+  it('keeps password managers off the secret field', () => {
+    setup(gpg, {})
+    const field = screen.getByLabelText('Passphrase')
+    expect(field).toHaveAttribute('autocomplete', 'off')
+    expect(field).toHaveAttribute('data-1p-ignore')
+    expect(field).toHaveAttribute('data-lpignore', 'true')
+    expect(field).toHaveAttribute('data-bwignore')
+    expect(field).toHaveAttribute('data-form-type', 'other')
+  })
+
+
   it('answers once under StrictMode', async () => {
     const answerSecure = vi.fn(async () => undefined)
     const store = createAppStore(memoryStorage())
@@ -208,6 +323,7 @@ describe('SecurePromptDialog', () => {
     const { store, storage, toasts } = setup(gpg, { cancelSecure })
     const field = screen.getByLabelText('Passphrase') as HTMLInputElement
     await userEvent.type(field, 'half')
+    tick(600)
     await userEvent.keyboard('{Escape}')
     expect(cancelSecure).toHaveBeenCalledWith('pinentry', 'g1')
     expect(field.value).toBe('')

@@ -8,7 +8,7 @@ import type { Store } from '../store/store'
 import { isNotPending, type InteractionApi } from './api'
 import Modal from './Modal'
 import styles from './Modal.module.css'
-import { withinReflex } from './reflex'
+import { swallowButtonKey, withinReflex } from './reflex'
 
 export interface SecurePromptDialogProps {
   prompt: SecurePrompt
@@ -48,28 +48,22 @@ export default function SecurePromptDialog({ prompt, api, store }: SecurePromptD
   // sends the committing Enter after that event, so the window says which
   // Enter the IME owns (Ruling M7).
   const lastCompositionEnd = useRef(Number.NEGATIVE_INFINITY)
+  // lastRetry is the retry line the dialog last saw. A retry that mounts is
+  // a new dialog and the Modal places its focus (Ruling M4); only a line
+  // that changes under an open dialog moves the focus to the field.
+  const lastRetry = useRef(prompt.retry)
   const toasts = useToasts()
   const confirm = prompt.kind === 'confirm'
-  const promptKey = `${prompt.source}:${prompt.id}`
+  const describedBy = prompt.retry === '' ? messageId : `${messageId} ${retryId}`
 
-  // A different prompt starts the dialog, its field and its reflex window
-  // over. A frame that replaces the prompt object alone (a touch beside
-  // it, say) keeps what the person has typed: the reset is keyed on the
-  // source and id, never on object identity (Task 9 carry).
+  // A retry line that changes under the open dialog moves the focus to the
+  // field, so a screen reader reads the line it now describes. A retry that
+  // arrives with a fresh prompt id mounts a new dialog, whose opener the
+  // Modal decides; the first run is that mount, not a change.
   useEffect(() => {
-    started.current = performance.now()
-    waiting.current = false
-    setBusy(false)
-    if (field.current !== null) {
-      field.current.value = ''
-    }
-  }, [promptKey])
-
-  // A wrong passphrase comes back as the same prompt with a retry line. The
-  // field takes the focus again, so a screen reader reads the line it now
-  // describes, and a typed answer is never carried into the retry.
-  useEffect(() => {
-    if (prompt.retry === '') {
+    const previous = lastRetry.current
+    lastRetry.current = prompt.retry
+    if (prompt.retry === '' || prompt.retry === previous) {
       return
     }
     const node = field.current
@@ -140,12 +134,12 @@ export default function SecurePromptDialog({ prompt, api, store }: SecurePromptD
     send()
   }
 
-  // Enter in the field is the person's own submit. An Enter that ends an
-  // IME composition, one that lands in the Safari window right after
-  // compositionend, or one the key repeats is not, and the form must not
-  // answer it either (Rulings M4 and M7).
+  // Enter in the field is the person's own submit, with or without Shift.
+  // An Enter that ends an IME composition, one that lands in the Safari
+  // window right after compositionend, or one the key repeats is not, and
+  // the form must not answer it either (Rulings M4 and M7).
   const onFieldKey = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== 'Enter' || event.shiftKey) {
+    if (event.key !== 'Enter') {
       return
     }
     const at = performance.now()
@@ -165,7 +159,31 @@ export default function SecurePromptDialog({ prompt, api, store }: SecurePromptD
     send()
   }
 
+  // A focused button answers its own Enter or Space, and Chromium fires a
+  // click per auto-repeat keydown. The dialog swallows that default action
+  // while a held key, an IME commit or the reflex window says the press
+  // was not meant for it, as the cards do (Ruling M16).
+  const onButtonKey = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== 'Enter' && event.key !== ' ') {
+      return
+    }
+    const at = performance.now()
+    swallowButtonKey(
+      event,
+      at,
+      started.current,
+      Number.NEGATIVE_INFINITY,
+      isComposingEvent(event.nativeEvent, at - lastCompositionEnd.current),
+    )
+  }
+
+  // Cancel waits out the dialog's reflex window too: an Escape or a click
+  // aimed at the composer must not stop the GPG or SSH operation (Ruling
+  // M19).
   const onCancel = () => {
+    if (withinReflex(performance.now(), started.current, Number.NEGATIVE_INFINITY)) {
+      return
+    }
     if (field.current !== null) {
       field.current.value = ''
     }
@@ -173,7 +191,7 @@ export default function SecurePromptDialog({ prompt, api, store }: SecurePromptD
   }
 
   return (
-    <Modal labelledBy={titleId} describedBy={messageId} busy={busy} onEscape={onCancel}>
+    <Modal labelledBy={titleId} describedBy={describedBy} busy={busy} onEscape={onCancel}>
       <form className={styles.form} onSubmit={onSubmit}>
         <h2 id={titleId} className={styles.title}>
           {prompt.title}
@@ -203,6 +221,10 @@ export default function SecurePromptDialog({ prompt, api, store }: SecurePromptD
               autoComplete="off"
               spellCheck={false}
               data-autofocus=""
+              data-1p-ignore=""
+              data-lpignore="true"
+              data-bwignore=""
+              data-form-type="other"
               aria-describedby={prompt.retry === '' ? undefined : retryId}
               onKeyDown={onFieldKey}
               onCompositionEnd={() => {
@@ -212,7 +234,13 @@ export default function SecurePromptDialog({ prompt, api, store }: SecurePromptD
           </label>
         )}
         <div className={styles.actions}>
-          <button type="button" className={styles.button} aria-disabled={busy} onClick={onCancel}>
+          <button
+            type="button"
+            className={styles.button}
+            aria-disabled={busy}
+            onClick={onCancel}
+            onKeyDown={onButtonKey}
+          >
             {confirm ? 'No' : 'Cancel'}
           </button>
           <button
@@ -220,6 +248,7 @@ export default function SecurePromptDialog({ prompt, api, store }: SecurePromptD
             className={styles.primary}
             aria-disabled={busy}
             data-autofocus={confirm ? '' : undefined}
+            onKeyDown={onButtonKey}
           >
             {confirm ? 'Yes' : 'Unlock'}
           </button>
