@@ -354,6 +354,15 @@ languages, KaTeX and Lexical plugins load lazily.
   its persisted row lands. A reload or reconnect mid-run brings the live card
   back on its next chunk without its command: the bootstrap lists no live
   runs.
+- One `!` command runs per session at a time from a tab: a second one while a
+  run is live is refused with a note and the draft stays, so a person waits
+  for the command or stops it first.
+- The live card's "N earlier lines" counts within the 256 KiB of output the
+  tab holds, so a run past that cap reports the lines it trimmed, not every
+  line the command wrote.
+- A background top-level session's failure exists only in its toast: opening
+  that session later shows no error row, and a person who missed the toast
+  has to read the log to learn why the turn failed.
 - A re-authentication request is a toast with a Sign in action, not a dialog
   that opens by itself as in the TUI. While a dialog stands the toast's
   action is mouse-only: the dialog on top owns the keyboard, and the tab
