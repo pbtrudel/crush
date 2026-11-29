@@ -54,3 +54,59 @@ test('the chat has no serious accessibility violations', async ({ page, chatApp 
   await expect(link).toBeInViewport()
   expect(await seriousViolations(page)).toEqual([])
 })
+
+// watchCsp fails a composer scan that broke the content security policy,
+// the same way the composer spec's own listener does: the menu and the
+// picker are surfaces Task 19 has to prove stay inside the policy. The
+// securitypolicyviolation listener feeds the console channel Chrome
+// already uses, so one list carries both.
+async function watchCsp(page: Page): Promise<string[]> {
+  const violations: string[] = []
+  page.on('console', (message) => {
+    if (message.type() === 'error' && /Content Security Policy/i.test(message.text())) {
+      violations.push(`console: ${message.text()}`)
+    }
+  })
+  await page.addInitScript(() => {
+    window.addEventListener('securitypolicyviolation', (event) => {
+      const blocked = event.blockedURI === '' ? 'inline' : event.blockedURI
+      console.error(
+        `Content Security Policy: ${event.violatedDirective} blocked ${blocked}` +
+          ` at ${event.sourceFile}:${event.lineNumber}`,
+      )
+    })
+  })
+  return violations
+}
+
+async function openComposer(page: Page, launchUrl: string) {
+  await page.goto(launchUrl)
+  await page.getByRole('navigation', { name: 'Sessions' }).getByText('Compose a prompt', { exact: true }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Compose a prompt' })).toBeVisible()
+}
+
+test('the composer has no serious accessibility violations, menu open', async ({ page, composerApp }) => {
+  const violations = await watchCsp(page)
+  await openComposer(page, composerApp.launchUrl)
+  await page.getByRole('textbox', { name: 'Message' }).click()
+  await page.keyboard.type('/')
+  const menu = page.getByRole('listbox', { name: 'Commands' })
+  await expect(menu).toBeVisible()
+  // The scan needs the answered rows, not the loading state.
+  await expect(menu.getByRole('option').first()).toBeVisible()
+  await page.getByRole('button', { name: /^Model:/ }).focus()
+
+  expect(await seriousViolations(page)).toEqual([])
+  expect(violations, 'the composer menu broke the content security policy').toEqual([])
+})
+
+test('the composer has no serious accessibility violations, model picker open', async ({ page, composerApp }) => {
+  const violations = await watchCsp(page)
+  await openComposer(page, composerApp.launchUrl)
+  await page.getByRole('button', { name: /^Model:/ }).click()
+  const panel = page.getByRole('dialog', { name: 'Model' })
+  await expect(panel.getByRole('radio', { name: 'Model One' })).toBeVisible()
+
+  expect(await seriousViolations(page)).toEqual([])
+  expect(violations, 'the model picker broke the content security policy').toEqual([])
+})

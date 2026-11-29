@@ -38,7 +38,7 @@ interface RunningWebfake {
 
 interface StartOptions {
   // scenario picks the seed; m1 is the default the shell specs use.
-  scenario?: 'm1' | 'm2'
+  scenario?: 'm1' | 'm2' | 'm3'
   // pendingOnFile asks the fake to hold the M1 permission until the spec
   // writes the file, so the change never races a slow page load.
   pendingOnFile?: boolean
@@ -181,7 +181,7 @@ process.once('exit', () => {
 })
 
 export const test = base.extend<
-  { freshApp: PendingWebfake; streamApp: StreamWebfake },
+  { freshApp: PendingWebfake; streamApp: StreamWebfake; composerApp: Webfake },
   { app: Webfake; chatApp: Webfake }
 >({
   // app is the worker's gateway, shared by every spec that just needs a seeded
@@ -217,6 +217,15 @@ export const test = base.extend<
       throw new Error('webfake did not get a stream file')
     }
     await use({ ...running.app, streamFile })
+    await running.stop()
+  },
+  // composerApp is a fresh M3 gateway per test: a send changes the session it
+  // lands in, so no two tests may share one. A fresh gateway also means a
+  // fresh project directory and a fresh origin, so one test's drafts cannot
+  // leak into another's.
+  composerApp: async ({}, use) => {
+    const running = await startWebfake({ scenario: 'm3' })
+    await use(running.app)
     await running.stop()
   },
   // freshApp is a gateway started for one test, for a spec that has to see a
