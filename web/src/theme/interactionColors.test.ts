@@ -9,28 +9,7 @@ import signInCss from '../interactions/signin/SignInDialog.module.css?raw'
 import liveShellCss from '../conversation/LiveShell.module.css?raw'
 import diffCss from '../tools/DiffView.module.css?raw'
 import { contrast, rgbOf, vars } from './contrast'
-import app from './app.css?raw'
-import design from './design-platform.css?raw'
-
-const light = new Map([...vars(design, 'light'), ...vars(app, 'light')])
-const dark = new Map([...vars(design, 'dark'), ...vars(app, 'dark')])
-
-// below answers every ink of pairs under 4.5:1 on its surface. A pair names
-// custom properties of the local sheet or a literal token.
-export function below(sheet: Map<string, string>, local: Map<string, string>, pairs: [string, string][]) {
-  return pairs
-    .map(([ink, surface]) => {
-      const ratio = contrast(rgbOf(local.get(ink) ?? ink, sheet), rgbOf(local.get(surface) ?? surface, sheet))
-      return { ink, surface, ratio: Number(ratio.toFixed(2)) }
-    })
-    .filter((entry) => entry.ratio < 4.5)
-}
-
-// themes reads a sheet's light block, and its dark block on top of it.
-export function themes(css: string) {
-  const lightLocal = vars(css, 'light')
-  return { lightLocal, darkLocal: new Map([...lightLocal, ...vars(css, 'dark')]) }
-}
+import { below, darkSheet, lightSheet, themes } from './sheetContrast'
 
 // rule reads one property of one rule, so a test can pin which token a
 // selector spends.
@@ -61,11 +40,11 @@ describe('approval card colours', () => {
   const { lightLocal, darkLocal } = themes(approvalCss)
 
   it('keeps every ink at 4.5:1 in the light theme', () => {
-    expect(below(light, lightLocal, pairs)).toEqual([])
+    expect(below(lightSheet, lightLocal, pairs)).toEqual([])
   })
 
   it('keeps every ink at 4.5:1 in the dark theme', () => {
-    expect(below(dark, darkLocal, pairs)).toEqual([])
+    expect(below(darkSheet, darkLocal, pairs)).toEqual([])
   })
 
   // The warning token is 1.99:1 on its own tint in the light theme, so the
@@ -88,8 +67,8 @@ describe('approval card colours', () => {
   // theme. The token itself is the theme's input surface, never a tint.
   it('paints the card on an opaque surface', () => {
     expect(lightLocal.get('approval-surface')).toBe('var(--dsw-specific-input-major)')
-    expect(rgbOf(lightLocal.get('approval-surface') ?? '', light)).toEqual([255, 255, 255])
-    expect(rgbOf(darkLocal.get('approval-surface') ?? '', dark)).toEqual([44, 44, 46])
+    expect(rgbOf(lightLocal.get('approval-surface') ?? '', lightSheet)).toEqual([255, 255, 255])
+    expect(rgbOf(darkLocal.get('approval-surface') ?? '', darkSheet)).toEqual([44, 44, 46])
   })
 
   // A flagged request denies on Enter and paints its approving buttons in
@@ -117,19 +96,19 @@ describe('question card colours', () => {
   const { lightLocal, darkLocal } = themes(questionCss)
 
   it('keeps every ink at 4.5:1 in the light theme', () => {
-    expect(below(light, lightLocal, pairs)).toEqual([])
+    expect(below(lightSheet, lightLocal, pairs)).toEqual([])
   })
 
   it('keeps every ink at 4.5:1 in the dark theme', () => {
-    expect(below(dark, darkLocal, pairs)).toEqual([])
+    expect(below(darkSheet, darkLocal, pairs)).toEqual([])
   })
 
   // A card is only legible if nothing behind it shows through, in either
   // theme. The token itself is the theme's input surface, never a tint.
   it('paints the card on an opaque surface', () => {
     expect(lightLocal.get('question-surface')).toBe('var(--dsw-specific-input-major)')
-    expect(rgbOf(lightLocal.get('question-surface') ?? '', light)).toEqual([255, 255, 255])
-    expect(rgbOf(darkLocal.get('question-surface') ?? '', dark)).toEqual([44, 44, 46])
+    expect(rgbOf(lightLocal.get('question-surface') ?? '', lightSheet)).toEqual([255, 255, 255])
+    expect(rgbOf(darkLocal.get('question-surface') ?? '', darkSheet)).toEqual([44, 44, 46])
   })
 
   // The checked and hovered rows paint their own surface, so the inks above
@@ -168,8 +147,8 @@ describe('the diff inside a card', () => {
   const { lightLocal, darkLocal } = themes(diffCss)
 
   it('keeps the additions and deletions at 4.5:1 in both themes', () => {
-    expect(below(light, lightLocal, pairs)).toEqual([])
-    expect(below(dark, darkLocal, pairs)).toEqual([])
+    expect(below(lightSheet, lightLocal, pairs)).toEqual([])
+    expect(below(darkSheet, darkLocal, pairs)).toEqual([])
   })
 
   it('pins the dark deletion ink', () => {
@@ -203,8 +182,8 @@ describe('dialog and notice colours', () => {
   for (const [name, css, pairs] of sheets) {
     const { lightLocal, darkLocal } = themes(css)
     it(`keeps the ${name} inks at 4.5:1 in both themes`, () => {
-      expect(below(light, lightLocal, pairs)).toEqual([])
-      expect(below(dark, darkLocal, pairs)).toEqual([])
+      expect(below(lightSheet, lightLocal, pairs)).toEqual([])
+      expect(below(darkSheet, darkLocal, pairs)).toEqual([])
     })
   }
 
@@ -213,14 +192,14 @@ describe('dialog and notice colours', () => {
   it('paints the dialog and the notices on opaque surfaces', () => {
     const modal = themes(modalCss)
     expect(modal.lightLocal.get('modal-surface')).toBe('var(--dsw-alias-bg-layer-1)')
-    expect(rgbOf(modal.lightLocal.get('modal-surface') ?? '', light)).toEqual([255, 255, 255])
+    expect(rgbOf(modal.lightLocal.get('modal-surface') ?? '', lightSheet)).toEqual([255, 255, 255])
     expect(modal.darkLocal.get('modal-surface')).toBe('var(--dsw-alias-bg-layer-2)')
-    expect(rgbOf(modal.darkLocal.get('modal-surface') ?? '', dark)).toEqual([44, 44, 46])
+    expect(rgbOf(modal.darkLocal.get('modal-surface') ?? '', darkSheet)).toEqual([44, 44, 46])
     const notices = themes(noticesCss)
     expect(notices.lightLocal.get('notice-surface')).toBe('var(--dsw-alias-bg-layer-1)')
-    expect(rgbOf(notices.lightLocal.get('notice-surface') ?? '', light)).toEqual([255, 255, 255])
+    expect(rgbOf(notices.lightLocal.get('notice-surface') ?? '', lightSheet)).toEqual([255, 255, 255])
     expect(notices.darkLocal.get('notice-surface')).toBe('var(--dsw-alias-bg-layer-2)')
-    expect(rgbOf(notices.darkLocal.get('notice-surface') ?? '', dark)).toEqual([44, 44, 46])
+    expect(rgbOf(notices.darkLocal.get('notice-surface') ?? '', darkSheet)).toEqual([44, 44, 46])
   })
 
   // The AWS card spends the notice's own inks: the command, the link, the
@@ -252,8 +231,8 @@ describe('sign-in dialog colours', () => {
   ]
 
   it('keeps the provider row, the flow and the signed-in note at 4.5:1 in both themes', () => {
-    expect(below(light, modal.lightLocal, pairs)).toEqual([])
-    expect(below(dark, modal.darkLocal, pairs)).toEqual([])
+    expect(below(lightSheet, modal.lightLocal, pairs)).toEqual([])
+    expect(below(darkSheet, modal.darkLocal, pairs)).toEqual([])
   })
 
   it('spends the pinned modal inks on the opaque dialog surface', () => {
@@ -265,8 +244,8 @@ describe('sign-in dialog colours', () => {
     expect(rule(signInCss, '.host', 'color')).toBe('var(--modal-secondary-fg)')
     // No ink of its own: a local colour here would escape the modal's pins.
     expect(vars(signInCss, 'light').size).toBe(0)
-    expect(rgbOf(modal.lightLocal.get('modal-surface') ?? '', light)).toEqual([255, 255, 255])
-    expect(rgbOf(modal.darkLocal.get('modal-surface') ?? '', dark)).toEqual([44, 44, 46])
+    expect(rgbOf(modal.lightLocal.get('modal-surface') ?? '', lightSheet)).toEqual([255, 255, 255])
+    expect(rgbOf(modal.darkLocal.get('modal-surface') ?? '', darkSheet)).toEqual([44, 44, 46])
   })
 })
 
@@ -280,16 +259,16 @@ describe('live shell colours', () => {
   ]
 
   it('keeps the status and the stop button at 4.5:1 in both themes', () => {
-    expect(below(light, lightLocal, pairs)).toEqual([])
-    expect(below(dark, darkLocal, pairs)).toEqual([])
+    expect(below(lightSheet, lightLocal, pairs)).toEqual([])
+    expect(below(darkSheet, darkLocal, pairs)).toEqual([])
   })
 
   // The card stands over the log, so nothing behind it may show through.
   it('paints the card on an opaque surface', () => {
     expect(lightLocal.get('shell-surface')).toBe('var(--dsw-alias-bg-layer-1)')
-    expect(rgbOf(lightLocal.get('shell-surface') ?? '', light)).toEqual([255, 255, 255])
+    expect(rgbOf(lightLocal.get('shell-surface') ?? '', lightSheet)).toEqual([255, 255, 255])
     expect(darkLocal.get('shell-surface')).toBe('var(--dsw-alias-bg-layer-2)')
-    expect(rgbOf(darkLocal.get('shell-surface') ?? '', dark)).toEqual([44, 44, 46])
+    expect(rgbOf(darkLocal.get('shell-surface') ?? '', darkSheet)).toEqual([44, 44, 46])
   })
 })
 
@@ -306,8 +285,8 @@ describe('the shell mode of the composer', () => {
   ]
 
   it('keeps the badge, the Run label and the shell hint at 4.5:1 in both themes', () => {
-    expect(below(light, lightLocal, pairs)).toEqual([])
-    expect(below(dark, darkLocal, pairs)).toEqual([])
+    expect(below(lightSheet, lightLocal, pairs)).toEqual([])
+    expect(below(darkSheet, darkLocal, pairs)).toEqual([])
   })
 
   // The border is the card's edge, a non-text boundary: 3:1 against the
@@ -316,8 +295,8 @@ describe('the shell mode of the composer', () => {
   // the dark card takes amber-400 as it is (8.21:1).
   it('keeps the shell border at 3:1 on the card in both themes', () => {
     for (const [sheet, local] of [
-      [light, lightLocal],
-      [dark, darkLocal],
+      [lightSheet, lightLocal],
+      [darkSheet, darkLocal],
     ] as const) {
       const ratio = contrast(
         rgbOf(local.get('shell-border') ?? '', sheet),

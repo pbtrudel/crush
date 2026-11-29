@@ -31,6 +31,10 @@ its header comment and lists what changed:
   (`packages/client/ui-approval/src/client/ApprovalPanel.module.css`).
 - `web/src/interactions/QuestionCard.module.css`
   (`packages/client/ui-user-questions/src/client/QuestionComposer.module.css`).
+- `web/src/right/Dock.module.css`
+  (`packages/client/ui-dockkit/src/components/dockkit.module.css`).
+- `web/src/right/GuideTab.module.css`
+  (`packages/client/ui-sidebar-right/src/client/tabs/guide/GuideBody.module.css`).
 
 MIT License
 

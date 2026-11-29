@@ -14,6 +14,7 @@ import {
 
 import { isComposingKey } from '../composer/editor/keymap'
 import { land } from '../interactions/focus'
+import { rightToggle } from '../right/control'
 import {
   applyTheme,
   readPreference,
@@ -49,6 +50,10 @@ export interface AppFrameProps {
   // storage carries the theme preference; a test injects an in-memory one and
   // the browser falls back to localStorage.
   storage?: Storage
+  // requests is how many permission and question cards wait for the person.
+  // One arriving while the narrow overlay stands dismisses it, so the card
+  // is not behind it (Ruling R14).
+  requests?: number
 }
 
 // SessionChoiceContext carries the callback a sidebar calls when the person
@@ -115,6 +120,7 @@ export default function AppFrame({
   children,
   covered = false,
   storage,
+  requests = 0,
   onRightDismiss,
 }: AppFrameProps) {
   const [collapsed, setCollapsed] = useState(false)
@@ -135,9 +141,6 @@ export default function AppFrame({
   // focusMain records that the drawer closed because a session was picked, so
   // the next render moves the focus into the conversation.
   const focusMain = useRef(false)
-  // heldRight records that the side panel held the focus, so the frame can
-  // hand it on when the panel goes (Ruling M6).
-  const heldRight = useRef(false)
   // askedDrawer records that opening the drawer already asked for the
   // panel's close, so a caller that keeps it open is not asked again.
   const askedDrawer = useRef(false)
@@ -318,6 +321,17 @@ export default function AppFrame({
     setDrawerOpen(false)
   }, [drawerOpen, narrow])
 
+  // The overlay's Close button sits beside the column, so the column's own
+  // hand-back cannot measure it: the frame hands the focus to the header
+  // toggle itself (Rulings M6, M27).
+  const closeRightOverlay = () => {
+    if (onRightDismiss === undefined) {
+      return
+    }
+    onRightDismiss()
+    queueMicrotask(() => land(rightToggle()))
+  }
+
   const drawerModal = narrow && drawerOpen
   // Ruling R15: the panel takes a column only while the window holds the
   // sidebar (its width, or the rail), the conversation's 400 px, the
@@ -441,7 +455,8 @@ export default function AppFrame({
 
   // Opening the overlay takes the focus: the conversation behind it is
   // inert, so a focus left there would go nowhere. A panel that already
-  // holds the focus keeps it, where it was.
+  // holds the focus keeps it, where it was. The frame's own close control
+  // is not the place to start: the panel's first control is.
   useEffect(() => {
     if (!rightOverlay) {
       return
@@ -450,33 +465,27 @@ export default function AppFrame({
     if (element === null || element.contains(document.activeElement)) {
       return
     }
-    const first = element.querySelector<HTMLElement>(focusableSelector)
+    const first = [...element.querySelectorAll<HTMLElement>(focusableSelector)].find(
+      (control) => !control.matches('[data-overlay-close]'),
+    )
     ;(first ?? element).focus()
   }, [rightOverlay])
 
-  // The panel hands the focus on when it goes, to the header toggle the
-  // conversation renders or whatever land() finds next (Rulings M6, M27).
-  // A focus move inside the panel does not re-render the frame, so the
-  // listener records the containment where it happens.
+  // The column hands the focus on when the panel goes (RightColumn's
+  // useFocusLeave, Ruling M6): this frame tracks nothing of its own.
+
+  // Ruling R14: a permission or question card arriving for the selected
+  // session dismisses the narrow overlay, which would otherwise stand in
+  // front of the card it asks the person to answer. seenRequests is the
+  // count the last commit showed, so only an arrival asks.
+  const seenRequests = useRef(requests)
   useEffect(() => {
-    if (!hasRight) {
-      if (heldRight.current) {
-        heldRight.current = false
-        land(document.querySelector<HTMLElement>('[data-right-toggle]'))
-      }
-      return
+    const arrived = requests > seenRequests.current
+    seenRequests.current = requests
+    if (arrived && narrow && rightOverlay && onRightDismiss !== undefined) {
+      onRightDismiss()
     }
-    const element = aside.current
-    if (element === null) {
-      return
-    }
-    const record = () => {
-      heldRight.current = element.contains(document.activeElement)
-    }
-    record()
-    document.addEventListener('focusin', record)
-    return () => document.removeEventListener('focusin', record)
-  }, [hasRight])
+  }, [narrow, onRightDismiss, requests, rightOverlay])
 
   const sidebarHidden = narrow ? !drawerOpen : collapsed
   const rightNow = shownRight ?? defaultRightWidth(viewport, leftWidth)
@@ -577,6 +586,19 @@ export default function AppFrame({
                 data-overlay={rightOverlay ? 'true' : 'false'}
                 tabIndex={-1}
               >
+                {rightOverlay && onRightDismiss !== undefined ? (
+                  <div className={styles.rightHead}>
+                    <button
+                      type="button"
+                      className={styles.rightClose}
+                      data-overlay-close=""
+                      aria-label="Close the side panel"
+                      onClick={closeRightOverlay}
+                    >
+                      Close
+                    </button>
+                  </div>
+                ) : null}
                 {right}
               </aside>
             </>

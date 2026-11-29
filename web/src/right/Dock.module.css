@@ -1,0 +1,261 @@
+/* Adapted from DeepSeek Harness
+ * packages/client/ui-dockkit/src/components/dockkit.module.css at
+ * 4b399c39a6d1479cd84ca591b4d7c88e24d38a96 (MIT; see
+ * web/THIRD_PARTY_NOTICES.md). Kept: the 38px strip whose 28px band sits
+ * at its bottom, the chip geometry with its close mark over the title's
+ * last pixels, the title fade, the 28px icon buttons, the pane body and
+ * the divider with a widened pointer target. Changed: no float, drag,
+ * drop-hint, menu, slot or macOS chrome rules (the dock has two docked
+ * panes and no drag); the close mark is a pointer-only span beside the
+ * tab's own button; the panes share the width through --dock-split; the
+ * divider owns a 1px track instead of a 0.5px hairline, so it is a grid
+ * column rather than a seam; every ink is a local property on an opaque
+ * surface, pinned by theme/rightColors.test.ts, and the hover fill is the
+ * opaque tag fill instead of a translucent wash a contrast test cannot
+ * measure. */
+.panel {
+  --dock-surface: var(--dsw-alias-bg-base);
+  --dock-tab-fg: var(--dsw-alias-label-secondary);
+  --dock-tab-active-fg: var(--dsw-alias-label-primary);
+  --dock-tab-active-bg: var(--dsw-alias-markdown-tag);
+  --dock-tab-hover-bg: var(--dsw-alias-markdown-tag);
+  --dock-control-fg: var(--dsw-alias-label-secondary);
+  --dock-empty-fg: var(--dsw-alias-label-tertiary);
+  --dock-rule: var(--dsw-alias-border-l2);
+  --dock-focus: var(--dsw-alias-state-business-primary);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--dock-surface);
+  color: var(--dock-tab-active-fg);
+}
+
+.panes {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.panes[data-split='true'] {
+  grid-template-columns: minmax(0, var(--dock-split, 50%)) 1px minmax(0, 1fr);
+}
+
+.divider {
+  position: relative;
+  z-index: 1;
+  background: var(--dock-rule);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.divider::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  right: -4px;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.tabStrip {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  height: 28px;
+  padding: 10px 6px 0 10px;
+}
+
+.stripTabs {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 2px;
+  align-items: center;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.stripTabs::-webkit-scrollbar {
+  display: none;
+}
+
+.stripFill {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.stripChrome {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  height: 28px;
+}
+
+.tab {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 80px;
+  max-width: 170px;
+  height: 28px;
+  border-radius: var(--dsw-radius-sm);
+  color: var(--dock-tab-fg);
+}
+
+.tabButton {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tabButton:focus-visible {
+  outline: 2px solid var(--dock-focus);
+  outline-offset: -2px;
+}
+
+.tabTitle {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  mask-image: linear-gradient(to right, black calc(100% - 16px), transparent);
+}
+
+/* While the close mark shows, the title fades out before it. */
+.tabActive .tabTitle,
+.tab:focus-within .tabTitle {
+  mask-image: linear-gradient(to right, black calc(100% - 30px), transparent calc(100% - 14px));
+}
+
+.tabClose {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--dsw-radius-sm);
+  color: var(--dock-tab-fg);
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tabActive .tabClose,
+.tab:focus-within .tabClose {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: hover) {
+  .tab:hover {
+    background: var(--dock-tab-hover-bg);
+  }
+
+  .tab:hover .tabClose {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .tab:hover .tabTitle {
+    mask-image: linear-gradient(to right, black calc(100% - 30px), transparent calc(100% - 14px));
+  }
+
+  .iconButton:hover {
+    background: var(--dock-tab-hover-bg);
+  }
+}
+
+.tabActive {
+  background: var(--dock-tab-active-bg);
+  color: var(--dock-tab-active-fg);
+}
+
+/* A lone pane's lone guide is a label, not a choice. */
+.tab.tabQuiet,
+.tab.tabQuiet:hover {
+  background: transparent;
+  color: var(--dock-tab-active-fg);
+}
+
+.tab.tabQuiet .tabButton {
+  cursor: default;
+}
+
+.tab.tabQuiet .tabTitle {
+  mask-image: none;
+}
+
+.iconButton {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dock-control-fg);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.iconButton:focus-visible {
+  outline: 2px solid var(--dock-focus);
+  outline-offset: -2px;
+}
+
+.paneBody {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.paneBody:focus {
+  outline: none;
+}
+
+.empty {
+  margin: 0;
+  padding: 12px;
+  color: var(--dock-empty-fg);
+  font-size: 13px;
+}

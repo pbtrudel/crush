@@ -1,0 +1,78 @@
+/* Adapted from DeepSeek Harness
+ * packages/client/ui-sidebar-right/src/client/tabs/guide/GuideBody.module.css
+ * at 4b399c39a6d1479cd84ca591b4d7c88e24d38a96 (MIT; see
+ * web/THIRD_PARTY_NOTICES.md). Kept: one centred column at a 14px gap,
+ * lifted above the middle by a spacer, starting at the top when taller
+ * than the pane. Changed: no compass glyph, no More card and no pins
+ * (the guide offers the kinds this milestone has); a capsule is a plain
+ * button on the opaque tag fill; the inks are local properties pinned
+ * by theme/rightColors.test.ts. */
+.guide {
+  --guide-surface: var(--dsw-alias-bg-base);
+  --guide-entry-bg: var(--dsw-alias-markdown-tag);
+  --guide-entry-fg: var(--dsw-alias-label-primary);
+  --guide-description-fg: var(--dsw-alias-label-secondary);
+  --guide-empty-fg: var(--dsw-alias-label-tertiary);
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 14px;
+  align-items: center;
+  justify-content: safe center;
+  box-sizing: border-box;
+  padding: 14px 24px;
+  overflow-y: auto;
+  background: var(--guide-surface);
+}
+
+.guide::after {
+  content: '';
+  flex: 0 1 10%;
+}
+
+.entries {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(100%, 320px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entry {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px 16px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--guide-entry-bg);
+  color: var(--guide-entry-fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.entry:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
+.entryTitle {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.entryDescription {
+  color: var(--guide-description-fg);
+  font-size: 12px;
+}
+
+.empty {
+  margin: 0;
+  color: var(--guide-empty-fg);
+  font-size: 13px;
+}

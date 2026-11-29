@@ -1,0 +1,229 @@
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
+
+import { useStore } from '../store/store'
+import { tabBodies, type TabBodies } from './bodies'
+import {
+  activateTab,
+  closePane,
+  closeTab,
+  focusPane,
+  moveToOtherPane,
+  openTab,
+  paneOf,
+  resizeSplit,
+  retargetTab,
+  splitPane,
+  type DockLayout,
+} from './dock'
+import GuideTab from './GuideTab'
+import { layoutOf, type RightLayouts } from './layouts'
+import Pane from './Pane'
+import type { RightServices } from './services'
+import { tabDomId, type TabKind, type TabRecord } from './tabs'
+import styles from './Dock.module.css'
+
+// rightPanelMarker is the budget check's marker for this lazy chunk.
+export const rightPanelMarker = 'crush-lazy:right-panel'
+
+export interface RightPanelProps {
+  sessionId: string
+  layouts: RightLayouts
+  services: RightServices
+  // focusPending asks for the focused pane's active tab to take the focus;
+  // onFocused says it has.
+  focusPending: boolean
+  onFocused(): void
+  onCollapse(): void
+  // bodies is the body registry; a test passes its own.
+  bodies?: TabBodies
+}
+
+// RightPanel is the dock: one or two panes of tabs from the session's
+// layout. Every change goes through the layouts store, which saves it.
+export default function RightPanel({
+  sessionId,
+  layouts,
+  services,
+  focusPending,
+  onFocused,
+  onCollapse,
+  bodies = tabBodies,
+}: RightPanelProps) {
+  const layout = useStore(layouts, (state) => layoutOf(state, sessionId))
+  const panes = useRef<HTMLDivElement>(null)
+  // focusTab names the tab the next commit hands the focus to: a close or
+  // a move by keyboard, a split or a guide pick leaves it on a control
+  // that is gone otherwise.
+  const focusTab = useRef<string | null>(null)
+  const stopDrag = useRef<(() => void) | null>(null)
+  // A drag holds its share here and writes the layout once, when the
+  // pointer is up (Ruling R13): a move must not touch storage.
+  const dragged = useRef<number | null>(null)
+  const [dragSplit, setDragSplit] = useState<number | null>(null)
+
+  // apply runs one change against the current layout and answers it, so
+  // a handler can read where the focus belongs next.
+  const apply = useCallback(
+    (change: (current: DockLayout) => DockLayout): DockLayout => {
+      const next = change(layouts.layoutFor(sessionId))
+      layouts.update(sessionId, () => next)
+      return next
+    },
+    [layouts, sessionId],
+  )
+
+  useEffect(() => {
+    const share = dragSplit ?? layout.split
+    panes.current?.style.setProperty('--dock-split', `${Math.round(share * 1000) / 10}%`)
+  }, [dragSplit, layout.split])
+
+  useEffect(() => {
+    if (!focusPending) {
+      return
+    }
+    const current = layouts.layoutFor(sessionId)
+    const pane = current.panes[current.focused] ?? current.panes[0]
+    document.getElementById(tabDomId(pane.active))?.focus()
+    onFocused()
+  }, [focusPending, layouts, onFocused, sessionId])
+
+  // Runs after every commit, and acts once per request.
+  useEffect(() => {
+    const id = focusTab.current
+    if (id === null) {
+      return
+    }
+    focusTab.current = null
+    document.getElementById(tabDomId(id))?.focus()
+  })
+
+  useEffect(() => () => stopDrag.current?.(), [])
+
+  const close = (id: string, keyboard: boolean) => {
+    const pane = paneOf(layouts.layoutFor(sessionId), id)
+    const next = apply((current) => closeTab(current, id))
+    if (keyboard) {
+      focusTab.current = (next.panes[pane] ?? next.panes[0]).active
+    }
+  }
+
+  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const element = panes.current
+    if (event.button !== 0 || element === null) {
+      return
+    }
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    const box = element.getBoundingClientRect()
+    const move = (moveEvent: PointerEvent) => {
+      if (box.width <= 0) {
+        return
+      }
+      // The clamp is the layout's, so the share shown is the share saved.
+      const share = resizeSplit(layouts.layoutFor(sessionId), (moveEvent.clientX - box.left) / box.width).split
+      dragged.current = share
+      setDragSplit(share)
+    }
+    const stop = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', stop)
+      window.removeEventListener('pointercancel', stop)
+      window.removeEventListener('lostpointercapture', stop)
+      stopDrag.current = null
+      const share = dragged.current
+      dragged.current = null
+      setDragSplit(null)
+      if (share !== null) {
+        apply((current) => resizeSplit(current, share))
+      }
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', stop)
+    window.addEventListener('pointercancel', stop)
+    window.addEventListener('lostpointercapture', stop)
+    stopDrag.current = stop
+  }
+
+  const available = (Object.keys(bodies) as TabKind[]).filter((kind) => kind !== 'preview')
+
+  const body = (tab: TabRecord, paneIndex: number) => {
+    if (tab.kind === 'guide') {
+      return (
+        <GuideTab
+          available={available}
+          onPick={(kind) => {
+            const next = apply((current) => openTab(current, kind, '', { replace: tab.id }))
+            focusTab.current = next.panes[next.focused].active
+          }}
+        />
+      )
+    }
+    const Body = bodies[tab.kind]
+    if (Body === undefined) {
+      return <p className={styles.empty}>This tab cannot be shown.</p>
+    }
+    return (
+      <Body
+        key={tab.id}
+        tab={tab}
+        sessionId={sessionId}
+        services={services}
+        open={(kind, target) =>
+          apply((current) =>
+            openTab(current, kind, target, { pane: current.panes.length === 2 ? 1 - paneIndex : paneIndex }),
+          )
+        }
+        retarget={(target) => apply((current) => retargetTab(current, tab.id, target))}
+      />
+    )
+  }
+
+  return (
+    <div className={styles.panel} data-lazy={rightPanelMarker}>
+      <div ref={panes} className={styles.panes} data-split={layout.panes.length === 2 ? 'true' : 'false'}>
+        {layout.panes.map((pane, index) => (
+          <Fragment key={index}>
+            {index === 1 ? (
+              <div
+                className={styles.divider}
+                role="separator"
+                aria-label="Resize panes"
+                aria-orientation="vertical"
+                onPointerDown={startResize}
+              />
+            ) : null}
+            <Pane
+              layout={layout}
+              index={index}
+              onActivate={(id) => apply((current) => activateTab(current, id))}
+              onClose={close}
+              onMove={(id) => {
+                apply((current) => moveToOtherPane(current, id))
+                focusTab.current = id
+              }}
+              onSplit={() => {
+                const next = apply(splitPane)
+                focusTab.current = next.panes[next.panes.length - 1].active
+              }}
+              onClosePane={() => {
+                const next = apply((current) => closePane(current, index))
+                focusTab.current = next.panes[0].active
+              }}
+              onCollapse={onCollapse}
+              onFocusPane={() => apply((current) => focusPane(current, index))}
+            >
+              {body(layout.tabs[pane.active], index)}
+            </Pane>
+          </Fragment>
+        ))}
+      </div>
+    </div>
+  )
+}

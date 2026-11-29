@@ -24,6 +24,13 @@
   white-space: nowrap;
 }
 
+.headerEnd {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+}
+
 .body {
   position: relative;
   display: flex;

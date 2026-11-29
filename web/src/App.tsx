@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
 import type { ApiClient } from './api/http'
 import ConnectionStatus from './app/ConnectionStatus'
@@ -16,8 +16,14 @@ import SignInDialog from './interactions/signin/SignInDialog'
 import SignInWatch from './interactions/signin/SignInWatch'
 import { SignInContext, createSignInLauncher } from './interactions/signin/launcher'
 import AppFrame from './layout/AppFrame'
+import { createRightApi } from './right/api'
+import { RightPanelContext, type RightPanelControl } from './right/control'
+import { openTab, setOpen } from './right/dock'
+import { createRightLayouts, layoutOf } from './right/layouts'
+import RightColumn from './right/RightColumn'
+import type { RightServices } from './right/services'
 import SidebarContainer from './sidebar/SidebarContainer'
-import { secureDialogPrompt, type AppState, type AppStore } from './store/app'
+import { permissionCount, questionFor, secureDialogPrompt, type AppState, type AppStore } from './store/app'
 import { useStore, type Store } from './store/store'
 
 export default function App() {
@@ -66,6 +72,60 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
   const interactions = useMemo(() => createInteractionApi(client), [client])
   const [launcher] = useState(createSignInLauncher)
   const signInRequest = useSyncExternalStore(launcher.subscribe, launcher.get)
+  // The side panel: every session's layout, saved in storage; the
+  // workspace client its tabs read through; and the control the header
+  // toggle and the chat reach it by.
+  const [layouts] = useState(() => createRightLayouts(storage))
+  const rightApi = useMemo(() => createRightApi(client), [client])
+  const services = useMemo<RightServices>(() => ({ api: rightApi, store }), [rightApi, store])
+  const sessionId = useStore(store, (state) => state.selectedSessionId)
+  const workingDir = useStore(store, (state) => state.bootstrap?.working_dir ?? '')
+  const rightOpen = useStore(layouts, (state) => sessionId !== null && layoutOf(state, sessionId).open)
+  // focusPending moves the keyboard to what a button just opened; the
+  // panel clears it once it has.
+  const [focusPending, setFocusPending] = useState(false)
+  const onFocused = useCallback(() => setFocusPending(false), [])
+  const collapse = useCallback(() => {
+    if (sessionId !== null) {
+      layouts.update(sessionId, (layout) => setOpen(layout, false))
+    }
+  }, [layouts, sessionId])
+  const control = useMemo<RightPanelControl | null>(() => {
+    if (sessionId === null) {
+      return null
+    }
+    return {
+      isOpen: rightOpen,
+      workingDir,
+      toggle: () => {
+        layouts.update(sessionId, (layout) => setOpen(layout, !layout.open))
+        setFocusPending(!rightOpen)
+      },
+      open: (kind, target) => {
+        layouts.update(sessionId, (layout) => openTab(layout, kind, target))
+        setFocusPending(true)
+      },
+    }
+  }, [layouts, rightOpen, sessionId, workingDir])
+  // Ruling R14: a permission or question card arriving for the session on
+  // screen dismisses the narrow overlay, which would stand in its way.
+  const requests = useStore(
+    store,
+    (state) => permissionCount(state, sessionId) + (questionFor(state, sessionId) === null ? 0 : 1),
+  )
+  // An empty list means the session list failed to load, not that every
+  // session is gone (the M3 draft rule): nothing is pruned then.
+  const sessionIds = useStore(store, (state) => state.sessions.map((row) => row.id).join('\n'))
+  useEffect(() => {
+    if (sessionIds === '') {
+      return
+    }
+    const live = sessionIds.split('\n')
+    if (sessionId !== null && !live.includes(sessionId)) {
+      live.push(sessionId)
+    }
+    layouts.prune(live)
+  }, [layouts, sessionId, sessionIds])
   // The store and the launcher live as long as the tab, so StrictMode's
   // second subscribe replaces the first: one notice, one toast.
   useEffect(
@@ -80,15 +140,32 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
   const signInInert = securePrompt !== null ? { inert: '' } : {}
   return (
     <SignInContext.Provider value={launcher}>
-      <div data-shell="" {...inert}>
-        <AppFrame
-          covered={modal}
-          sidebar={<SidebarContainer client={client} store={store} />}
-          status={<ConnectionStatus store={store} />}
-        >
-          <ConversationContainer client={client} store={store} storage={storage} />
-        </AppFrame>
-      </div>
+      <RightPanelContext.Provider value={control}>
+        <div data-shell="" {...inert}>
+          <AppFrame
+            covered={modal}
+            sidebar={<SidebarContainer client={client} store={store} />}
+            status={<ConnectionStatus store={store} />}
+            requests={requests}
+            right={
+              sessionId !== null && rightOpen ? (
+                <RightColumn
+                  key={sessionId}
+                  sessionId={sessionId}
+                  layouts={layouts}
+                  services={services}
+                  focusPending={focusPending}
+                  onFocused={onFocused}
+                  onCollapse={collapse}
+                />
+              ) : undefined
+            }
+            onRightDismiss={collapse}
+          >
+            <ConversationContainer client={client} store={store} storage={storage} />
+          </AppFrame>
+        </div>
+      </RightPanelContext.Provider>
       <Toaster toasts={toasts} />
       <SignInWatch store={store} />
       {signInRequest !== null ? (

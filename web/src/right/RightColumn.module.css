@@ -1,0 +1,17 @@
+.column {
+  --column-surface: var(--dsw-alias-bg-base);
+  --column-fg: var(--dsw-alias-label-secondary);
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--column-surface);
+}
+
+.note {
+  margin: 0;
+  padding: 12px;
+  color: var(--column-fg);
+  font-size: 13px;
+}

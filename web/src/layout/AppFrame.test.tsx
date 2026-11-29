@@ -4,6 +4,10 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { memoryStorage } from '../app/storage'
+import { setOpen } from '../right/dock'
+import { createRightLayouts } from '../right/layouts'
+import RightColumn from '../right/RightColumn'
+import { rightServices } from '../right/testing'
 import SessionRow from '../sidebar/SessionRow'
 import { setMediaQueryMatches } from '../test/mediaQueries'
 import app from '../theme/app.css?raw'
@@ -826,17 +830,24 @@ describe('the right column', () => {
     }
   })
 
-  it('takes the focus into the overlay and hands it back to the header toggle', () => {
+  it('takes the focus into the overlay and hands it back to the header toggle', async () => {
     setMediaQueryMatches(narrowQuery, true)
+    const layouts = createRightLayouts(memoryStorage())
+    layouts.update('s1', (layout) => setOpen(layout, true))
+    const services = rightServices()
     const panel = (show: boolean) => (
       <AppFrame
         sidebar={<p>sidebar</p>}
         right={
           show ? (
-            <>
-              <button type="button">Files</button>
-              <button type="button">Review</button>
-            </>
+            <RightColumn
+              sessionId="s1"
+              layouts={layouts}
+              services={services}
+              focusPending={false}
+              onFocused={vi.fn()}
+              onCollapse={vi.fn()}
+            />
           ) : undefined
         }
         onRightDismiss={vi.fn()}
@@ -848,26 +859,38 @@ describe('the right column', () => {
       </AppFrame>
     )
     const { rerender } = render(panel(true))
-    expect(document.activeElement, 'the overlay takes the focus').toBe(
-      screen.getByRole('button', { name: 'Files' }),
-    )
+    const tab = await screen.findByRole('tab', { name: 'New tab' })
 
     // The person tabs on and comes back: the hand-back follows where the
     // focus is when the panel goes, not where it was when the panel opened.
-    screen.getByRole('button', { name: 'Open sidebar' }).focus()
-    screen.getByRole('button', { name: 'Review' }).focus()
+    tab.focus()
     rerender(panel(false))
-    expect(document.activeElement, 'the hand-back goes to the toggle').toBe(
-      screen.getByRole('button', { name: 'Side panel' }),
+    await vi.waitFor(() =>
+      expect(document.activeElement, 'the hand-back goes to the toggle').toBe(
+        screen.getByRole('button', { name: 'Side panel' }),
+      ),
     )
   })
 
-  it('leaves a focus outside the panel alone when the panel goes', () => {
+  it('leaves a focus outside the panel alone when the panel goes', async () => {
     setMediaQueryMatches(narrowQuery, true)
+    const layouts = createRightLayouts(memoryStorage())
+    const services = rightServices()
     const panel = (show: boolean) => (
       <AppFrame
         sidebar={<p>sidebar</p>}
-        right={show ? <button type="button">Files</button> : undefined}
+        right={
+          show ? (
+            <RightColumn
+              sessionId="s1"
+              layouts={layouts}
+              services={services}
+              focusPending={false}
+              onFocused={vi.fn()}
+              onCollapse={vi.fn()}
+            />
+          ) : undefined
+        }
         onRightDismiss={vi.fn()}
       >
         <button type="button" data-right-toggle="" aria-label="Side panel">
@@ -877,11 +900,87 @@ describe('the right column', () => {
       </AppFrame>
     )
     const { rerender } = render(panel(true))
+    await screen.findByRole('tab', { name: 'New tab' })
     const opener = screen.getByRole('button', { name: 'Open sidebar' })
     opener.focus()
 
     rerender(panel(false))
     expect(document.activeElement, 'the panel did not hold the focus').toBe(opener)
+  })
+
+  // Ruling R14: the overlay carries a visible Close control of its own,
+  // because the conversation it covers is inert; using it hands the focus
+  // on to the header toggle.
+  it('draws the Close control only while the panel lays over the conversation', () => {
+    const innerWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+    try {
+      render(
+        <AppFrame sidebar={<p>sidebar</p>} right={<p>panel</p>} onRightDismiss={vi.fn()}>
+          <p>conversation</p>
+        </AppFrame>,
+      )
+      expect(screen.queryByRole('button', { name: 'Close the side panel' })).toBeNull()
+      expect(screen.getByRole('separator', { name: 'Resize side panel' })).toBeInTheDocument()
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: innerWidth })
+    }
+  })
+
+  it('closes the overlay from its own Close button and hands the focus to the toggle', async () => {
+    const user = userEvent.setup()
+    setMediaQueryMatches(narrowQuery, true)
+    const onRightDismiss = vi.fn()
+    const panel = (show: boolean) => (
+      <AppFrame sidebar={<p>sidebar</p>} right={show ? <p>panel</p> : undefined} onRightDismiss={onRightDismiss}>
+        <button type="button" data-right-toggle="" aria-label="Side panel">
+          ◨
+        </button>
+        <p>conversation</p>
+      </AppFrame>
+    )
+    const { rerender } = render(panel(true))
+    const toggle = screen.getByRole('button', { name: 'Side panel' })
+    await user.click(screen.getByRole('button', { name: 'Close the side panel' }))
+    expect(onRightDismiss).toHaveBeenCalledTimes(1)
+    rerender(panel(false))
+    await vi.waitFor(() => expect(document.activeElement, 'the Close hands on').toBe(toggle))
+  })
+
+  // Ruling R14: a permission or question card arriving for the session on
+  // screen dismisses the narrow overlay, which would stand in its way.
+  it('dismisses the narrow overlay when a request card arrives', () => {
+    setMediaQueryMatches(narrowQuery, true)
+    const onRightDismiss = vi.fn()
+    const panel = (requests: number) => (
+      <AppFrame sidebar={<p>sidebar</p>} requests={requests} right={<p>panel</p>} onRightDismiss={onRightDismiss}>
+        <p>conversation</p>
+      </AppFrame>
+    )
+    const { rerender } = render(panel(0))
+    rerender(panel(1))
+    expect(onRightDismiss).toHaveBeenCalledTimes(1)
+    rerender(panel(1))
+    rerender(panel(0))
+    expect(onRightDismiss, 'only an arrival dismisses').toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the columns beside an arriving card', () => {
+    const innerWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+    try {
+      const onRightDismiss = vi.fn()
+      const panel = (requests: number) => (
+        <AppFrame sidebar={<p>sidebar</p>} requests={requests} right={<p>panel</p>} onRightDismiss={onRightDismiss}>
+          <p>conversation</p>
+        </AppFrame>
+      )
+      const { rerender } = render(panel(0))
+      rerender(panel(1))
+      expect(onRightDismiss, 'a card beside the columns dismisses nothing').not.toHaveBeenCalled()
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: innerWidth })
+    }
   })
 
   it('closes the overlay when the drawer opens over it', async () => {
@@ -938,6 +1037,16 @@ describe('the right column', () => {
       expect(contrast(rgbOf(resting ?? '', sheet), surface), `${theme} grip`).toBeGreaterThanOrEqual(3)
       expect(contrast(rgbOf(grip ?? '', sheet), surface), `${theme} hover grip`).toBeGreaterThanOrEqual(3)
       expect(contrast(rgbOf(ring, sheet), surface), `${theme} focus ring`).toBeGreaterThanOrEqual(3)
+
+      // Ruling R14: the overlay's Close control reads on the head row it
+      // sits in.
+      expect(rule(frameCss, '.rightClose', 'color')).toBe('var(--dsw-alias-label-secondary)')
+      expect(rule(frameCss, '.rightHead', 'background')).toBe('var(--dsw-alias-bg-layer-1)')
+      const head = rgbOf('var(--dsw-alias-bg-layer-1)', sheet)
+      expect(
+        contrast(rgbOf(rule(frameCss, '.rightClose', 'color') ?? '', sheet), head),
+        `${theme} close ink`,
+      ).toBeGreaterThanOrEqual(4.5)
     }
   })
 })

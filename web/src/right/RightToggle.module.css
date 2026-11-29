@@ -1,0 +1,35 @@
+.toggle {
+  --toggle-surface: var(--dsw-alias-bg-base);
+  --toggle-fg: var(--dsw-alias-label-secondary);
+  --toggle-hover-bg: var(--dsw-alias-markdown-tag);
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--toggle-fg);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.toggle[aria-expanded='true'] {
+  background: var(--toggle-hover-bg);
+}
+
+.toggle:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) {
+  .toggle:hover {
+    background: var(--toggle-hover-bg);
+  }
+}
