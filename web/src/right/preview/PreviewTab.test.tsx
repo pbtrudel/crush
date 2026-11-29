@@ -54,6 +54,23 @@ describe('PreviewTab', () => {
     expect(screen.getByRole('group', { name: 'Source of guide.md' })).toHaveTextContent('# Guide')
   })
 
+  // The sticky rule in Preview.module.css reaches the banner as the scroll
+  // region's card's first child, with the lines after it: CodePreview's DOM
+  // has to keep that shape.
+  it('puts the code banner first in the card the sticky rule reaches', async () => {
+    const { container } = renderPreview('a.go', async () => text('package a\n'))
+    const region = await screen.findByRole('group', { name: 'Contents of a.go' })
+    expect(region.parentElement).not.toBeNull()
+    expect(region.children, 'one card in the region').toHaveLength(1)
+    const card = region.firstElementChild as HTMLElement
+    const banner = card.firstElementChild as HTMLElement
+    expect(banner.tagName).toBe('DIV')
+    expect(banner).toContainElement(screen.getByRole('button', { name: 'Copy code' }))
+    expect(banner).toContainElement(screen.getByText('go'))
+    expect(banner.nextElementSibling?.tagName, 'the lines follow the banner').toBe('PRE')
+    expect(container.querySelectorAll('[role="group"] > div > div:first-child')).toHaveLength(1)
+  })
+
   // CodeBlock draws one row per line, so a file's last break would be a
   // numbered row with nothing in it.
   it('numbers no empty row for a trailing line break', async () => {
@@ -64,20 +81,36 @@ describe('PreviewTab', () => {
   })
 
   // Ruling R21: the chat's renderer formats 32 KiB and shows the rest as
-  // plain text, so the tab says where formatting stops.
+  // plain text, so the tab says where formatting stops. The renderer cuts
+  // at the last paragraph break at or before the cap, so the note says
+  // near.
   it('says where the Markdown formatting stops', async () => {
     const long = `# Big\n\n${'one line of prose\n'.repeat(2200)}`
     expect(long.length).toBeGreaterThan(32 * 1024)
     renderPreview('docs/big.md', async () => text(long))
     expect(
-      await screen.findByText('Formatting stops after 32 KiB; the rest is shown as plain text.'),
+      await screen.findByText('Formatting stops near 32 KiB; the rest is shown as plain text.'),
     ).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Big' })).toBeInTheDocument()
+  })
+
+  // splitAtCap finds no paragraph break before the cap, so no head is
+  // formatted at all and the whole document is the plain tail.
+  it('says where formatting stops for a document with no break at all', async () => {
+    const long = 'x'.repeat(40 * 1024)
+    renderPreview('docs/wall.md', async () => text(long))
+    expect(
+      await screen.findByText('Formatting stops near 32 KiB; the rest is shown as plain text.'),
+    ).toBeInTheDocument()
+    const rendered = screen.getByRole('group', { name: 'Rendered wall.md' })
+    expect(rendered.textContent).toHaveLength(long.length)
+    expect(rendered.querySelector('p')).toBeNull()
   })
 
   it('says nothing about formatting for a short document', async () => {
     renderPreview('docs/guide.md', async () => text('# Guide\n'))
     await screen.findByRole('heading', { name: 'Guide' })
-    expect(screen.queryByText('Formatting stops after 32 KiB; the rest is shown as plain text.')).toBeNull()
+    expect(screen.queryByText('Formatting stops near 32 KiB; the rest is shown as plain text.')).toBeNull()
   })
 
   it('draws HTML as text, never as markup', async () => {
