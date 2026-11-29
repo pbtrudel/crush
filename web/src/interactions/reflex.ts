@@ -1,5 +1,7 @@
 import type { KeyboardEvent } from 'react'
 
+import { isComposingEvent } from '../composer/editor/keymap'
+
 // reflexMs appears in Rulings M4 and M16: a card replaces the composer
 // where Send and Stop sat, so a key or a click that may have been aimed at
 // the composer must not answer for the person for this long after the card
@@ -43,4 +45,52 @@ export function swallowButtonKey(
   if (!event.defaultPrevented && (event.repeat || composing || withinReflex(at, started, lastPrintable))) {
     event.preventDefault()
   }
+}
+
+// fieldEnter is Enter in a text field of a dialog or a form: the person's
+// own submit, once an IME commit, the Safari window just after
+// compositionend and a held key are ruled out (Ruling M7). It always
+// swallows the key, so the field never takes it for a newline, and only
+// then calls act for a press that is the person's. lastComposedAt is the
+// field's last compositionend, in the same clock as performance.now.
+export function fieldEnter(
+  event: KeyboardEvent<HTMLInputElement>,
+  lastComposedAt: number,
+  act: () => void,
+): void {
+  if (event.key !== 'Enter') {
+    return
+  }
+  const at = performance.now()
+  if (isComposingEvent(event.nativeEvent, at - lastComposedAt)) {
+    // The IME owns a key it is still composing; the committing Enter a
+    // Safari sends just after compositionend is a plain keydown, so the
+    // form would submit it unless it is stopped here.
+    if (!event.nativeEvent.isComposing) {
+      event.preventDefault()
+    }
+    return
+  }
+  event.preventDefault()
+  if (event.repeat) {
+    return
+  }
+  act()
+}
+
+// buttonKey is a focused button's own Enter or Space in a dialog or a form:
+// the swallow above, with the key that would activate the button read
+// first. composing is a function because a dialog counts the IME window
+// from its own compositionend, and nothing needs it for a key that does not
+// activate the button (Rulings M16 and M19).
+export function buttonKey(
+  event: KeyboardEvent<HTMLElement>,
+  started: number,
+  lastPrintable: number,
+  composing: () => boolean,
+): void {
+  if (event.key !== 'Enter' && event.key !== ' ') {
+    return
+  }
+  swallowButtonKey(event, performance.now(), started, lastPrintable, composing())
 }

@@ -4,7 +4,7 @@ import { errorText } from '../../app/toasts'
 import { isComposingEvent } from '../../composer/editor/keymap'
 import type { InteractionApi, SignInTarget } from '../api'
 import styles from '../Modal.module.css'
-import { swallowButtonKey, withinReflex } from '../reflex'
+import { buttonKey, fieldEnter, withinReflex } from '../reflex'
 
 export interface KeyFormProps {
   target: SignInTarget
@@ -114,24 +114,7 @@ export default function KeyForm({ target, api, titleId, onDone, onBack }: KeyFor
   // Safari window right after compositionend, or one the key repeats is not
   // (Ruling M7).
   const onFieldKey = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== 'Enter') {
-      return
-    }
-    const at = performance.now()
-    if (isComposingEvent(event.nativeEvent, at - lastCompositionEnd.current)) {
-      // The IME owns a key it is still composing; the committing Enter a
-      // Safari sends just after compositionend is a plain keydown, so the
-      // form would submit it unless it is stopped here.
-      if (!event.nativeEvent.isComposing) {
-        event.preventDefault()
-      }
-      return
-    }
-    event.preventDefault()
-    if (event.repeat) {
-      return
-    }
-    void send()
+    fieldEnter(event, lastCompositionEnd.current, () => void send())
   }
 
   // A focused button answers its own Enter or Space, and Chromium fires a
@@ -139,16 +122,8 @@ export default function KeyForm({ target, api, titleId, onDone, onBack }: KeyFor
   // while a held key, an IME commit or the reflex window says the press
   // was not meant for it (Ruling M16).
   const onButtonKey = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (event.key !== 'Enter' && event.key !== ' ') {
-      return
-    }
-    const at = performance.now()
-    swallowButtonKey(
-      event,
-      at,
-      started.current,
-      Number.NEGATIVE_INFINITY,
-      isComposingEvent(event.nativeEvent, at - lastCompositionEnd.current),
+    buttonKey(event, started.current, Number.NEGATIVE_INFINITY, () =>
+      isComposingEvent(event.nativeEvent, performance.now() - lastCompositionEnd.current),
     )
   }
 

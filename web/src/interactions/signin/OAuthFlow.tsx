@@ -19,7 +19,7 @@ import type { AppState, AppStore } from '../../store/app'
 import { useStore, type Store } from '../../store/store'
 import type { InteractionApi, SignInTarget } from '../api'
 import modal from '../Modal.module.css'
-import { swallowButtonKey, withinReflex } from '../reflex'
+import { buttonKey, fieldEnter, withinReflex } from '../reflex'
 import { watchSignIn } from './completion'
 import { hostOf, webHref } from './links'
 import styles from './SignInDialog.module.css'
@@ -370,21 +370,7 @@ export default function OAuthFlow({
   // Safari window right after compositionend, or one the key repeats is
   // not (Ruling M7).
   const onFieldKey = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== 'Enter') {
-      return
-    }
-    const at = performance.now()
-    if (isComposingEvent(event.nativeEvent, at - lastCompositionEnd.current)) {
-      if (!event.nativeEvent.isComposing) {
-        event.preventDefault()
-      }
-      return
-    }
-    event.preventDefault()
-    if (event.repeat) {
-      return
-    }
-    void sendCode()
+    fieldEnter(event, lastCompositionEnd.current, () => void sendCode())
   }
 
   // A focused button answers its own Enter or Space, and Chromium fires a
@@ -392,16 +378,8 @@ export default function OAuthFlow({
   // while a held key, an IME commit or the reflex window says the press
   // was not meant for it (Rulings M16 and M19).
   const onButtonKey = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== 'Enter' && event.key !== ' ') {
-      return
-    }
-    const at = performance.now()
-    swallowButtonKey(
-      event,
-      at,
-      started.current,
-      Number.NEGATIVE_INFINITY,
-      isComposingEvent(event.nativeEvent, at - lastCompositionEnd.current),
+    buttonKey(event, started.current, Number.NEGATIVE_INFINITY, () =>
+      isComposingEvent(event.nativeEvent, performance.now() - lastCompositionEnd.current),
     )
   }
 

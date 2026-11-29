@@ -8,7 +8,7 @@ import type { Store } from '../../store/store'
 import type { InteractionApi, SignInTarget } from '../api'
 import Modal, { writesText } from '../Modal'
 import modal from '../Modal.module.css'
-import { swallowButtonKey, withinReflex } from '../reflex'
+import { buttonKey, withinReflex } from '../reflex'
 import { announceSignIn, signedInText } from './completion'
 import KeyForm from './KeyForm'
 import OAuthFlow, { startFlow, waitingFlow, type FlowStart } from './OAuthFlow'
@@ -254,16 +254,7 @@ export default function SignInDialog({ api, store, launcher, request }: SignInDi
   // while a held key or an IME commit says the press was not meant for it
   // (Ruling M16).
   const onButtonKey = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (event.key !== 'Enter' && event.key !== ' ') {
-      return
-    }
-    swallowButtonKey(
-      event,
-      performance.now(),
-      started.current,
-      Number.NEGATIVE_INFINITY,
-      isComposingKey(event.nativeEvent),
-    )
+    buttonKey(event, started.current, Number.NEGATIVE_INFINITY, () => isComposingKey(event.nativeEvent))
   }
 
   return (
