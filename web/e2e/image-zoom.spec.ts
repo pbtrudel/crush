@@ -78,12 +78,15 @@ test('keeps the natural pixel under the cursor through six zoom steps', async ({
   expect(zoomed.fit, 'the zoom left the fit').toBe('false')
   expect(zoomed.width, 'six steps zoom past four times the fit').toBeGreaterThan(fitted.width * 4)
 
-  // The point under the cursor stays where it was. The scroll offsets are
-  // whole pixels, so six steps carry a few pixels of rounding; the drift
-  // this pins was hundreds of pixels.
+  // The point under the cursor is the same natural pixel as before the zoom,
+  // within two of the image's own pixels.
   const after = await boxOf(image)
-  expect(Math.abs(x - after.left - fraction.x * after.width), 'the point across').toBeLessThanOrEqual(5)
-  expect(Math.abs(y - after.top - fraction.y * after.height), 'the point down').toBeLessThanOrEqual(5)
+  const naturalAfter = {
+    x: ((x - after.left) / after.width) * natural.width,
+    y: ((y - after.top) / after.height) * natural.height,
+  }
+  expect(Math.abs(naturalAfter.x - fraction.x * natural.width), 'the pixel across').toBeLessThanOrEqual(2)
+  expect(Math.abs(naturalAfter.y - fraction.y * natural.height), 'the pixel down').toBeLessThanOrEqual(2)
 })
 
 test('zooms a viewBox-only SVG from the size the pane draws it at', async ({ page, rightApp }) => {
@@ -111,8 +114,13 @@ test('zooms a viewBox-only SVG from the size the pane draws it at', async ({ pag
 
   const zoomed = await boxOf(image)
   expect(zoomed.width, 'the zoom in grew the drawn image').toBeGreaterThan(fitted.width + 1)
-  // The point under the cursor stays where it was, within the rounding of
-  // a whole-pixel scroll offset.
-  expect(Math.abs(x - zoomed.left - fraction.x * zoomed.width), 'the point across').toBeLessThanOrEqual(5)
-  expect(Math.abs(y - zoomed.top - fraction.y * zoomed.height), 'the point down').toBeLessThanOrEqual(5)
+  // The point under the cursor is the same natural pixel, within two.
+  expect(
+    Math.abs(((x - zoomed.left) / zoomed.width - fraction.x) * natural.width),
+    'the pixel across',
+  ).toBeLessThanOrEqual(2)
+  expect(
+    Math.abs(((y - zoomed.top) / zoomed.height - fraction.y) * natural.height),
+    'the pixel down',
+  ).toBeLessThanOrEqual(2)
 })

@@ -116,9 +116,11 @@ func TestSeedM5WritesTheFixturesAndTheReview(t *testing.T) {
 
 	if runtime.GOOS != "windows" {
 		// Names Windows reads as paths are legal here and refused by every
-		// workspace route (Ruling R9).
+		// workspace route (Ruling R9): two files and a folder, so the tree
+		// draws a refused directory beside them (Ruling R18).
 		require.FileExists(t, filepath.Join(f.WorkDir, "C:notes.txt"))
 		require.FileExists(t, filepath.Join(f.WorkDir, "docs", "notes\\draft.md"))
+		require.FileExists(t, filepath.Join(f.WorkDir, "docs", "old\\drafts", "a.md"))
 	}
 
 	target, err := os.Readlink(filepath.Join(f.WorkDir, "elsewhere"))
@@ -233,6 +235,23 @@ func TestSeedM5LeavesExistingFilesAlone(t *testing.T) {
 	parser, err := os.ReadFile(filepath.Join(f.WorkDir, "internal", "parser", "parser.go"))
 	require.NoError(t, err)
 	require.Equal(t, "package other\n", string(parser))
+}
+
+// TestPlayM5EditLeavesAForeignParserAlone pins the edit's write guard: a
+// parser.go the seed did not write is never overwritten, while the history
+// still records the edit the tab follows.
+func TestPlayM5EditLeavesAForeignParserAlone(t *testing.T) {
+	t.Parallel()
+	f := NewFake()
+	f.WorkDir = t.TempDir()
+	require.NoError(t, SeedM5(f, time.Unix(1_800_000_000, 0)))
+	parser := filepath.Join(f.WorkDir, "internal", "parser", "parser.go")
+	require.NoError(t, os.WriteFile(parser, []byte("package mine\n"), 0o644))
+	PlayM5Edit(f)
+	require.Equal(t, "package mine\n", string(mustRead(t, parser)))
+	records, err := f.ListSessionHistory(t.Context(), ReviewSession)
+	require.NoError(t, err)
+	require.Len(t, records, 10)
 }
 
 func TestPlayM5EditAddsAVersion(t *testing.T) {

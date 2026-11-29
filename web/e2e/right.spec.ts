@@ -79,8 +79,26 @@ test('opens the file tree from the guide and previews code', async ({ page, righ
   const docsInk = await row(tree, 'docs').evaluate((element) => getComputedStyle(element).color)
   expect(buildInk, 'the ignored folder is drawn greyed').not.toBe(docsInk)
   if (process.platform !== 'win32') {
-    // A name Windows reads as a path is legal here and refused (R9/R13).
+    // A name Windows reads as a path is legal here and refused (R9/R13): a
+    // click neither previews the file nor expands the folder (R18).
+    // Playwright will not click an aria-disabled row by itself, so the
+    // pointer skips that wait and lands on the row as a person's would.
+    const tabs = page.getByRole('tab')
+    const tabCount = await tabs.count()
     await expect(row(tree, 'C:notes.txt')).toHaveAttribute('aria-disabled', 'true')
+    await row(tree, 'C:notes.txt').click({ force: true })
+    await expect(tabs, 'a refused file opens no tab').toHaveCount(tabCount)
+    await expect(page.getByRole('group', { name: 'Contents of C:notes.txt' })).toHaveCount(0)
+
+    await row(tree, 'docs').click()
+    const refusedFolder = row(tree, 'old\\drafts')
+    await expect(refusedFolder).toHaveAttribute('aria-disabled', 'true')
+    await refusedFolder.click({ force: true })
+    await expect(refusedFolder, 'a refused folder does not expand').not.toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
+    await expect(tree.getByRole('treeitem', { name: 'a.md' })).toHaveCount(0)
   }
 
   // The keyboard walks and opens the tree.
@@ -144,7 +162,7 @@ test('searches by name, marks the match and reveals a folder', async ({ page, ri
   await expect(field, 'the arrows leave the query alone').toHaveValue('parser')
   await expect(results).toBeVisible()
   await page.keyboard.press('ArrowDown')
-  await expect(row(results, 'parser.go')).not.toBeFocused()
+  await expect(row(results, 'parser_test.go'), 'Down moves to the next result').toBeFocused()
   await expect(field).toHaveValue('parser')
 
   // A search past the gateway's 200-match cap says what it shows.

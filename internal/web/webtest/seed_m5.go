@@ -105,10 +105,12 @@ func writeSparse(root, rel string, size int64) error {
 	return err
 }
 
-// writeReviewContent puts a review's latest version on disk, so a preview
-// reads what the review tab diffs. A file holding anything but the version
-// the review starts from is left alone: the fake may browse a real
-// directory, whose files a seed never overwrites.
+// writeReviewContent puts a version the review shows on disk, so a preview
+// reads what the review tab diffs: the latest reviewed content when the seed
+// runs, the edit's new content when a turn edits. A file holding anything
+// but the version it starts from is left alone: the fake may browse a real
+// directory, whose files the seed never overwrites. A missing file is
+// written, because the seed creates the fixtures it browses.
 func writeReviewContent(root, rel, before, after string) error {
 	path := filepath.Join(root, filepath.FromSlash(rel))
 	current, err := os.ReadFile(path)
@@ -188,9 +190,11 @@ func m5Fixtures() (map[string][]byte, error) {
 	}
 	if runtime.GOOS != "windows" {
 		// A backslash and a leading volume spelling are legal file names
-		// here and refused by every workspace route (Ruling R9).
+		// here and refused by every workspace route (Ruling R9). The folder
+		// draws a refused directory beside the refused files (Ruling R18).
 		fixtures["C:notes.txt"] = []byte("a name the gateway refuses\n")
 		fixtures["docs/notes\\draft.md"] = []byte("a name the gateway refuses\n")
+		fixtures["docs/old\\drafts/a.md"] = []byte("a folder the gateway refuses\n")
 	}
 	for i := range m5SearchFiles {
 		fixtures[fmt.Sprintf("fixtures/search/match-%03d.txt", i)] = []byte("match\n")
@@ -303,9 +307,11 @@ func (f *Fake) seedReview(clock time.Time) {
 // the new content on disk, so a preview after a Reload reads it.
 func PlayM5Edit(f *Fake) {
 	parser := filepath.Join(f.WorkDir, "internal", "parser", "parser.go")
-	// The write is the tool's; a failure leaves the preview on the old
-	// content while the history still records the edit.
-	_ = os.WriteFile(parser, []byte(m5ParserV2), 0o644)
+	// The write is the tool's, and it holds the same guard as the seed: a
+	// parser.go that no longer holds the reviewed version is somebody else's
+	// file. A failure leaves the preview on the old content while the
+	// history still records the edit.
+	_ = writeReviewContent(f.WorkDir, "internal/parser/parser.go", m5ParserV1, m5ParserV2)
 	version, at := f.nextHistory(parser)
 	h := history.File{
 		ID: f.nextID("m5-h"), SessionID: ReviewSession, Path: parser, Content: m5ParserV2,

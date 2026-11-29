@@ -414,10 +414,17 @@ for (const theme of ['light', 'dark'] as const) {
     }
     await page.keyboard.up('Control')
     await expect(image).toHaveAttribute('data-fit', 'false')
+    // The zoom wrote the width; the drag has to move the scrollport, or a
+    // refused pointer listener would pass the scan unnoticed.
+    const port = page.locator('[data-document-zoom-scrollport]')
+    const before = await port.evaluate((element) => element.scrollLeft)
     await page.mouse.move(x, y)
     await page.mouse.down()
     await page.mouse.move(x - 60, y - 40, { steps: 4 })
     await page.mouse.up()
+    await expect
+      .poll(() => port.evaluate((element) => element.scrollLeft), 'the drag panned the image')
+      .not.toBe(before)
 
     await expect.poll(() => image.evaluate((element) => element.style.getPropertyValue('--image-zoom-width'))).not.toBe('')
     expect(await seriousViolations(page)).toEqual([])

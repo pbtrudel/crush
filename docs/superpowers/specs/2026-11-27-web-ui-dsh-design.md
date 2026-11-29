@@ -431,13 +431,15 @@ languages, KaTeX and Lexical plugins load lazily.
 - Deleting a running session, or one shown in the terminal, is refused
   server-side as today; the UI shows the reason.
 - The workspace routes refuse with explicit codes: 400 `bad_path` (a NUL
-  byte), 403 `outside_workspace` (an absolute path, a `..` escape or a
-  symlink that resolves outside), 404 `not_found`, 400 `not_a_file` or
+  byte), 403 `outside_workspace` (an absolute path, a `..` escape, a
+  symlink that resolves outside, or a Windows spelling: a backslash or a
+  drive letter with its colon), 404 `not_found`, 400 `not_a_file` or
   `not_a_directory`, 413 `file_too_large` (over 32 MiB, refused from the
-  file's stat before any read) and 415 `unsupported_type` (anything but
+  file's stat before any read), 415 `unsupported_type` (anything but
   UTF-8 text, an SVG that is text, or a PNG, JPEG, GIF, WebP, BMP or ICO
-  whose bytes match its name). A file answer carries its own
-  `default-src 'none'; sandbox` policy and `Content-Disposition:
+  whose bytes match its name) and, on the search route, 400 `bad_query`
+  (a NUL byte or a query over 256 characters). A file answer carries its
+  own `default-src 'none'; sandbox` policy and `Content-Disposition:
   attachment`.
 
 ## Testing
