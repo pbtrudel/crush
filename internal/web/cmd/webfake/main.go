@@ -154,6 +154,13 @@ func main() {
 			os.RemoveAll(teamDir)
 			os.Exit(1)
 		}
+		if err := webtest.SeedComposer(fake, clock); err != nil {
+			fmt.Fprintln(os.Stderr, "webfake:", err)
+			os.RemoveAll(teamDir)
+			os.Exit(1)
+		}
+		fake.OnRun = webtest.ComposerRun(fake, webtest.Scripted(fake))
+		opts.OnAutomation = webtest.ComposerAutomation
 	}
 	if m3 || m4 {
 		opts.LoadCommands = func(*config.Config) ([]commands.CustomCommand, error) {
@@ -224,6 +231,11 @@ func main() {
 				g.SetPlanReady("")
 			}
 		}()
+	}
+	if m3 {
+		// The terminal reports a ready plan only in plan mode.
+		g.SetInputMode(true)
+		g.SetPlanReady(webtest.ComposerPlanSession)
 	}
 	if m4 {
 		if kind := os.Getenv("WEBFAKE_SECURE_PROMPT"); kind != "" {

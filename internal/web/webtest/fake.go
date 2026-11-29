@@ -140,6 +140,13 @@ type Fake struct {
 	lastSecret   string
 	Resolve      bool
 	OnRun        func(ctx context.Context, sessionID, prompt string, att []message.Attachment) error
+	// OnCancel, when set, runs after AgentCancel records its call, so a
+	// scripted run can stop the turn it is playing.
+	OnCancel func(sessionID string)
+	// EmitModeChanges makes PermissionSetMode publish the mode change the
+	// real permission service publishes. Off by default, so the tests that
+	// count events see none they did not ask for.
+	EmitModeChanges bool
 	// OnSummarize, OnAsk and OnShell play a scripted agent for the browser
 	// action routes. A nil OnSummarize succeeds, a nil OnAsk falls back to
 	// AskAnswer, and a nil OnShell returns an empty shell response.
@@ -1066,6 +1073,9 @@ func (f *Fake) PermissionSetMode(m permission.PermissionMode) {
 	f.mode = m
 	f.mu.Unlock()
 	f.record("PermissionSetMode")
+	if f.EmitModeChanges {
+		f.Emit(pubsub.Event[permission.ModeChangedEvent]{Type: pubsub.UpdatedEvent, Payload: permission.ModeChangedEvent{Mode: m}})
+	}
 }
 
 func (f *Fake) GetSession(_ context.Context, id string) (session.Session, error) {
@@ -1412,6 +1422,9 @@ func (f *Fake) AgentRun(ctx context.Context, sessionID, prompt string, att ...me
 
 func (f *Fake) AgentCancel(sessionID string) {
 	f.record("AgentCancel:" + sessionID)
+	if f.OnCancel != nil {
+		f.OnCancel(sessionID)
+	}
 }
 
 func (f *Fake) AgentIsSessionBusy(id string) bool {
