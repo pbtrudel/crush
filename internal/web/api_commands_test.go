@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -522,4 +523,40 @@ func TestAttachSkillVanishedFromTheCatalog(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, rsp.StatusCode, string(body))
 	require.Contains(t, string(body), "unknown_skill")
 	require.NotContains(t, string(body), "skill not found")
+}
+
+// TestRunCommandCanceledClientStartsNoRun pins that a command whose request
+// the tab gave up on starts nothing: the tab has freed the session, and a
+// run it never learns of would hold it against the next attempt.
+func TestRunCommandCanceledClientStartsNoRun(t *testing.T) {
+	t.Parallel()
+	g, fake := startCommands(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/commands/run",
+		strings.NewReader(`{"session_id":"s1","id":"project:hello"}`))
+	rec := httptest.NewRecorder()
+	g.handleRunCommand(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, "a departed client gets no acceptance")
+	require.Empty(t, rec.Body.String())
+	require.Never(t, func() bool { return ranPrompt(fake) }, 100*time.Millisecond, 10*time.Millisecond,
+		"a cancelled request must start no run")
+}
+
+// TestRunMCPPromptCanceledClientStartsNoRun is the MCP prompt's half of the
+// same rule.
+func TestRunMCPPromptCanceledClientStartsNoRun(t *testing.T) {
+	t.Parallel()
+	g, fake := startCommands(t)
+	fake.AddMCPPrompt(commands.MCPPrompt{ID: "fs:do-x", ClientID: "fs", PromptID: "do-x", Title: "Do X"}, "Do X")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/mcp/prompts/run",
+		strings.NewReader(`{"session_id":"s1","client_id":"fs","prompt_id":"do-x"}`))
+	rec := httptest.NewRecorder()
+	g.handleRunMCPPrompt(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, "a departed client gets no acceptance")
+	require.Empty(t, rec.Body.String())
+	require.Never(t, func() bool { return ranPrompt(fake) }, 100*time.Millisecond, 10*time.Millisecond,
+		"a cancelled request must start no run")
 }

@@ -864,3 +864,27 @@ func TestBootstrapReportsAgentReady(t *testing.T) {
 		})
 	}
 }
+
+// TestPromptCanceledClientStartsNoRun pins that a prompt the tab gave up on
+// starts nothing. Its deadline fired or its tab closed, so the context is
+// cancelled and the session's guard is already free; a run nobody can see
+// would hold the session against the next attempt.
+func TestPromptCanceledClientStartsNoRun(t *testing.T) {
+	t.Parallel()
+	g, fake := startTest(t)
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	require.NoError(t, mw.WriteField("prompt", "fix the bug"))
+	require.NoError(t, mw.Close())
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/sessions/s1/prompt", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.SetPathValue("sid", "s1")
+	rec := httptest.NewRecorder()
+	g.handlePrompt(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, "a departed client gets no acceptance")
+	require.Empty(t, rec.Body.String())
+	require.Never(t, func() bool { return ranPrompt(fake) }, 100*time.Millisecond, 10*time.Millisecond,
+		"a cancelled request must start no run")
+}
