@@ -76,7 +76,10 @@ func main() {
 	// m4 is the interactions scenario: the m3 composer seeds plus every
 	// request waiting at once. m4b keeps the old web mode's seeds.
 	interactions := scenario == "m4"
-	m3 := scenario == "m3" || interactions
+	// m5 is the right-sidebar scenario: the m3 composer seeds plus the
+	// side panel's workspace fixtures and the review session.
+	m5 := scenario == "m5"
+	m3 := scenario == "m3" || interactions || m5
 	legacyM4 := scenario == "m4b"
 	signIn := interactions || legacyM4
 	projectDir := os.Getenv("WEBFAKE_PROJECT_DIR")
@@ -177,6 +180,13 @@ func main() {
 			cleanup()
 			os.Exit(1)
 		}
+		if m5 {
+			if err := webtest.SeedM5(fake, clock); err != nil {
+				fmt.Fprintln(os.Stderr, "webfake:", err)
+				cleanup()
+				os.Exit(1)
+			}
+		}
 		fake.OnRun = webtest.ComposerRun(fake, webtest.Scripted(fake))
 		opts.OnAutomation = fake.ComposerAutomation
 	}
@@ -242,6 +252,17 @@ func main() {
 			}()
 		} else {
 			time.AfterFunc(2*time.Second, func() { webtest.PlayM2Stream(runCtx, fake, clock, step) })
+		}
+	}
+	if m5 {
+		// The second edit lands when the spec writes the file, so the
+		// review's refresh cannot race a page that boots slowly.
+		if file := os.Getenv("WEBFAKE_M5_EDIT_ON_FILE"); file != "" {
+			go func() {
+				if waitForFile(runCtx, file) {
+					webtest.PlayM5Edit(fake)
+				}
+			}()
 		}
 	}
 	go func() {
