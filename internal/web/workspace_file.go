@@ -75,11 +75,11 @@ func isText(head []byte) bool {
 }
 
 // readWorkspaceFile reads at most limit bytes of a file whose stat said
-// size, sizing its buffer once from that stat so a 32 MiB read does not
-// double while it grows. It answers like readMentionData: a file over the
-// limit answers false, with no data. A file that grew past its stat grows
-// the buffer once more, for the one byte that tells a grown file from a
-// cut one.
+// size, sizing its buffer from that stat so a 32 MiB read does not double
+// while it grows. It answers like readMentionData: a file over the limit
+// answers false, with no data. A file that grew after its stat may grow
+// the buffer several times, but never past limit+1 bytes: the one byte
+// over the limit is what tells a grown file from a cut one.
 func readWorkspaceFile(r io.Reader, size, limit int64) ([]byte, bool, error) {
 	data := make([]byte, 0, min(size, limit)+1)
 	bounded := io.LimitReader(r, limit+1)

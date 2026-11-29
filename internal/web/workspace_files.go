@@ -80,6 +80,7 @@ type workspaceTarget struct {
 func (g *Gateway) registerWorkspaceRoutes(api *http.ServeMux) {
 	g.route(api, "GET /api/workspace/file", g.handleWorkspaceFile)
 	g.route(api, "GET /api/workspace/files", g.handleWorkspaceFiles)
+	g.route(api, "GET /api/workspace/search", g.handleWorkspaceSearch)
 }
 
 // cleanWorkspacePath turns a path the browser sent into a clean relative
