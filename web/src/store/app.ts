@@ -50,6 +50,25 @@ export interface SessionData {
   generation: number
 }
 
+// ShellRun is one ! command streaming in a session. command is '' for a
+// run another tab started: the frames do not carry it.
+export interface ShellRun {
+  runId: string
+  sessionId: string
+  command: string
+  output: string
+}
+
+// maxShellOutput bounds what a live run holds: the persisted row keeps the
+// whole (truncated by the workspace) output once the run ends.
+export const maxShellOutput = 256 * 1024
+
+// maxEndedShellRuns bounds the ended run ids the tab remembers. The route's
+// answer can arrive after the run's end frame, so a start that names an
+// ended run is stale (Ruling M5); the window only has to cover an answer
+// a slow network delayed.
+export const maxEndedShellRuns = 32
+
 export interface AppState {
   connection: ConnectionState
   bootstrap: Bootstrap | null
@@ -132,6 +151,14 @@ export interface AppState {
   // on the result, so a refresh is identified by this count, not by its
   // text (Ruling M23).
   awsSsoRefresh: number
+  // shellRuns are the ! commands streaming in any session on this tab,
+  // keyed by run id. A run leaves the map when its end frame arrives; the
+  // persisted shell_command row is what the log keeps then.
+  shellRuns: Record<string, ShellRun>
+  // endedShellRuns are the ids of the runs that have already ended, oldest
+  // first. A start answer that arrives behind its own end frame names one
+  // of these and is ignored (Ruling M5).
+  endedShellRuns: string[]
 }
 
 export const emptySessionData: SessionData = {
@@ -155,11 +182,14 @@ export const unknownSessionCode = 'unknown_session'
 // session's error are notices, so they never take the slot the session on
 // screen's inline row reads. A watched subagent's error does stay in that
 // slot, where its parent's agent row shows it. A re-authentication request
-// and an AWS SSO result are one-off news and join the same queue.
+// and an AWS SSO result are one-off news and join the same queue. A shell
+// command that could not start has no row to land in, so its sentence is
+// news for the session's toast alone (Ruling M13).
 export type Notice =
   | { kind: 'error'; error: WebError }
   | { kind: 'reauth'; provider: string }
   | { kind: 'aws_sso_result'; error: string }
+  | { kind: 'shell_failed'; sessionId: string; error: string }
 
 // maxNotices bounds the queue: a burst keeps its newest entries.
 export const maxNotices = 16
@@ -236,6 +266,8 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
     signIn: null,
     awsSso: null,
     awsSsoRefresh: 0,
+    shellRuns: {},
+    endedShellRuns: [],
   })
   // persistSeen writes lastSeen through after an action. Only a new reference
   // is durable: markSeen and pruneSeen hand back their input when they
@@ -309,6 +341,20 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
           return {}
         }
         return { signIn }
+      }),
+    // startShellRun names a run the composer started. A chunk that beat the
+    // route's answer has opened it already, and its output stays. An id the
+    // tab has seen end is stale, because the end frame can beat the answer
+    // here (Ruling M5).
+    startShellRun: (runId: string, sessionId: string, command: string) =>
+      store.set((state) => {
+        if (state.endedShellRuns.includes(runId)) {
+          return {}
+        }
+        const current = state.shellRuns[runId]
+        return {
+          shellRuns: { ...state.shellRuns, [runId]: { runId, sessionId, command, output: current?.output ?? '' } },
+        }
       }),
     selectSession: (sessionID: string) => {
       const before = store.get().lastSeen
@@ -420,6 +466,7 @@ export interface AppStore {
   resolveQuestion(batchId: string): void
   resolveSecurePrompt(source: string, id: string): void
   applySignIn(signIn: SignInState, generation: number): void
+  startShellRun(runId: string, sessionId: string, command: string): void
   beginOlderPage(sessionID: string): OlderPageTicket | null
   applyOlderPage(ticket: OlderPageTicket, page: MessagesPage): void
   failOlderPage(ticket: OlderPageTicket, error: string): void
@@ -531,6 +578,10 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
         childStatuses: childEntity
           ? { ...state.childStatuses, [id]: snapshot.busy ? 'running' : 'idle' }
           : state.childStatuses,
+        // A snapshot is a fresh subscribe's answer, and the gateway does not
+        // replay a run it streamed before that subscribe: whatever this
+        // session's live runs held is gone with the old stream (Ruling M5).
+        shellRuns: runsOfOtherSessions(state.shellRuns, id),
         sessionData: {
           ...state.sessionData,
           [id]: {
@@ -753,6 +804,51 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
       // its request started before can tell it was overtaken (Ruling M9).
       return { ...state, signIn: frame.payload as SignInState, signInGeneration: state.signInGeneration + 1 }
     }
+    case 'shell_output': {
+      // One run streams chunks and ends with one frame of the same type. A
+      // chunk for a run that has ended is a straggler from before the end,
+      // and it may not reopen the card.
+      const output = frame.payload as {
+        run_id: string
+        session_id: string
+        chunk?: string
+        done?: boolean
+        error?: string
+      }
+      if (state.endedShellRuns.includes(output.run_id)) {
+        return state
+      }
+      if (output.done === true) {
+        const shellRuns = { ...state.shellRuns }
+        delete shellRuns[output.run_id]
+        const failed = output.error ?? ''
+        return {
+          ...state,
+          shellRuns,
+          endedShellRuns: [...state.endedShellRuns, output.run_id].slice(-maxEndedShellRuns),
+          // The exit code is the persisted row's to tell; only a command
+          // that could not start has no row, and its sentence goes to the
+          // session's toast (Ruling M13).
+          notices:
+            failed === ''
+              ? state.notices
+              : pushNotice(state.notices, { kind: 'shell_failed', sessionId: output.session_id, error: failed }),
+        }
+      }
+      const current = state.shellRuns[output.run_id] ?? {
+        runId: output.run_id,
+        sessionId: output.session_id,
+        command: '',
+        output: '',
+      }
+      return {
+        ...state,
+        shellRuns: {
+          ...state.shellRuns,
+          [output.run_id]: { ...current, output: holdShellTail(current.output + (output.chunk ?? '')) },
+        },
+      }
+    }
     case 'agent_event': {
       const event = (frame.payload as { payload: AgentEvent }).payload
       if (event.type === 'aws_sso_auth') {
@@ -813,6 +909,38 @@ function upsertById<T extends { id: string }>(entries: T[], next: T): T[] {
   return copy
 }
 
+// holdShellTail keeps the last maxShellOutput units of a run's output. The
+// cut is a UTF-16 index, so it can land between the two halves of a
+// surrogate pair; the window moves one unit right then, so the terminal
+// never receives half a character.
+function holdShellTail(text: string): string {
+  if (text.length <= maxShellOutput) {
+    return text
+  }
+  let start = text.length - maxShellOutput
+  const unit = text.charCodeAt(start)
+  if (unit >= 0xdc00 && unit <= 0xdfff) {
+    start += 1
+  }
+  return text.slice(start)
+}
+
+// runsOfOtherSessions drops the live runs of one session and hands the map
+// back unchanged when it held none, so the other cards keep their objects.
+function runsOfOtherSessions(runs: Record<string, ShellRun>, sessionID: string): Record<string, ShellRun> {
+  const held = Object.values(runs).some((run) => run.sessionId === sessionID)
+  if (!held) {
+    return runs
+  }
+  const out: Record<string, ShellRun> = {}
+  for (const [id, run] of Object.entries(runs)) {
+    if (run.sessionId !== sessionID) {
+      out[id] = run
+    }
+  }
+  return out
+}
+
 // followAwsSso folds one aws_sso_auth event into the refresh, the way the
 // gateway's pending store does: a command starts or replaces it, a URL
 // fills it in, and an event with neither changes nothing.
@@ -862,6 +990,19 @@ export function secureDialogPrompt(state: AppState): SecurePrompt | null {
 
 export function touchPrompt(state: AppState): SecurePrompt | null {
   return state.securePrompts.find((entry) => entry.kind === 'touch') ?? null
+}
+
+// shellRunFor answers the newest live run of a session. It hands back the
+// run object itself, so a chunk of another session leaves the answer (and
+// with it the card reading it) alone.
+export function shellRunFor(state: AppState, sessionId: string | null): ShellRun | null {
+  let newest: ShellRun | null = null
+  for (const run of Object.values(state.shellRuns)) {
+    if (run.sessionId === sessionId) {
+      newest = run
+    }
+  }
+  return newest
 }
 
 function patchSession(state: AppState, sessionID: string, patch: Partial<SessionData>): Partial<AppState> {
@@ -982,6 +1123,9 @@ function dropSession(state: AppState, sessionID: string): AppState {
     selectedSessionId,
     lastSeen: withoutKey(state.lastSeen, sessionID),
     failures: withoutKey(state.failures, sessionID),
+    // A run of a deleted session has no row to end in, and its card could
+    // never leave the screen.
+    shellRuns: runsOfOtherSessions(state.shellRuns, sessionID),
     error: errorForSelection(state.error, selectedSessionId),
   }
 }

@@ -1,0 +1,46 @@
+/* The live run sits on its own opaque surface between the log and the
+ * dock; the terminal inside carries its own pinned inks, and the status line
+ * and the Stop button are pinned against this surface by
+ * theme/interactionColors.test.ts. The card is not modal: a permission or
+ * question card below it takes the composer's place, and this card stays
+ * visible above it. The terminal's own output holds a 480 px cap, which is
+ * what keeps a long run from pushing the composer off the screen. */
+.shell {
+  --shell-surface: var(--dsw-alias-bg-layer-1);
+  --shell-status-fg: var(--dsw-alias-label-secondary);
+  flex: 0 0 auto;
+  margin: 0 16px 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--shell-surface);
+}
+
+[data-ds-theme='dark'] .shell {
+  --shell-surface: var(--dsw-alias-bg-layer-2);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.status {
+  color: var(--shell-status-fg);
+  font-size: 12px;
+}
+
+.stop {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}

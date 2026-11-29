@@ -10,8 +10,10 @@ import {
   emptySessionData,
   isUnread,
   isUnreadRow,
+  maxEndedShellRuns,
   maxKnownChildren,
   maxNotices,
+  maxShellOutput,
   maxSubscriptions,
   ownerSession,
   permissionCount,
@@ -21,6 +23,7 @@ import {
   reduceFrame,
   reduceOlderPage,
   secureDialogPrompt,
+  shellRunFor,
   touchPrompt,
   visibleMessages,
   visibleSessionError,
@@ -1643,5 +1646,186 @@ describe('interactions', () => {
       expect(state.securePrompts[0]).not.toHaveProperty(key)
       expect(state.signIn).not.toHaveProperty(key)
     }
+  })
+})
+
+// wellFormed reports whether every surrogate in the string has its pair: a
+// UTF-16 string a terminal renders must never hold half of one.
+function wellFormed(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(index + 1)
+      if (next < 0xdc00 || next > 0xdfff) {
+        return false
+      }
+      index += 1
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false
+    }
+  }
+  return true
+}
+
+describe('shell runs', () => {
+  const rows = [
+    { id: 's1', parent_session_id: '', title: 'One', message_count: 0, updated_at: 2, status: 'idle' as const },
+    { id: 's2', parent_session_id: '', title: 'Two', message_count: 0, updated_at: 1, status: 'idle' as const },
+  ]
+  const chunk = (runId: string, text: string, seq = 1, sessionId = 's1') =>
+    frame('shell_output', { run_id: runId, session_id: sessionId, chunk: text }, seq, sessionId)
+  const end = (runId: string, extra: Record<string, unknown> = {}, seq = 9, sessionId = 's1') =>
+    frame('shell_output', { run_id: runId, session_id: sessionId, done: true, exit_code: 0, ...extra }, seq, sessionId)
+  const snapshot = (sessionID: string) =>
+    frame(
+      'session_snapshot',
+      { session_id: sessionID, messages: [], has_more: false, files: [], busy: false, queued: [] },
+      1,
+      sessionID,
+    )
+
+  it('follows a run from its start to its end', () => {
+    const store = createAppStore(memoryStorage())
+    store.startShellRun('r1', 's1', 'go test ./...')
+    store.applyFrame(chunk('r1', 'ok  parser\n'))
+    store.applyFrame(chunk('r1', 'ok  lexer\n', 2))
+    expect(shellRunFor(store.get(), 's1')).toEqual({
+      runId: 'r1',
+      sessionId: 's1',
+      command: 'go test ./...',
+      output: 'ok  parser\nok  lexer\n',
+    })
+    expect(shellRunFor(store.get(), 's2')).toBeNull()
+    expect(shellRunFor(store.get(), null)).toBeNull()
+    store.applyFrame(end('r1'))
+    expect(store.get().shellRuns).toEqual({})
+    expect(store.get().notices).toEqual([])
+  })
+
+  it('keeps output that beat the start, and names the command when it lands', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyFrame(chunk('r1', 'early\n'))
+    store.startShellRun('r1', 's1', 'ls')
+    expect(shellRunFor(store.get(), 's1')).toMatchObject({ command: 'ls', output: 'early\n' })
+  })
+
+  // A frame carries no command, so the tab names one only when it started
+  // the run itself: a run another tab started shows no command line.
+  it('shows a run another tab started without a command', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyFrame(chunk('r9', 'out\n'))
+    expect(shellRunFor(store.get(), 's1')).toEqual({ runId: 'r9', sessionId: 's1', command: '', output: 'out\n' })
+  })
+
+  it('holds the last 256 KiB of a long run', () => {
+    const store = createAppStore(memoryStorage())
+    store.startShellRun('r1', 's1', 'yes')
+    store.applyFrame(chunk('r1', 'a'.repeat(maxShellOutput)))
+    store.applyFrame(chunk('r1', 'tail', 2))
+    const output = shellRunFor(store.get(), 's1')?.output ?? ''
+    expect(output.length).toBe(maxShellOutput)
+    expect(output.endsWith('tail')).toBe(true)
+  })
+
+  // The cut is a UTF-16 index, so the last 256 KiB can start between the two
+  // halves of a surrogate pair; a lone half would render as a replacement
+  // character.
+  it('trims a long run without splitting a surrogate pair', () => {
+    const store = createAppStore(memoryStorage())
+    store.startShellRun('r1', 's1', 'yes')
+    const head = 'x'.repeat(maxShellOutput - 1)
+    const body = `😀${'z'.repeat(maxShellOutput - 1)}`
+    store.applyFrame(chunk('r1', head))
+    store.applyFrame(chunk('r1', body, 2))
+    const output = shellRunFor(store.get(), 's1')?.output ?? ''
+    // A trailing slice would keep the low half at the cut.
+    expect(wellFormed((head + body).slice(-maxShellOutput))).toBe(false)
+    expect(wellFormed(output)).toBe(true)
+    expect(output.length).toBe(maxShellOutput - 1)
+    expect(output.startsWith('z')).toBe(true)
+    expect(output.endsWith('z')).toBe(true)
+  })
+
+  it('reports a command that could not start', () => {
+    const store = createAppStore(memoryStorage())
+    store.startShellRun('r1', 's1', 'nope')
+    store.applyFrame(end('r1', { exit_code: -1, error: 'The command could not run. The terminal log has the details.' }))
+    expect(store.takeNotices('shell_failed')).toEqual([
+      { kind: 'shell_failed', sessionId: 's1', error: 'The command could not run. The terminal log has the details.' },
+    ])
+  })
+
+  // The POST answer travels its own way, and the end frame can beat it to the
+  // tab. A start that lands after the end must not reopen the card (Ruling
+  // M5), and neither may a chunk that strays in behind the end frame.
+  it('ignores a start, or a chunk, that lands after the run ended', () => {
+    const ended = createAppStore(memoryStorage())
+    ended.applyFrame(end('r1'))
+    ended.startShellRun('r1', 's1', 'ls')
+    expect(ended.get().shellRuns).toEqual({})
+
+    const late = createAppStore(memoryStorage())
+    late.startShellRun('r1', 's1', 'ls')
+    late.applyFrame(chunk('r1', 'done\n'))
+    late.applyFrame(end('r1'))
+    late.applyFrame(chunk('r1', 'straggler\n', 2))
+    expect(late.get().shellRuns).toEqual({})
+  })
+
+  // The ended ids are a memory, not a history: the last 32 are enough to
+  // cover a start answer that a slow network delayed, and the window keeps
+  // them from growing with every command of the session.
+  it('remembers the last 32 ended run ids', () => {
+    const store = createAppStore(memoryStorage())
+    for (let index = 0; index < maxEndedShellRuns; index += 1) {
+      store.applyFrame(end(`r${index}`))
+    }
+    store.startShellRun('r0', 's1', 'old')
+    expect(store.get().shellRuns).toEqual({})
+    store.applyFrame(end(`r${maxEndedShellRuns}`))
+    store.startShellRun('r0', 's1', 'forgotten')
+    expect(shellRunFor(store.get(), 's1')?.runId).toBe('r0')
+    expect(store.get().endedShellRuns).toHaveLength(maxEndedShellRuns)
+  })
+
+  // A snapshot is the gateway's answer to a fresh subscribe, and the gateway
+  // does not replay a run it streamed before it: whatever the tab held for
+  // that session is stale.
+  it('drops the live runs of the session a snapshot opens', () => {
+    const store = createAppStore(memoryStorage())
+    store.set({ sessions: rows })
+    store.startShellRun('r1', 's1', 'go test')
+    store.startShellRun('r2', 's2', 'ls')
+    store.applyFrame(snapshot('s1'))
+    expect(Object.keys(store.get().shellRuns)).toEqual(['r2'])
+  })
+
+  it('drops the live runs of a session that is gone', () => {
+    const store = createAppStore(memoryStorage())
+    store.set({ sessions: rows })
+    store.startShellRun('r1', 's1', 'go test')
+    store.startShellRun('r2', 's2', 'ls')
+    store.forgetSession('s1')
+    expect(Object.keys(store.get().shellRuns)).toEqual(['r2'])
+  })
+
+  it('answers the newest live run of a session', () => {
+    const store = createAppStore(memoryStorage())
+    store.startShellRun('r1', 's1', 'one')
+    store.startShellRun('r2', 's1', 'two')
+    expect(shellRunFor(store.get(), 's1')?.runId).toBe('r2')
+    store.applyFrame(chunk('r1', 'x'))
+    expect(shellRunFor(store.get(), 's1')?.runId).toBe('r2')
+  })
+
+  // The selector is what keeps a chunk of another session from re-rendering
+  // the card: the object of a session whose run did not move stays the same.
+  it('hands back the same run of a session another session\u2019s chunk left alone', () => {
+    const store = createAppStore(memoryStorage())
+    store.startShellRun('r1', 's1', 'go test')
+    store.startShellRun('r2', 's2', 'ls')
+    const before = shellRunFor(store.get(), 's1')
+    store.applyFrame(chunk('r2', 'out\n', 1, 's2'))
+    expect(shellRunFor(store.get(), 's1')).toBe(before)
   })
 })

@@ -5,6 +5,7 @@ import noticesCss from '../interactions/GlobalNotices.module.css?raw'
 import modalCss from '../interactions/Modal.module.css?raw'
 import questionCss from '../interactions/QuestionCard.module.css?raw'
 import signInCss from '../interactions/signin/SignInDialog.module.css?raw'
+import liveShellCss from '../conversation/LiveShell.module.css?raw'
 import diffCss from '../tools/DiffView.module.css?raw'
 import { contrast, rgbOf, vars } from './contrast'
 import app from './app.css?raw'
@@ -265,5 +266,28 @@ describe('sign-in dialog colours', () => {
     expect(vars(signInCss, 'light').size).toBe(0)
     expect(rgbOf(modal.lightLocal.get('modal-surface') ?? '', light)).toEqual([255, 255, 255])
     expect(rgbOf(modal.darkLocal.get('modal-surface') ?? '', dark)).toEqual([44, 44, 46])
+  })
+})
+
+describe('live shell colours', () => {
+  const { lightLocal, darkLocal } = themes(liveShellCss)
+  // The status line and the Stop button are what sits on the card's own
+  // surface; the terminal inside carries the inks Terminal.module.css pins.
+  const pairs: [string, string][] = [
+    ['shell-status-fg', 'shell-surface'],
+    ['var(--dsw-alias-label-primary)', 'shell-surface'],
+  ]
+
+  it('keeps the status and the stop button at 4.5:1 in both themes', () => {
+    expect(below(light, lightLocal, pairs)).toEqual([])
+    expect(below(dark, darkLocal, pairs)).toEqual([])
+  })
+
+  // The card stands over the log, so nothing behind it may show through.
+  it('paints the card on an opaque surface', () => {
+    expect(lightLocal.get('shell-surface')).toBe('var(--dsw-alias-bg-layer-1)')
+    expect(rgbOf(lightLocal.get('shell-surface') ?? '', light)).toEqual([255, 255, 255])
+    expect(darkLocal.get('shell-surface')).toBe('var(--dsw-alias-bg-layer-2)')
+    expect(rgbOf(darkLocal.get('shell-surface') ?? '', dark)).toEqual([44, 44, 46])
   })
 })

@@ -112,6 +112,8 @@ export interface ComposerApi {
   automation(sessionId: string, name: 'goal' | 'loop', args: string): Promise<string>
   addNote(sessionId: string, text: string): Promise<void>
   ask(sessionId: string, question: string): Promise<string>
+  runShell(sessionId: string, command: string): Promise<string>
+  cancelShell(runId: string): Promise<void>
 }
 
 // session builds a session route; the id is escaped like every other path
@@ -224,5 +226,14 @@ export function createComposerApi(client: ApiClient): ComposerApi {
       z
         .object({ answer: z.string() })
         .parse(await client.send('POST', session(sessionId, 'ask'), { question }, { timeoutMs: askRequestMs })).answer,
+    // The shell route starts the command and answers its run id at once: the
+    // output reaches the tab as shell_output frames, not in this answer.
+    runShell: async (sessionId, command) =>
+      z
+        .object({ run_id: z.string() })
+        .parse(await client.send('POST', session(sessionId, 'shell'), { command }, quick)).run_id,
+    cancelShell: async (runId) => {
+      await client.send('DELETE', `/api/shell/${encodeURIComponent(runId)}`, undefined, quick)
+    },
   }
 }

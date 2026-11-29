@@ -28,6 +28,7 @@ import { ToolEnvironmentProvider } from '../tools/environment'
 import Conversation from './Conversation'
 import styles from './ConversationContainer.module.css'
 import { createFollowHold } from './followHold'
+import LiveShell from './LiveShell'
 
 export interface ConversationContainerProps {
   client: ApiClient
@@ -173,6 +174,8 @@ export default function ConversationContainer({ client, store, storage }: Conver
     () => createResolver(createInteractionApi(client), store, toasts),
     [client, store, toasts],
   )
+  // The live shell card only stops runs here; Task 15's composer starts them.
+  const composerApi = useMemo(() => createComposerApi(client), [client])
   // A card for the session on screen stands in for the composer.
   const concealed = useStore(
     store,
@@ -196,6 +199,7 @@ export default function ConversationContainer({ client, store, storage }: Conver
         sent={sessionId === null ? null : (lastSent[sessionId] ?? null)}
         onDismissError={dismissError}
       />
+      <LiveShell sessionId={sessionId} store={store} api={composerApi} onClosed={giveEditorFocus} />
       <GlobalNotices store={store} />
       <InteractionDock
         sessionId={sessionId}

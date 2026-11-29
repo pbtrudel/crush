@@ -257,3 +257,15 @@ describe('composer deadlines', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 })
+
+describe('shell runs', () => {
+  it('starts a command and answers its run id, and stops it', async () => {
+    const { api, calls } = fake({ 'POST /api/sessions/s1/shell': { run_id: 'r1' } })
+    expect(await api.runShell('s1', 'go test ./...')).toBe('r1')
+    await api.cancelShell('r 1')
+    expect(calls.map((call) => [call.method, call.path, call.body])).toEqual([
+      ['POST', '/api/sessions/s1/shell', { command: 'go test ./...' }],
+      ['DELETE', '/api/shell/r%201', undefined],
+    ])
+  })
+})

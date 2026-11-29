@@ -58,6 +58,11 @@ export function forwardInteractionNotices(
         toasts.push('error', awsFailedText(error))
       }
     }
+    // A shell command that could not start writes no row, so its sentence is
+    // the session's only trace: the toast is it (Ruling M13).
+    for (const { error } of store.takeNotices('shell_failed')) {
+      toasts.push('error', error)
+    }
   }
   check()
   return store.subscribe(check)

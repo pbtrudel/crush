@@ -219,4 +219,30 @@ describe('forwardInteractionNotices', () => {
     expect(awsFailedText('x'.repeat(400))).toContain('x'.repeat(300))
     stop()
   })
+
+  // A command the workspace could not start answers its end frame with the
+  // fixed sentence; it is the session's only trace, since no row was
+  // written for it (Ruling M13).
+  it('toasts a shell command that could not run', () => {
+    const store = createAppStore(memoryStorage())
+    const toasts = createToasts()
+    const stop = forwardInteractionNotices(store, toasts, { open: vi.fn() }, api())
+    store.startShellRun('r1', 's1', 'nope')
+    store.applyFrame({
+      seq: 1,
+      type: 'shell_output',
+      sessionId: 's1',
+      payload: {
+        run_id: 'r1',
+        session_id: 's1',
+        done: true,
+        exit_code: -1,
+        error: 'The command could not run. The terminal log has the details.',
+      },
+    })
+    expect(toasts.get()).toMatchObject([
+      { tone: 'error', text: 'The command could not run. The terminal log has the details.' },
+    ])
+    stop()
+  })
 })
