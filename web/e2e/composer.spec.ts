@@ -571,6 +571,86 @@ test('keeps a mention chip whole under edits', async ({ page, composerApp }) => 
   await page.keyboard.press('Backspace')
   await expect(chip).toHaveCount(0)
   expect((await draftText(page)).trim()).toBe('')
+
+  // A Shift selection that covers one character of the chip deletes it
+  // whole too: a range is never snapped.
+  await pickMention()
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('Shift+ArrowLeft')
+  const shiftSelected = await page.evaluate(() => window.getSelection()?.toString() ?? '')
+  expect(shiftSelected.length, 'the shift move selected nothing').toBeGreaterThan(0)
+  expect(label.endsWith(shiftSelected.trimEnd()), `the shift move selected "${shiftSelected}"`).toBe(true)
+  await page.keyboard.press('Backspace')
+  await expect(chip).toHaveCount(0)
+  expect((await draftText(page)).trim()).toBe('')
+})
+
+// A word move (Ctrl on Linux and Windows, Alt/Option on macOS) crosses a
+// chip like a plain arrow. The browser's own word move stops inside the
+// label, where the nearest-edge snap would send it straight back.
+test('moves a word across a chip', async ({ page, composerApp }) => {
+  await page.goto(composerApp.launchUrl)
+  await openSession(page, 'Compose a prompt')
+  const chip = editor(page).locator('[data-chip]')
+  const label = '@internal/parser/parser.go'
+
+  // ab @chip cd, the caret after "cd".
+  const build = async () => {
+    await clearDraft(page)
+    await page.keyboard.type('ab @parser.go')
+    await expect(files(page).getByRole('option').first()).toContainText('parser.go')
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('cd')
+    await expect(editor(page)).toHaveText(`ab ${label} cd`)
+  }
+  // The word move's selection arrives on its own task; wait for it to settle
+  // outside the label before the next key, as a person's presses do.
+  const settle = async () => {
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const selection = window.getSelection()
+            if (selection === null || selection.rangeCount === 0) {
+              return 'settled'
+            }
+            const range = selection.getRangeAt(0)
+            const node = range.startContainer
+            const insideChip = node.nodeType === Node.TEXT_NODE && node.parentElement?.closest('[data-chip]') !== null
+            const size = (node.textContent ?? '').length
+            const inside = insideChip && range.startOffset > 0 && range.startOffset < size
+            return inside ? 'inside the chip' : 'settled'
+          }),
+        { timeout: 2_000 },
+      )
+      .toBe('settled')
+  }
+  const wordMove = async (key: 'Control+ArrowLeft' | 'Control+ArrowRight') => {
+    await page.keyboard.press(key)
+    await settle()
+  }
+
+  // Three word moves left cross the chip to its start; typing there lands
+  // before the chip, and the chip stays whole.
+  await build()
+  await wordMove('Control+ArrowLeft')
+  await wordMove('Control+ArrowLeft')
+  await wordMove('Control+ArrowLeft')
+  await page.keyboard.type('L')
+  await expect(chip).toHaveAttribute('data-chip', 'mention')
+  await expect(chip).toHaveText(label)
+  await expect(editor(page)).toHaveText(`ab L${label} cd`)
+
+  // From the chip's start, one word move right crosses to its end.
+  await build()
+  await wordMove('Control+ArrowLeft')
+  await wordMove('Control+ArrowLeft')
+  await wordMove('Control+ArrowLeft')
+  await wordMove('Control+ArrowRight')
+  await page.keyboard.type('R')
+  await expect(chip).toHaveAttribute('data-chip', 'mention')
+  await expect(chip).toHaveText(label)
+  await expect(editor(page)).toHaveText(`ab ${label}R cd`)
 })
 
 // A chip exposes only its label inside the textbox: no aria-label, no kind

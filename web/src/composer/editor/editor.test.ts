@@ -327,6 +327,112 @@ describe('the composer editor', () => {
       )
     })
 
+    // Ctrl (and Alt on macOS) moves by a word: at a chip they cross it
+    // whole like a plain arrow, instead of sticking at its edge.
+    it('steps word moves over a chip too', async () => {
+      surrounded()
+      const size = label.length
+
+      editor.update(
+        () => {
+          chipOf().select(size, size)
+        },
+        { discrete: true },
+      )
+      const wordLeft = arrow('ArrowLeft', { ctrlKey: true })
+      expect(editor.dispatchCommand(KEY_ARROW_LEFT_COMMAND, wordLeft)).toBe(true)
+      expect(wordLeft.defaultPrevented).toBe(true)
+      await Promise.resolve()
+      expect(editor.getEditorState().read(carets)).toMatchObject({ chip: true, offset: 0 })
+
+      const optionRight = arrow('ArrowRight', { altKey: true })
+      expect(editor.dispatchCommand(KEY_ARROW_RIGHT_COMMAND, optionRight)).toBe(true)
+      await Promise.resolve()
+      expect(editor.getEditorState().read(carets)).toMatchObject({ chip: true, offset: size })
+
+      // At the far edge the key is the browser's, so a word move leaves the
+      // chip instead of sticking.
+      expect(editor.dispatchCommand(KEY_ARROW_RIGHT_COMMAND, arrow('ArrowRight', { ctrlKey: true }))).toBe(false)
+      editor.update(
+        () => {
+          chipOf().select(0, 0)
+        },
+        { discrete: true },
+      )
+      expect(editor.dispatchCommand(KEY_ARROW_LEFT_COMMAND, arrow('ArrowLeft', { ctrlKey: true }))).toBe(false)
+      // Shift extends a selection and Meta is a line move: both stay.
+      expect(
+        editor.dispatchCommand(KEY_ARROW_LEFT_COMMAND, arrow('ArrowLeft', { ctrlKey: true, shiftKey: true })),
+      ).toBe(false)
+      expect(
+        editor.dispatchCommand(KEY_ARROW_RIGHT_COMMAND, arrow('ArrowRight', { altKey: true, metaKey: true })),
+      ).toBe(false)
+    })
+
+    // A word move can still land inside the label. If it started at one
+    // edge of the chip (or at the boundary of the text beside it) it must
+    // exit the opposite edge, not snap back to where it started.
+    it('sends a word move that enters a chip out the opposite edge', () => {
+      surrounded()
+      const size = label.length
+
+      // From the chip's right edge, a carets-moving-into-the-label lands
+      // left, not back at the right edge.
+      editor.update(
+        () => {
+          chipOf().select(size, size)
+        },
+        { discrete: true },
+      )
+      editor.update(
+        () => {
+          chipOf().select(size - 3, size - 3)
+        },
+        { discrete: true },
+      )
+      expect(editor.getEditorState().read(carets)).toMatchObject({ chip: true, offset: 0 })
+
+      // From its left edge, the opposite: out the right edge even though
+      // the nearest edge is the left one.
+      editor.update(
+        () => {
+          chipOf().select(0, 0)
+        },
+        { discrete: true },
+      )
+      editor.update(
+        () => {
+          chipOf().select(3, 3)
+        },
+        { discrete: true },
+      )
+      expect(editor.getEditorState().read(carets)).toMatchObject({ chip: true, offset: size })
+    })
+
+    // A click has no caret at the chip's edge behind it: the nearest edge
+    // still wins.
+    it('keeps the nearest edge for a click away from a chip edge', () => {
+      surrounded()
+      const size = label.length
+      editor.update(
+        () => {
+          const after = $getRoot().getLastDescendant()
+          if (!$isTextNode(after) || $isChipNode(after)) {
+            throw new Error('expected the trailing text')
+          }
+          after.select(1, 1)
+        },
+        { discrete: true },
+      )
+      editor.update(
+        () => {
+          chipOf().select(size - 3, size - 3)
+        },
+        { discrete: true },
+      )
+      expect(editor.getEditorState().read(carets)).toMatchObject({ chip: true, offset: size })
+    })
+
     it('leaves modified arrows and range selections to the browser', () => {
       surrounded()
       editor.update(

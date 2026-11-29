@@ -4,6 +4,7 @@ import {
   $createLineBreakNode,
   $createParagraphNode,
   $createTextNode,
+  $getNodeByKey,
   $getRoot,
   $getSelection,
   $isElementNode,
@@ -37,18 +38,22 @@ export function createComposerEditor(): LexicalEditor {
   })
 }
 
-// $stepOverChip moves a plain collapsed arrow across a whole chip in one
-// press. Lexical's token mode keeps a chip one editing unit, but the
-// browser's caret still walks into its label, where the next keystroke
-// would replace the chip: the arrows step over it here instead. A
-// modified arrow extends a selection and stays the browser's; a range that
-// half covers a chip already deletes it whole. It answers false for every
-// key it does not take, so the browser keeps the rest.
+// $stepOverChip moves a collapsed arrow across a whole chip in one press.
+// Lexical's token mode keeps a chip one editing unit, but the browser's
+// caret still walks into its label, where the next keystroke would replace
+// the chip: the arrows step over it here instead. Ctrl and Alt (a word move
+// on macOS) are taken at a chip too, or a word move would stick at its
+// edge; Shift (a selection) and Meta (a line move) stay the browser's, and
+// a range that half covers a chip already deletes it whole. It answers
+// false for every key it does not take, so the browser keeps the rest.
 export function $stepOverChip(event: KeyboardEvent | null, backward: boolean): boolean {
   if (event === null || event.isComposing || event.keyCode === 229) {
     return false
   }
-  if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) {
+  // Ctrl and Alt are word moves: they cross a chip at its edges, or the
+  // word move sticks there. Shift extends a selection and Meta moves to a
+  // line end, both the browser's.
+  if (event.shiftKey || event.metaKey) {
     return false
   }
   const selection = $getSelection()
@@ -87,12 +92,61 @@ export function $stepOverChip(event: KeyboardEvent | null, backward: boolean): b
   return true
 }
 
-// $snapCaretOutOfChip keeps a clicked caret out of a chip's label: a
-// collapsed caret strictly inside one moves to its nearer edge, so the
-// next keystroke edits beside the chip instead of replacing it. A range
-// selection stays as the person drew it; deleting half of a chip already
-// removes it whole.
-function $snapCaretOutOfChip(): void {
+// Caret is one collapsed text position, the part of a selection the snap
+// reads to tell which side a word move came from.
+interface Caret {
+  key: string
+  offset: number
+}
+
+// $chipOppositeEdge answers the edge a caret that entered this chip from
+// <previous> has to leave by, or null when the previous caret says nothing
+// about the chip. A previous caret at the chip's own edge, or at the shared
+// edge of the text right before or after it, went into the label from that
+// side: the word move must cross the chip, not snap back to the edge it
+// started from.
+function $chipOppositeEdge(chip: ChipNode, previous: Caret | null): number | null {
+  if (previous === null) {
+    return null
+  }
+  const node = $getNodeByKey(previous.key)
+  if (!$isTextNode(node)) {
+    return null
+  }
+  if ($isChipNode(node)) {
+    if (node.getKey() !== chip.getKey()) {
+      return null
+    }
+    const size = chip.getTextContentSize()
+    if (previous.offset === 0) {
+      return size
+    }
+    if (previous.offset === size) {
+      return 0
+    }
+    return null
+  }
+  const size = node.getTextContentSize()
+  // The text right before the chip at its end, or the text right after it
+  // at its start, is the edge the caret left the chip's side at.
+  const next = node.getNextSibling()
+  if ($isChipNode(next) && next.getKey() === chip.getKey() && previous.offset === size) {
+    return chip.getTextContentSize()
+  }
+  const before = node.getPreviousSibling()
+  if ($isChipNode(before) && before.getKey() === chip.getKey() && previous.offset === 0) {
+    return 0
+  }
+  return null
+}
+
+// $snapCaretOutOfChip keeps a caret out of a chip's label: a collapsed caret
+// strictly inside one moves to an edge, so the next keystroke edits beside
+// the chip instead of replacing it. A word move that entered the label from
+// one side exits the other (see $chipOppositeEdge); a click, which has no
+// such previous caret, takes the nearer edge. A range selection stays as
+// the person drew it; deleting half of a chip already removes it whole.
+function $snapCaretOutOfChip(previous: Caret | null): void {
   const selection = $getSelection()
   if (!$isRangeSelection(selection) || !selection.isCollapsed()) {
     return
@@ -106,7 +160,12 @@ function $snapCaretOutOfChip(): void {
     return
   }
   const size = node.getTextContentSize()
-  const edge = anchor.offset <= size / 2 ? 0 : size
+  // Only a caret strictly inside the label snaps; an edge is already out,
+  // and snapping it again would flip it to the other edge for good.
+  if (anchor.offset === 0 || anchor.offset === size) {
+    return
+  }
+  const edge = $chipOppositeEdge(node, previous) ?? (anchor.offset <= size / 2 ? 0 : size)
   if (anchor.offset !== edge) {
     selection.setTextNodeRange(node, edge, node, edge)
   }
@@ -118,6 +177,17 @@ function $snapCaretOutOfChip(): void {
 // an IME, a recalled prompt), and the arrows and clicks that keep the caret
 // out of a chip.
 export function registerComposerCore(editor: LexicalEditor): () => void {
+  // caret is where the last selection change left a collapsed caret. It
+  // lives in this closure, not in state or a ref, so no render or StrictMode
+  // mount resets it; only a selection change writes it.
+  const caret: { current: Caret | null } = { current: null }
+  const $collapsedCaret = (): Caret | null => {
+    const selection = $getSelection()
+    if (!$isRangeSelection(selection) || !selection.isCollapsed() || selection.anchor.type !== 'text') {
+      return null
+    }
+    return { key: selection.anchor.key, offset: selection.anchor.offset }
+  }
   return mergeRegister(
     registerPlainText(editor),
     editor.registerNodeTransform(TextNode, (node) => {
@@ -140,7 +210,11 @@ export function registerComposerCore(editor: LexicalEditor): () => void {
     editor.registerCommand(
       SELECTION_CHANGE_COMMAND,
       () => {
-        $snapCaretOutOfChip()
+        // The live ref, not a render, tells one change's snap from the next
+        // word move's: a word move into a chip is read against the caret it
+        // started from.
+        $snapCaretOutOfChip(caret.current)
+        caret.current = $collapsedCaret()
         // Other listeners still get the change: this one only moves a
         // caret that the DOM put inside a chip.
         return false
