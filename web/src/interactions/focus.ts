@@ -2,7 +2,9 @@
 // a dialog hands it back to its opener, or to the composer, and a notice
 // hands it to the composer or the conversation when its Hide removes the
 // button. While a dialog stands the shell behind it is inert, so it cannot
-// take the focus.
+// take the focus. land is the one hand-back every layer uses, and
+// useFocusLeave is the layout-effect cleanup that reports whether a card
+// still held the focus when it went.
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 
 // topDialog is the dialog the keyboard belongs to: the last open
@@ -15,7 +17,7 @@ export function topDialog(): HTMLElement | null {
 
 // editor is the composer's text box. It takes the focus when the opener
 // has gone by the time a dialog closes.
-export function editor(): HTMLElement | null {
+function editor(): HTMLElement | null {
   return document.querySelector<HTMLElement>(
     '[data-composer] [contenteditable="true"], [data-composer] [role="textbox"]',
   )
