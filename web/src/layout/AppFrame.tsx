@@ -136,6 +136,10 @@ export default function AppFrame({
   // panel's close, so a caller that keeps it open is not asked again.
   const askedDrawer = useRef(false)
   const leftWidth = collapsed ? sidebarRailWidth : width
+  // The chosen width is kept as the person left it and clamped at render:
+  // collapsing the sidebar or narrowing the window moves the bounds, and
+  // the panel follows them without another drag.
+  const shownRight = rightWidth === null ? null : clampRightWidth(rightWidth, viewport, leftWidth)
 
   // The width rides a custom property on the frame element, so a drag updates
   // the layout without re-rendering the tree and the CSP sees no inline
@@ -145,14 +149,14 @@ export default function AppFrame({
   }, [width])
 
   // The side panel's width rides the frame the same way; until the first
-  // drag the sheet's clamp sizes it, so the property stays off.
+  // drag the sheet's default sizes it, so the property stays off.
   useEffect(() => {
-    if (rightWidth === null) {
+    if (shownRight === null) {
       frame.current?.style.removeProperty('--crush-right-width')
     } else {
-      frame.current?.style.setProperty('--crush-right-width', `${rightWidth}px`)
+      frame.current?.style.setProperty('--crush-right-width', `${shownRight}px`)
     }
-  }, [rightWidth])
+  }, [shownRight])
 
   // The breakpoint is a live query: a window narrowed past it opens the
   // sidebar as a drawer, and a window widened past it goes back to columns
@@ -238,6 +242,9 @@ export default function AppFrame({
       return
     }
     event.preventDefault()
+    // The bounds are the live window's, however long ago the last resize
+    // event fired.
+    setViewport(window.innerWidth)
     const originX = event.clientX
     const originWidth = aside.current?.getBoundingClientRect().width ?? 0
     track(event, (moveEvent) =>
@@ -247,20 +254,37 @@ export default function AppFrame({
     )
   }
 
-  // A keyboard drag moves the edge the way the divider's arrows do; a held
-  // key or an IME commit never repeats it (Ruling R8).
+  // A keyboard drag moves the edge the way a divider's arrows do, with
+  // Home and End for the bounds; a held key or an IME commit never repeats
+  // it (Ruling R8).
   const resizeRightFromKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+    const arrow = event.key === 'ArrowLeft' || event.key === 'ArrowRight'
+    if (!arrow && event.key !== 'Home' && event.key !== 'End') {
       return
     }
     if (event.defaultPrevented || event.repeat || isComposingKey(event.nativeEvent)) {
       return
     }
     event.preventDefault()
+    const live = window.innerWidth
     const measured = Math.round(aside.current?.getBoundingClientRect().width ?? 0)
-    const origin = rightWidth ?? (measured > 0 ? measured : defaultRightWidth(viewport, leftWidth))
-    const step = event.key === 'ArrowLeft' ? rightKeyStep : -rightKeyStep
-    setRightWidth(clampRightWidth(origin + step, viewport, leftWidth))
+    const origin = shownRight ?? (measured > 0 ? measured : defaultRightWidth(live, leftWidth))
+    let next: number
+    switch (event.key) {
+      case 'Home':
+        next = rightMinWidth
+        break
+      case 'End':
+        next = rightMaxWidth(live, leftWidth)
+        break
+      case 'ArrowLeft':
+        next = origin + rightKeyStep
+        break
+      default:
+        next = origin - rightKeyStep
+    }
+    setRightWidth(clampRightWidth(next, live, leftWidth))
+    setViewport(live)
   }
 
   const choosePreference = (event: ChangeEvent<HTMLSelectElement>) => {
@@ -391,21 +415,16 @@ export default function AppFrame({
     onRightDismiss()
   }, [drawerModal, onRightDismiss, rightOverlay])
 
-  // The drag's bounds follow the window: a narrower viewport squeezes the
-  // panel back inside what leaves the conversation its 400 px.
+  // The bounds follow the window: a resize records the viewport, and the
+  // render clamps the chosen width against it.
   useEffect(() => {
     if (!hasRight) {
       return
     }
-    const onResize = () => {
-      setViewport(window.innerWidth)
-      setRightWidth((current) =>
-        current === null ? null : clampRightWidth(current, window.innerWidth, leftWidth),
-      )
-    }
+    const onResize = () => setViewport(window.innerWidth)
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
-  }, [hasRight, leftWidth])
+  }, [hasRight])
 
   // Opening the overlay takes the focus: the conversation behind it is
   // inert, so a focus left there would go nowhere.
@@ -446,7 +465,7 @@ export default function AppFrame({
   }, [hasRight])
 
   const sidebarHidden = narrow ? !drawerOpen : collapsed
-  const rightNow = rightWidth ?? defaultRightWidth(viewport, leftWidth)
+  const rightNow = shownRight ?? defaultRightWidth(viewport, leftWidth)
   const rightMax = rightMaxWidth(viewport, leftWidth)
   // React 18 does not know the inert attribute, so it arrives as an unknown
   // string attribute: any value other than undefined means inert.

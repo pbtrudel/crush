@@ -646,6 +646,43 @@ describe('the right column', () => {
       fireEvent.keyDown(separator, { key: 'ArrowLeft', repeat: true })
       fireEvent.keyDown(separator, { key: 'ArrowLeft', isComposing: true })
       expect(frame?.style.getPropertyValue('--crush-right-width')).toBe('648px')
+
+      // Home and End jump to the bounds, as a split's arrows do.
+      fireEvent.keyDown(separator, { key: 'End' })
+      expect(frame?.style.getPropertyValue('--crush-right-width')).toBe('758px')
+      expect(separator.getAttribute('aria-valuenow')).toBe('758')
+      fireEvent.keyDown(separator, { key: 'Home' })
+      expect(frame?.style.getPropertyValue('--crush-right-width')).toBe('320px')
+      expect(separator.getAttribute('aria-valuenow')).toBe('320')
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: innerWidth })
+    }
+  })
+
+  it('re-clamps the side panel when the sidebar opens beside it', async () => {
+    const user = userEvent.setup()
+    const innerWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+    try {
+      const { container } = render(
+        <AppFrame sidebar={<p>sidebar</p>} right={<p>panel</p>}>
+          <p>conversation</p>
+        </AppFrame>,
+      )
+      const frame = container.querySelector<HTMLElement>('[data-testid="app-frame"]')
+      await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+      // Collapsed to its 56 px rail, the conversation can spare 982 px.
+      const separator = screen.getByRole('separator', { name: 'Resize side panel' })
+      fireEvent(separator, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 0 }))
+      fireEvent(window, new MouseEvent('pointermove', { clientX: -2000 }))
+      expect(frame?.style.getPropertyValue('--crush-right-width')).toBe('982px')
+      fireEvent(window, new MouseEvent('pointerup'))
+
+      // Opening the sidebar takes 224 px back, so the panel follows it in.
+      await user.click(screen.getByRole('button', { name: 'Open sidebar' }))
+      expect(frame?.style.getPropertyValue('--crush-right-width')).toBe('758px')
+      expect(separator.getAttribute('aria-valuenow')).toBe('758')
+      expect(separator.getAttribute('aria-valuemax')).toBe('758')
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: innerWidth })
     }
@@ -779,8 +816,12 @@ describe('the right column', () => {
   it('keeps the resizer’s hover and focus ink above 3:1 in both themes', () => {
     const light = new Map([...vars(design, 'light'), ...vars(app, 'light')])
     const dark = new Map([...vars(design, 'dark'), ...vars(app, 'dark')])
+    const hairline = rule(frameCss, '.rightResizer', 'background')
+    const resting = rule(frameCss, '.rightResizer::before', 'background')
     const grip = rule(frameCss, '.rightResizer:hover', 'background')
     const outline = rule(frameCss, '.rightResizer:focus-visible', 'outline')
+    expect(hairline, 'the pane hairline stays').toBe('var(--dsw-alias-border-l2)')
+    expect(resting, 'the resting grip reads as a handle').toBe('var(--dsw-alias-label-tertiary)')
     expect(grip).toBe('var(--dsw-alias-label-tertiary)')
     const ring = /var\(--[\w-]+\)/.exec(outline ?? '')?.[0] ?? ''
     expect(ring).not.toBe('')
@@ -789,7 +830,8 @@ describe('the right column', () => {
       ['dark', dark],
     ] as const) {
       const surface = rgbOf('var(--dsw-alias-bg-base)', sheet)
-      expect(contrast(rgbOf(grip ?? '', sheet), surface), `${theme} grip`).toBeGreaterThanOrEqual(3)
+      expect(contrast(rgbOf(resting ?? '', sheet), surface), `${theme} grip`).toBeGreaterThanOrEqual(3)
+      expect(contrast(rgbOf(grip ?? '', sheet), surface), `${theme} hover grip`).toBeGreaterThanOrEqual(3)
       expect(contrast(rgbOf(ring, sheet), surface), `${theme} focus ring`).toBeGreaterThanOrEqual(3)
     }
   })

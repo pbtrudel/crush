@@ -30,10 +30,21 @@ describe('rightMaxWidth', () => {
 })
 
 describe('defaultRightWidth', () => {
-  it('reads the sheet’s 45% default inside the drag’s bounds', () => {
+  it('reads the sheet’s 45% default where the window can hold it', () => {
     expect(defaultRightWidth(1440, 280)).toBe(648)
-    // 45% of 900 is 405, but this window cannot give the conversation its
-    // 400 px beside the sidebar, so the panel opens at its floor.
-    expect(defaultRightWidth(900, 280)).toBe(rightMinWidth)
+    // 1240 px is where 45% and the conversation's 400 px meet.
+    expect(defaultRightWidth(1240, 280)).toBe(558)
+    expect(defaultRightWidth(2560, 280)).toBe(1152)
+  })
+
+  it('gives the conversation its 400 px in a window narrower than that', () => {
+    // The sheet's clamp() alone would paint 405 px at 900 and 558 at 1240,
+    // past what leaves the conversation its minimum; the default follows
+    // the same subtraction the drag obeys: viewport - left - 400 - 2.
+    expect(defaultRightWidth(900, 280)).toBe(218)
+    expect(defaultRightWidth(1000, 280)).toBe(318)
+    expect(defaultRightWidth(768, 280)).toBe(86)
+    // A rail leaves 442 px, so the 45% share binds first.
+    expect(defaultRightWidth(900, 56)).toBe(405)
   })
 })

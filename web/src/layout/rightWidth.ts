@@ -23,7 +23,9 @@ export function clampRightWidth(px: number, viewport: number, leftWidth: number)
 }
 
 // defaultRightWidth is the width the sheet sizes the panel to until the
-// first drag, kept inside the bounds that drag obeys.
+// first drag: 45% of the viewport, or what leaves the conversation its
+// 400 px beside the sidebar and two 1 px rules, whichever is smaller. The
+// sheet's min()/calc() says the same, so aria-valuenow matches the paint.
 export function defaultRightWidth(viewport: number, leftWidth: number): number {
-  return clampRightWidth(Math.round(viewport * rightDefaultShare), viewport, leftWidth)
+  return Math.round(Math.min(viewport * rightDefaultShare, viewport - leftWidth - centerMinWidth - 2))
 }

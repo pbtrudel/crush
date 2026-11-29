@@ -295,6 +295,31 @@ describe('createRightLayouts writes', () => {
     expect(readLayouts(storage).s1).toEqual(layouts.layoutFor('s1'))
   })
 
+  it('keeps a retried layout newest so the cap cannot evict it', () => {
+    const storage = memoryStorage()
+    const seeded = createRightLayouts(storage)
+    for (let i = 0; i < maxSavedLayouts; i++) {
+      seeded.update(`a${i}`, (layout) => openTab(layout, 'files', ''))
+    }
+    const layouts = createRightLayouts(storage)
+    const setItem = storage.setItem.bind(storage)
+    storage.setItem = () => {
+      throw new DOMException('full', 'QuotaExceededError')
+    }
+    // a0 is the oldest stored session, and sX never reached storage: a
+    // carried retry must not sit under the cap while sX makes the map 65.
+    layouts.update('a0', (layout) => openTab(layout, 'preview', 'a.md'))
+    layouts.update('sX', (layout) => openTab(layout, 'review', ''))
+    storage.setItem = setItem
+
+    const live = [...Array.from({ length: maxSavedLayouts }, (_, i) => `a${i}`), 'sX']
+    layouts.prune(live)
+    const saved = readLayouts(storage)
+    expect(saved.a0, 'the retried layout survives the cap').toEqual(layouts.layoutFor('a0'))
+    expect(saved.sX, 'the unsaved layout reached storage').toEqual(layouts.layoutFor('sX'))
+    expect(Object.keys(saved)).toHaveLength(maxSavedLayouts)
+  })
+
   it('stops retrying a layout once a write carries it', () => {
     const storage = memoryStorage()
     const layouts = createRightLayouts(storage)

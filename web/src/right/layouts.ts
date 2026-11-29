@@ -91,6 +91,9 @@ export function createRightLayouts(storage: Storage): RightLayouts {
       for (const pending of unsaved) {
         const layout = memory[pending]
         if (layout !== undefined) {
+          // A retried session goes last, so the cap counts it newest and
+          // cannot evict the very value the write is trying to save.
+          delete written[pending]
           written[pending] = layout
         }
       }
@@ -136,6 +139,9 @@ export function createRightLayouts(storage: Storage): RightLayouts {
         if (written === stored) {
           written = { ...stored }
         }
+        // A retried session goes last, so the cap counts it newest and
+        // cannot evict the very value the write is trying to save.
+        delete written[pending]
         written[pending] = layout
       }
       // Two tabs' sessions together can pass the cap; the newest win.

@@ -67,8 +67,9 @@
 
 /* The right column takes a track, with its 1px resizer, only when a
  * caller passes a panel; closed, the conversation keeps the whole width.
- * The panel opens at 45% of the viewport between 320px and 70%, and a
- * drag sets --crush-right-width on the frame. */
+ * The panel opens at 45% of the viewport, or what leaves the conversation
+ * its 400px beside the sidebar and the two 1px rules, whichever is
+ * smaller, and a drag sets --crush-right-width on the frame. */
 .frame:has(> .right) {
   grid-template-columns:
     var(--crush-sidebar-width, var(--crush-layout-sidebar-default))
@@ -77,7 +78,13 @@
     1px
     var(
       --crush-right-width,
-      clamp(var(--crush-layout-right-min), var(--crush-layout-right-default), var(--crush-layout-right-max))
+      min(
+        var(--crush-layout-right-default),
+        calc(
+          100vw - var(--crush-sidebar-width, var(--crush-layout-sidebar-default)) -
+            var(--crush-layout-center-min) - 2px
+        )
+      )
     );
 }
 
@@ -93,7 +100,10 @@
     1px
     var(
       --crush-right-width,
-      clamp(var(--crush-layout-right-min), var(--crush-layout-right-default), var(--crush-layout-right-max))
+      min(
+        var(--crush-layout-right-default),
+        calc(100vw - var(--crush-layout-sidebar-rail) - var(--crush-layout-center-min) - 2px)
+      )
     );
 }
 
@@ -145,15 +155,28 @@
 
 /* The visible rule is the 1px track; ::after widens the pointer target
  * to 9px over the neighbours, the way the dock's divider does. The
- * resting hairline is the border every pane draws; a hovered or focused
- * resizer takes the tertiary label ink, so the grip reads as a handle at
- * 3:1 or more in both themes, with an accent ring for the keyboard. */
+ * resting hairline is the border every pane draws; ::before is a small
+ * centred grip mark in the tertiary label ink, so the divider reads as a
+ * handle at 3:1 or more in both themes before it is touched (Ruling
+ * R14). A hovered or focused resizer takes the same ink for the whole
+ * rule, with an accent ring for the keyboard. */
 .rightResizer {
   position: relative;
   z-index: 1;
   background: var(--dsw-alias-border-l2);
   cursor: col-resize;
   touch-action: none;
+}
+
+.rightResizer::before {
+  content: '';
+  position: absolute;
+  top: calc(50% - 12px);
+  left: -1px;
+  width: 3px;
+  height: 24px;
+  border-radius: 2px;
+  background: var(--dsw-alias-label-tertiary);
 }
 
 .rightResizer:hover,
