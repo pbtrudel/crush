@@ -1,0 +1,56 @@
+/* Adapted from DeepSeek Harness
+ * packages/client/ui-sidebar-documentpreview/src/client/image/ImageBody.module.css
+ * at 4b399c39a6d1479cd84ca591b4d7c88e24d38a96 (MIT; see
+ * web/THIRD_PARTY_NOTICES.md). Kept: a frame that follows the
+ * scroller's width with 12px around the image, the image centred by auto
+ * margins, shrunk to the pane at its aspect ratio when wider and kept at
+ * its own size when smaller, the md radius, and the status line.
+ * Changed: the scrollport is this sheet's own focusable region; the
+ * status ink is a local property pinned by theme/rightColors.test.ts; the
+ * loading and pan hooks are dropped (Task 11 adds panning). */
+.scrollport {
+  --image-surface: var(--dsw-alias-bg-base);
+  --image-status-fg: var(--dsw-alias-label-secondary);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background: var(--image-surface);
+}
+
+.scrollport:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+
+.frame {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 100%;
+  height: max-content;
+  min-height: 100%;
+  padding: 12px;
+}
+
+.image {
+  display: block;
+  flex: none;
+  max-width: 100%;
+  height: auto;
+  margin: auto;
+  border-radius: var(--dsw-radius-md);
+  user-select: none;
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 10px;
+  color: var(--image-status-fg);
+  font-size: 13px;
+  line-height: 1.5;
+}

@@ -41,6 +41,12 @@ its header comment and lists what changed:
   (`packages/client/ui-sidebar-files/src/client/FilesBody.module.css`).
 - `web/src/right/files/searchTree.ts`
   (`packages/client/ui-sidebar-files/src/client/search-tree.ts`).
+- `web/src/right/preview/suffix.ts`
+  (`packages/client/ui-sidebar-documentpreview/src/client/document/suffix.ts`).
+- `web/src/right/preview/Preview.module.css`
+  (`packages/client/ui-sidebar-documentpreview/src/client/code/CodeBody.module.css`).
+- `web/src/right/preview/ImagePreview.module.css`
+  (`packages/client/ui-sidebar-documentpreview/src/client/image/ImageBody.module.css`).
 
 MIT License
 

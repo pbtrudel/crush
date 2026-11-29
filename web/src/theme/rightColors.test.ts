@@ -4,6 +4,8 @@ import dockCss from '../right/Dock.module.css?raw'
 import filesCss from '../right/files/FilesTab.module.css?raw'
 import treeCss from '../right/files/FileTree.module.css?raw'
 import guideCss from '../right/GuideTab.module.css?raw'
+import imageCss from '../right/preview/ImagePreview.module.css?raw'
+import previewCss from '../right/preview/Preview.module.css?raw'
 import columnCss from '../right/RightColumn.module.css?raw'
 import toggleCss from '../right/RightToggle.module.css?raw'
 import { rgbOf } from './contrast'
@@ -88,6 +90,36 @@ pinned('the files header', filesCss, [
   ['files-placeholder-fg', 'files-field-bg'],
   ['files-status-fg', 'files-surface'],
 ])
+
+pinned('the preview', previewCss, [
+  ['preview-path-fg', 'preview-surface'],
+  ['preview-meta-fg', 'preview-surface'],
+  ['preview-status-fg', 'preview-surface'],
+  ['preview-tool-fg', 'preview-surface'],
+  ['preview-tool-fg', 'preview-tool-hover-bg'],
+  ['preview-toggle-fg', 'preview-surface'],
+  ['preview-toggle-fg', 'preview-toggle-on-bg'],
+])
+
+pinned('the image preview', imageCss, [['image-status-fg', 'image-surface']])
+
+// The preview hands each view one scroll region that takes the focus: axe's
+// scrollable-region-focusable, and CodeBlock's own pre stops scrolling
+// inside it, so a long line scrolls the region and not the card.
+describe('the preview scroll regions', () => {
+  it('scrolls one focusable region per view', () => {
+    expect(rule(previewCss, '.scroll', 'overflow')).toBe('auto')
+    expect(rule(previewCss, '.scroll pre', 'overflow')).toBe('visible')
+    expect(rule(previewCss, '.document', 'overflow')).toBe('auto')
+    expect(rule(imageCss, '.scrollport', 'overflow')).toBe('auto')
+  })
+
+  it('wraps a code line only when the toggle asks', () => {
+    const wrapped = ".code[data-wrap='true'] .scroll pre > code > span"
+    expect(rule(previewCss, wrapped, 'white-space')).toBe('pre-wrap')
+    expect(rule(previewCss, wrapped, 'overflow-wrap')).toBe('anywhere')
+  })
+})
 
 // P4: the part of a name a search matched carries weight and underline, not
 // a colour of its own: it inherits the row's ink, which the tree's pins
