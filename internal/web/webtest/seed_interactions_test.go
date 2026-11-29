@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/crush/internal/agent/notify"
 	"github.com/charmbracelet/crush/internal/message"
 	"github.com/charmbracelet/crush/internal/permission"
 	"github.com/charmbracelet/crush/internal/pubsub"
@@ -89,5 +90,31 @@ func TestInteractionShellStreamsAndPersists(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	msgs, err = f.ListMessages(t.Context(), InteractionApproveSession)
 	require.NoError(t, err)
-	require.Equal(t, 130, msgs[len(msgs)-1].Parts[0].(message.ShellCommand).ExitCode)
+	stopped := msgs[len(msgs)-1].Parts[0].(message.ShellCommand)
+	require.Equal(t, 130, stopped.ExitCode)
+	// The persisted row keeps what the run printed before it was stopped, so
+	// the browser's log shows the ticks the live card streamed.
+	require.Contains(t, stopped.Output, "tick\n")
+}
+
+func TestPlayReauthNamesAnOAuthProvider(t *testing.T) {
+	t.Parallel()
+	f := NewFake()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	events := f.SubscribeEvents(ctx)
+	PlayReauth(f)
+	e, ok := (<-events).(pubsub.Event[notify.Notification])
+	require.True(t, ok)
+	require.Equal(t, notify.TypeReAuthenticate, e.Payload.Type)
+	// The toast's Sign in action starts an OAuth flow, so the provider it
+	// names has to be one the m4 picker signs in to that way.
+	require.Equal(t, "openai", e.Payload.ProviderID)
+	var oauth bool
+	for _, provider := range m4Providers() {
+		if string(provider.ID) == e.Payload.ProviderID {
+			oauth = true
+		}
+	}
+	require.True(t, oauth, "the re-auth provider is not in the m4 catalog")
 }

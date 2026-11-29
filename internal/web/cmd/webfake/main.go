@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -261,7 +262,10 @@ func main() {
 			}
 		}()
 	}
-	if m3 {
+	// Only the m3 scenario opens in plan mode with a ready plan: m4 is the
+	// interactions scenario and boots in code mode, so its sessions never
+	// show the plan handoff.
+	if scenario == "m3" {
 		// The terminal reports a ready plan only in plan mode.
 		fake.SetPlanMode(true)
 		g.SetInputMode(true)
@@ -272,7 +276,7 @@ func main() {
 			go playSecurePrompt(runCtx, fake, kind)
 		}
 		if os.Getenv("WEBFAKE_AWS_SSO") == "1" {
-			go playAWSSSO(runCtx, fake)
+			go playAWSSSO(runCtx, fake, os.Getenv("WEBFAKE_AWS_SSO_LONG") == "1")
 		}
 	}
 	if interactions {
@@ -286,7 +290,18 @@ func main() {
 				}
 			}()
 		}
-		if os.Getenv("WEBFAKE_REAUTH") == "1" {
+		// A re-authentication request is a one-shot event, so a page that
+		// has not connected yet would never see it. WEBFAKE_REAUTH_ON_FILE
+		// hands the moment to the spec, which writes the file once its page
+		// is open; WEBFAKE_REAUTH=1 keeps the timer a person watching the
+		// dev server gets.
+		if file := os.Getenv("WEBFAKE_REAUTH_ON_FILE"); file != "" {
+			go func() {
+				if waitForFile(runCtx, file) {
+					webtest.PlayReauth(fake)
+				}
+			}()
+		} else if os.Getenv("WEBFAKE_REAUTH") == "1" {
 			time.AfterFunc(500*time.Millisecond, func() { webtest.PlayReauth(fake) })
 		}
 	}
@@ -430,14 +445,22 @@ func playSecurePrompt(ctx context.Context, fake *webtest.Fake, kind string) {
 
 // playAWSSSO runs one AWS SSO refresh: the command first, then its
 // verification URL 200 ms later. Nothing resolves it, so the card stays
-// open for the reader.
-func playAWSSSO(ctx context.Context, fake *webtest.Fake) {
+// open for the reader. A long refresh carries a profile name and a host the
+// card has to wrap instead of widening past its column.
+func playAWSSSO(ctx context.Context, fake *webtest.Fake, long bool) {
+	command := "aws sso login --profile dev"
+	address := "https://device.sso.us-east-1.amazonaws.com/?user_code=ABCD"
+	if long {
+		command = "aws sso login --profile " + strings.Repeat("a-very-long-profile-", 5) + "dev"
+		address = "https://" + strings.Repeat("a-very-long-subdomain.", 8) +
+			"example.test/start?user_code=" + strings.Repeat("ABCDEFGH", 10)
+	}
 	emit := func(n notify.Notification) {
 		fake.Emit(pubsub.Event[notify.Notification]{Type: pubsub.CreatedEvent, Payload: n})
 	}
 	emit(notify.Notification{
 		Type: notify.TypeAWSSSOAuth, ProviderID: "amazon-bedrock",
-		AWSSOCommand: "aws sso login --profile dev",
+		AWSSOCommand: command,
 	})
 	select {
 	case <-ctx.Done():
@@ -446,8 +469,8 @@ func playAWSSSO(ctx context.Context, fake *webtest.Fake) {
 	}
 	emit(notify.Notification{
 		Type: notify.TypeAWSSSOAuth, ProviderID: "amazon-bedrock",
-		AWSSOCommand: "aws sso login --profile dev",
-		AWSSOURL:     "https://device.sso.us-east-1.amazonaws.com/?user_code=ABCD",
+		AWSSOCommand: command,
+		AWSSOURL:     address,
 	})
 }
 

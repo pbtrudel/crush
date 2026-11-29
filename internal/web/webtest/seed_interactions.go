@@ -29,6 +29,72 @@ const (
 // shellStep paces the scripted shell's output, so a spec sees it stream.
 const shellStep = 50 * time.Millisecond
 
+// interactionEditContent is the new body of the edited file: enough lines
+// that the approval card's diff is taller than its own scroll area, so the
+// keyboard and accessibility checks cover the nested region.
+const interactionEditContent = `package parser
+
+import (
+	"errors"
+	"fmt"
+	"io"
+)
+
+// ErrEmpty is returned when the input holds nothing to parse.
+var ErrEmpty = errors.New("parser: empty input")
+
+// Parse reads the whole input and returns the first error it meets, so a
+// caller can stop at the first bad token instead of reading the rest.
+func Parse(r io.Reader) error {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return fmt.Errorf("parser: read: %w", err)
+	}
+	if len(data) == 0 {
+		return ErrEmpty
+	}
+	lexer := newLexer(data)
+	for {
+		tok, err := lexer.next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if tok.kind == tokenBad {
+			return fmt.Errorf("parser: unexpected %q at %d", tok.text, tok.pos)
+		}
+	}
+}
+
+// nextToken reads one token and reports the lexer's own errors untouched,
+// so a caller can tell a syntax error from a read failure.
+func nextToken(lexer *lexer) (token, error) {
+	tok, err := lexer.next()
+	if err != nil {
+		return token{}, fmt.Errorf("parser: next token: %w", err)
+	}
+	return tok, nil
+}
+
+// token is one lexeme and where it started.
+type token struct {
+	kind tokenKind
+	text string
+	pos  int
+}
+
+// tokenKind names the shapes the lexer can answer.
+type tokenKind int
+
+const (
+	tokenNone tokenKind = iota
+	tokenIdent
+	tokenBad
+)
+`
+
 // SeedInteractions adds the M4 sessions and the scripted shell. The
 // requests are published by PlayInteractions once the gateway runs: the
 // gateway's pending store is built from events, not from the fake.
@@ -74,7 +140,9 @@ func PlayInteractions(f *Fake) {
 		Params: map[string]any{
 			"file_path":   "internal/parser/parser.go",
 			"old_content": "package parser\n\nfunc Parse() {}\n",
-			"new_content": "package parser\n\nfunc Parse() error {\n\treturn nil\n}\n",
+			// The edit is long on purpose: the card's diff overflows its
+			// own scroll area, which the accessibility scan has to reach.
+			"new_content": interactionEditContent,
 		},
 	})
 	f.askPermission(permission.PermissionRequest{
@@ -127,10 +195,11 @@ func PlayLaterPermission(f *Fake) {
 }
 
 // PlayReauth publishes the event a provider that refused its credential
-// raises.
+// raises. The provider is an OAuth one: the toast's Sign in action starts
+// or resumes its flow, the path Rulings M21 and M22 describe.
 func PlayReauth(f *Fake) {
 	f.Emit(pubsub.Event[notify.Notification]{Type: pubsub.CreatedEvent, Payload: notify.Notification{
-		Type: notify.TypeReAuthenticate, ProviderID: "anthropic",
+		Type: notify.TypeReAuthenticate, ProviderID: "openai",
 	}})
 }
 
