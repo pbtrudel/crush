@@ -108,6 +108,29 @@ function fakeClipboard(data: Record<string, string>, files: File[] = []) {
   }
 }
 
+// scrollsIntoView stubs the layout method jsdom lacks, so a test can name
+// the element the menu scrolled to. It is removed afterwards.
+function scrollsIntoView() {
+  const scrolled: Element[] = []
+  const previous = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    value(this: Element) {
+      scrolled.push(this)
+    },
+  })
+  return {
+    scrolled,
+    restore() {
+      if (previous === undefined) {
+        Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+      } else {
+        Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', previous)
+      }
+    },
+  }
+}
+
 describe('Composer', () => {
   it('sends the draft on Enter and clears it once sent', async () => {
     const onSubmit = vi.fn(async () => true)
@@ -631,6 +654,27 @@ describe('Composer', () => {
     expect(onPick).toHaveBeenCalledWith({ kind: 'action', action: 'export' }, expect.anything())
     expect(onSubmit).not.toHaveBeenCalled()
     expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  // The keyboard path stays the editor's arrows, and the menu follows the
+  // active row; the listbox is also a tab stop, so a scrollable list is not
+  // unreachable by a keyboard (and Axe's scrollable-region-focusable rule
+  // has nothing to flag).
+  it('follows the active row and keeps the listbox focusable', async () => {
+    const view = scrollsIntoView()
+    try {
+      render(<Composer {...props({ sources: [noteSource] })} />)
+      const list = await openMenu('/')
+      expect(list).toHaveAttribute('tabindex', '0')
+      const options = within(list).getAllByRole('option')
+      expect(view.scrolled.at(-1)).toBe(options[0])
+      pressKey(box(), 'ArrowDown')
+      await act(async () => undefined)
+      expect(options[1]).toHaveAttribute('aria-selected', 'true')
+      expect(view.scrolled.at(-1)).toBe(options[1])
+    } finally {
+      view.restore()
+    }
   })
 
   it('closes the menu on Escape, keeps the focus and leaves the caret in place', async () => {

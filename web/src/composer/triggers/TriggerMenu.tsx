@@ -28,15 +28,29 @@ export default function TriggerMenu({ id, state, onHover, onPick, onMount }: Tri
   useEffect(() => {
     onMount?.()
   }, [onMount])
+  const highlight = validHighlight(state.highlight, state.groups)
+  // Focus stays in the editor (the combobox pattern), so the browser never
+  // scrolls the active row into view on a keyboard move: do it here, as DSH
+  // does. The optional call keeps jsdom, which has no layout, harmless.
+  useEffect(() => {
+    if (highlight === null) {
+      return
+    }
+    document.getElementById(optionId(id, highlight.source, highlight.index))?.scrollIntoView?.({ block: 'nearest' })
+  }, [id, highlight?.source, highlight?.index])
   if (!state.open) {
     return null
   }
-  const highlight = validHighlight(state.highlight, state.groups)
   const hasItems = state.groups.some((group) => group.items.length > 0)
   return (
     <div className={styles.menu} data-lazy={triggerMenuMarker}>
       {hasItems ? null : <div className={styles.statusRow}>Loading…</div>}
-      <div role="listbox" id={id} aria-label={label} className={styles.viewport}>
+      {/* The scrolling viewport is in the tab order: a scrollable region a
+          keyboard cannot reach fails WCAG 2.1.1, and Axe's
+          scrollable-region-focusable flags it. The keyboard path stays the
+          editor's arrows; this tab stop is the fallback for a screen reader
+          browsing the list. */}
+      <div role="listbox" id={id} aria-label={label} tabIndex={0} className={styles.viewport}>
         {state.groups.map((group) => (
           <div role="group" key={group.source} aria-label={group.title}>
             <div className={styles.sectionTitle} aria-hidden="true">
