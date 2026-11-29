@@ -185,10 +185,10 @@ function EditBody({ call, input, result }: ToolBodyProps) {
   )
   const newText = after !== '' ? after : lastNewString(input)
   const path = stringField(input, 'file_path')
-  // Task 13 carry: a review needs a change that landed. A call still
-  // waiting on its permission has no result yet, and a denied one changed
-  // nothing, so neither offers one.
-  const answered = result !== undefined
+  // Task 13 carry: neither action is offered before the call answers. A call
+  // still waiting on its permission has no result yet, and a denied one
+  // changed nothing (its error branch below returns before them).
+  const actions = result === undefined ? null : <PanelActions path={path} review />
   if (isError) {
     return <ErrorSection content={result?.content ?? ''} revealKey={`${call.id}:error`} />
   }
@@ -204,14 +204,14 @@ function EditBody({ call, input, result }: ToolBodyProps) {
             <OutputBlock text={newText} revealKey={`${call.id}:new`} />
           </ToolSection>
         )}
-        <PanelActions path={path} review={answered} />
+        {actions}
       </>
     )
   }
   return (
     <>
       <DiffView lines={diffed.lines} revealKey={`${call.id}:diff`} />
-      <PanelActions path={path} review={answered} />
+      {actions}
     </>
   )
 }
@@ -229,9 +229,9 @@ function WriteBody({ call, input, result }: ToolBodyProps) {
   const patch = stringField(parseInput(result?.metadata ?? ''), 'diff')
   const lines = useMemo(() => diffFromPatch(patch), [patch])
   const path = stringField(input, 'file_path')
-  // Task 13 carry: a review needs a change that landed. A write still
-  // waiting on its permission has no result yet, so it offers none.
-  const answered = result !== undefined
+  // Task 13 carry: a write still waiting on its permission offers nothing
+  // to open, and a denied one returns its error before any action.
+  const actions = result === undefined ? null : <PanelActions path={path} review />
   if (result?.isError) {
     return <ErrorSection content={result.content} revealKey={`${call.id}:error`} />
   }
@@ -239,7 +239,7 @@ function WriteBody({ call, input, result }: ToolBodyProps) {
     return (
       <>
         <DiffView lines={lines} revealKey={`${call.id}:diff`} />
-        <PanelActions path={path} review={answered} />
+        {actions}
       </>
     )
   }
@@ -255,7 +255,7 @@ function WriteBody({ call, input, result }: ToolBodyProps) {
         language={languageForPath(path)}
         revealKey={`${call.id}:code`}
       />
-      <PanelActions path={path} review={answered} />
+      {actions}
     </>
   )
 }

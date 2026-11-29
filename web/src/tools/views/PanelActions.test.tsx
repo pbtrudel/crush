@@ -8,10 +8,10 @@ import { RightPanelContext, type RightPanelControl } from '../../right/control'
 import { editView, writeView } from './FileViews'
 import PanelActions from './PanelActions'
 
-function withPanel(children: ReactNode) {
+function withPanel(children: ReactNode, workingDir = '/repo') {
   const control: RightPanelControl = {
     isOpen: false,
-    workingDir: '/repo',
+    workingDir,
     toggle: vi.fn(),
     open: vi.fn(),
   }
@@ -93,6 +93,14 @@ describe('PanelActions', () => {
     expect(screen.queryByRole('button')).toBeNull()
   })
 
+  // The bootstrap names the working directory, and a review's target is a
+  // history path built on it: before it arrives there is nothing to
+  // measure a tool path against, so the row offers nothing.
+  it('offers nothing before the working directory is known', () => {
+    withPanel(<PanelActions path="docs/guide.md" review />, '')
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
   it('opens the file and its review', async () => {
     const control = withPanel(<PanelActions path="/repo/internal/parser.go" review />)
     await userEvent.click(screen.getByRole('button', { name: 'Open in the side panel: parser.go' }))
@@ -149,13 +157,12 @@ describe('PanelActions', () => {
     expect(screen.getAllByRole('button')).toHaveLength(2)
   })
 
-  // Task 13 carry: the review is offered only for a result that exists and
-  // succeeded. An edit waiting on its permission has no result yet, and a
-  // denied one changed nothing.
-  it('offers no review for an edit whose result has not arrived', () => {
+  // Task 13 carry: an action needs a change that landed. Neither action is
+  // offered for an edit whose result has not arrived — one still waiting on
+  // its permission — and a denied one renders no action at all.
+  it('offers nothing for an edit whose result has not arrived', () => {
     withPanel(<EditRow path="/repo/internal/parser.go" answer={undefined} />)
-    expect(screen.getByRole('button', { name: 'Open in the side panel: parser.go' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^Review/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^(Open in the side panel|Review the changes): / })).toBeNull()
   })
 
   it('offers no review, and nothing openable, for a denied edit', () => {
@@ -178,11 +185,10 @@ describe('PanelActions', () => {
     expect(screen.getByRole('button', { name: 'Review the changes: parser.go' })).toBeInTheDocument()
   })
 
-  // The write body has the same rule: a write the person has not approved
-  // yet has no change to review.
-  it('offers no review for a write still waiting on its permission', () => {
+  // The write body follows the same rule: a write the person has not
+  // approved yet offers neither action.
+  it('offers nothing for a write still waiting on its permission', () => {
     withPanel(<WriteRow path="/repo/notes.txt" answer={undefined} />)
-    expect(screen.getByRole('button', { name: 'Open in the side panel: notes.txt' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^Review/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^(Open in the side panel|Review the changes): / })).toBeNull()
   })
 })
