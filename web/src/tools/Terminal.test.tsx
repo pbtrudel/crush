@@ -55,6 +55,20 @@ describe('Terminal follow mode', () => {
     expect(screen.queryByText(/earlier lines/)).toBeNull()
   })
 
+  // A capped output can scroll, so the keyboard has to reach it: axe's
+  // scrollable-region-focusable rule (WCAG 2.1.1) wants the region itself
+  // focusable.
+  it('makes the followed output reachable by keyboard', () => {
+    const view = render(<Terminal output={stream(300)} follow />)
+    expect(outputOf(view.container)).toHaveAttribute('tabindex', '0')
+  })
+
+  // The finished row clips at the same cap, so it scrolls too.
+  it('makes a finished output reachable by keyboard', () => {
+    const view = render(<Terminal output={stream(300)} />)
+    expect(outputOf(view.container)).toHaveAttribute('tabindex', '0')
+  })
+
   it('gives the followed output its own capped area', () => {
     const view = render(<Terminal output="out" follow />)
     expect(outputOf(view.container).className.split(' ')).toContain(styles.outputFollow)

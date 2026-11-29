@@ -180,6 +180,10 @@ export default function Terminal({
       {output !== '' ? (
         <pre
           ref={outputNode}
+          // A capped output scrolls, so the keyboard has to reach it: a
+          // scrollable region that is not focusable is a WCAG 2.1.1 failure
+          // (axe's scrollable-region-focusable).
+          tabIndex={0}
           className={clsx(styles.output, follow && styles.outputFollow)}
           onScroll={(event) => {
             if (follow) {
