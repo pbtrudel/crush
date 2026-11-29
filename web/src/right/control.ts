@@ -15,6 +15,12 @@ export interface RightPanelControl {
   open(kind: TabKind, target: string): void
 }
 
+// RightDismissReason says why the side panel is closing: 'card' when a
+// permission or question card arrived for the session on screen, and null
+// for every other close. Only an arrival hands the focus to the card; the
+// rest hand it to the header toggle (Ruling R17).
+export type RightDismissReason = 'card' | null
+
 export const RightPanelContext = createContext<RightPanelControl | null>(null)
 
 export function useRightPanel(): RightPanelControl | null {

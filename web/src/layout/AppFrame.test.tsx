@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { StrictMode, useState } from 'react'
+import { StrictMode, useRef, useState } from 'react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { memoryStorage } from '../app/storage'
+import type { RightDismissReason } from '../right/control'
 import { setOpen } from '../right/dock'
 import { createRightLayouts } from '../right/layouts'
 import RightColumn from '../right/RightColumn'
@@ -847,6 +848,7 @@ describe('the right column', () => {
               focusPending={false}
               onFocused={vi.fn()}
               onCollapse={vi.fn()}
+              dismissal={{ current: null }}
             />
           ) : undefined
         }
@@ -888,6 +890,7 @@ describe('the right column', () => {
               focusPending={false}
               onFocused={vi.fn()}
               onCollapse={vi.fn()}
+              dismissal={{ current: null }}
             />
           ) : undefined
         }
@@ -1049,6 +1052,7 @@ describe('the right column', () => {
     setMediaQueryMatches(narrowQuery, true)
     function Shell({ count }: { count: number }) {
       const [open, setPanelOpen] = useState(true)
+      const dismissal = useRef<RightDismissReason>(null)
       const [layouts] = useState(() => {
         const store = createRightLayouts(memoryStorage())
         store.update('s1', (layout) => setOpen(layout, true))
@@ -1059,7 +1063,10 @@ describe('the right column', () => {
         <AppFrame
           sidebar={<p>sidebar</p>}
           requests={{ session: 's1', count }}
-          onRightDismiss={() => setPanelOpen(false)}
+          onRightDismiss={(reason) => {
+            dismissal.current = reason ?? null
+            setPanelOpen(false)
+          }}
           right={
             open ? (
               <RightColumn
@@ -1068,7 +1075,11 @@ describe('the right column', () => {
                 services={services}
                 focusPending={false}
                 onFocused={vi.fn()}
-                onCollapse={() => setPanelOpen(false)}
+                onCollapse={() => {
+                  dismissal.current = null
+                  setPanelOpen(false)
+                }}
+                dismissal={dismissal}
               />
             ) : undefined
           }
@@ -1093,6 +1104,126 @@ describe('the right column', () => {
     const card = document.querySelector<HTMLElement>('[data-interactions] section')
     await vi.waitFor(() =>
       expect(document.activeElement, 'the card takes the focus the panel held').toBe(card),
+    )
+  })
+
+  // Ruling R17: only a card arrival sends the focus into the card. A card
+  // that was already standing when the person collapses the panel is not
+  // the thing that closed it.
+  it('keeps the focus on the toggle when a waiting card did not close the panel', async () => {
+    const user = userEvent.setup()
+    setMediaQueryMatches(narrowQuery, true)
+    function Shell() {
+      const [open, setPanelOpen] = useState(true)
+      const dismissal = useRef<RightDismissReason>(null)
+      const [layouts] = useState(() => {
+        const store = createRightLayouts(memoryStorage())
+        store.update('s1', (layout) => setOpen(layout, true))
+        return store
+      })
+      const [services] = useState(() => rightServices())
+      return (
+        <AppFrame
+          sidebar={<p>sidebar</p>}
+          requests={{ session: 's1', count: 1 }}
+          onRightDismiss={(reason) => {
+            dismissal.current = reason ?? null
+            setPanelOpen(false)
+          }}
+          right={
+            open ? (
+              <RightColumn
+                sessionId="s1"
+                layouts={layouts}
+                services={services}
+                focusPending={false}
+                onFocused={vi.fn()}
+                onCollapse={() => {
+                  dismissal.current = null
+                  setPanelOpen(false)
+                }}
+                dismissal={dismissal}
+              />
+            ) : undefined
+          }
+        >
+          <button type="button" data-right-toggle="" aria-label="Side panel">
+            ◨
+          </button>
+          <div data-interactions="">
+            <section tabIndex={-1} aria-label="Allow Edit to write?">
+              card
+            </section>
+          </div>
+        </AppFrame>
+      )
+    }
+    render(<Shell />)
+    const collapse = await screen.findByRole('button', { name: 'Collapse the side panel' })
+    collapse.focus()
+    await user.click(collapse)
+    await vi.waitFor(() =>
+      expect(document.activeElement, 'the toggle takes the focus, not the card').toBe(
+        screen.getByRole('button', { name: 'Side panel' }),
+      ),
+    )
+  })
+
+  it('keeps the focus on the toggle when Escape closes the overlay beside a waiting card', async () => {
+    setMediaQueryMatches(narrowQuery, true)
+    function Shell() {
+      const [open, setPanelOpen] = useState(true)
+      const dismissal = useRef<RightDismissReason>(null)
+      const [layouts] = useState(() => {
+        const store = createRightLayouts(memoryStorage())
+        store.update('s1', (layout) => setOpen(layout, true))
+        return store
+      })
+      const [services] = useState(() => rightServices())
+      return (
+        <AppFrame
+          sidebar={<p>sidebar</p>}
+          requests={{ session: 's1', count: 1 }}
+          onRightDismiss={(reason) => {
+            dismissal.current = reason ?? null
+            setPanelOpen(false)
+          }}
+          right={
+            open ? (
+              <RightColumn
+                sessionId="s1"
+                layouts={layouts}
+                services={services}
+                focusPending={false}
+                onFocused={vi.fn()}
+                onCollapse={() => {
+                  dismissal.current = null
+                  setPanelOpen(false)
+                }}
+                dismissal={dismissal}
+              />
+            ) : undefined
+          }
+        >
+          <button type="button" data-right-toggle="" aria-label="Side panel">
+            ◨
+          </button>
+          <div data-interactions="">
+            <section tabIndex={-1} aria-label="Allow Edit to write?">
+              card
+            </section>
+          </div>
+        </AppFrame>
+      )
+    }
+    render(<Shell />)
+    const tab = await screen.findByRole('tab', { name: 'New tab' })
+    tab.focus()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await vi.waitFor(() =>
+      expect(document.activeElement, 'the toggle takes the focus, not the card').toBe(
+        screen.getByRole('button', { name: 'Side panel' }),
+      ),
     )
   })
 

@@ -14,7 +14,7 @@ import {
 
 import { isComposingKey } from '../composer/editor/keymap'
 import { land } from '../interactions/focus'
-import { rightToggle } from '../right/control'
+import { rightToggle, type RightDismissReason } from '../right/control'
 import {
   applyTheme,
   readPreference,
@@ -37,8 +37,9 @@ export interface AppFrameProps {
   right?: ReactNode
   // onRightDismiss closes the side panel. Below the breakpoint the panel
   // lays over the conversation, and Escape asks for it the way it closes
-  // the drawer.
-  onRightDismiss?: () => void
+  // the drawer. The reason travels with the ask: a card arrival is the only
+  // one that hands the focus to the card (Ruling R17).
+  onRightDismiss?: (reason?: RightDismissReason) => void
   // status is the connection row, rendered under the banner and above the
   // columns: the shell owns what it says, the frame owns where it goes.
   status?: ReactNode
@@ -502,7 +503,7 @@ export default function AppFrame({
     if (!arrived || !rightOverlay || onRightDismiss === undefined) {
       return
     }
-    onRightDismiss()
+    onRightDismiss('card')
   }, [onRightDismiss, requests, rightOverlay])
 
   const sidebarHidden = narrow ? !drawerOpen : collapsed

@@ -254,6 +254,30 @@ describe('RightPanel', () => {
     expect(layouts.layoutFor('s1').split).toBe(0.75)
   })
 
+  // A strip whose tabs overflow starts at its left edge, so the panel
+  // brings the active tab back into view when it mounts.
+  it('brings the active tab into view when the strip mounts', () => {
+    const original = Element.prototype.scrollIntoView
+    const seen: Element[] = []
+    const scrollIntoView = vi.fn(function (this: Element) {
+      seen.push(this)
+    })
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView })
+    try {
+      renderPanel(three())
+      expect(seen, 'the active tab is the one brought into view').toEqual([
+        screen.getByRole('tab', { name: 'b.md' }),
+      ])
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+    } finally {
+      if (original === undefined) {
+        Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+      } else {
+        Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: original })
+      }
+    }
+  })
+
   it('says a saved tab of a kind with no body cannot be shown', () => {
     renderPanel(openTab(initialLayout(), 'review', ''), { only: { files: FakeBody } })
     expect(screen.getByRole('tabpanel')).toHaveTextContent('This tab cannot be shown.')

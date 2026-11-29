@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 
 import type { ApiClient } from './api/http'
 import ConnectionStatus from './app/ConnectionStatus'
@@ -17,7 +17,7 @@ import SignInWatch from './interactions/signin/SignInWatch'
 import { SignInContext, createSignInLauncher } from './interactions/signin/launcher'
 import AppFrame from './layout/AppFrame'
 import { createRightApi } from './right/api'
-import { RightPanelContext, type RightPanelControl } from './right/control'
+import { RightPanelContext, type RightDismissReason, type RightPanelControl } from './right/control'
 import { openTab, setOpen } from './right/dock'
 import { createRightLayouts, layoutOf } from './right/layouts'
 import RightColumn from './right/RightColumn'
@@ -85,11 +85,18 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
   // panel clears it once it has.
   const [focusPending, setFocusPending] = useState(false)
   const onFocused = useCallback(() => setFocusPending(false), [])
-  const collapse = useCallback(() => {
-    if (sessionId !== null) {
-      layouts.update(sessionId, (layout) => setOpen(layout, false))
-    }
-  }, [layouts, sessionId])
+  // dismissal is what closed the panel last: the column reads it once as it
+  // goes, so only a card arrival sends the focus into the card (R17).
+  const dismissal = useRef<RightDismissReason>(null)
+  const collapse = useCallback(
+    (reason?: RightDismissReason) => {
+      dismissal.current = reason ?? null
+      if (sessionId !== null) {
+        layouts.update(sessionId, (layout) => setOpen(layout, false))
+      }
+    },
+    [layouts, sessionId],
+  )
   const control = useMemo<RightPanelControl | null>(() => {
     if (sessionId === null) {
       return null
@@ -160,6 +167,7 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
                   focusPending={focusPending}
                   onFocused={onFocused}
                   onCollapse={collapse}
+                  dismissal={dismissal}
                 />
               ) : undefined
             }

@@ -1,5 +1,5 @@
 import { clsx } from 'clsx'
-import type { KeyboardEvent, ReactNode } from 'react'
+import { useEffect, type KeyboardEvent, type ReactNode } from 'react'
 
 import { isComposingKey } from '../composer/editor/keymap'
 import { isQuiet, type DockLayout } from './dock'
@@ -40,6 +40,13 @@ export default function Pane({
   const active = pane.active
   const label = count === 1 ? 'Tabs' : index === 0 ? 'Left pane tabs' : 'Right pane tabs'
   const canMove = !isQuiet(layout, active) && (count === 2 || pane.tabs.length > 1)
+
+  // A strip whose tabs overflow starts at its left edge, which can leave
+  // the active tab past it; the mount brings it back into view. jsdom has
+  // no layout, so a missing scrollIntoView is fine.
+  useEffect(() => {
+    document.getElementById(tabDomId(active))?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [])
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // A held key, an IME commit or a key a control already handled never

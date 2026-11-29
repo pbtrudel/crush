@@ -1,7 +1,7 @@
-import { Component, Suspense, lazy, useRef, type ReactNode } from 'react'
+import { Component, Suspense, lazy, useRef, type MutableRefObject, type ReactNode } from 'react'
 
 import { dockCard, land, useFocusLeave } from '../interactions/focus'
-import { rightToggle } from './control'
+import { rightToggle, type RightDismissReason } from './control'
 import type { RightPanelProps } from './RightPanel'
 import styles from './RightColumn.module.css'
 
@@ -30,16 +30,26 @@ class PanelBoundary extends Component<{ children: ReactNode }, BoundaryState> {
   }
 }
 
+export interface RightColumnProps extends RightPanelProps {
+  // dismissal is what closed the panel: the shell records the reason the
+  // frame gave, and the hand-back below reads it once, so only a card
+  // arrival sends the focus into the card (Ruling R17).
+  dismissal: MutableRefObject<RightDismissReason>
+}
+
 // RightColumn is the first-paint half of the side panel. When it goes
-// while it holds the focus, the focus goes to the header toggle, or to the
-// request card that arrived to dismiss it (Ruling R17); the hand-back waits
-// a microtask because, below the breakpoint, the conversation those sit in
-// stops being inert in the same commit.
-export default function RightColumn(props: RightPanelProps) {
+// while it holds the focus, the focus goes to the header toggle — or, when
+// a request card arrived to dismiss the panel, to that card (Ruling R17).
+// The hand-back waits a microtask because, below the breakpoint, the
+// conversation those sit in stops being inert in the same commit.
+export default function RightColumn({ dismissal, ...props }: RightColumnProps) {
   const node = useRef<HTMLDivElement>(null)
   useFocusLeave(node, (held) => {
+    // Read once: the next close records its own reason.
+    const byCard = dismissal.current === 'card'
+    dismissal.current = null
     if (held) {
-      queueMicrotask(() => land(dockCard() ?? rightToggle()))
+      queueMicrotask(() => land(byCard ? (dockCard() ?? rightToggle()) : rightToggle()))
     }
   })
   return (
