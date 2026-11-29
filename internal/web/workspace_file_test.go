@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -112,6 +113,11 @@ func TestWorkspaceFileTypesFollowTheBytes(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "data.bin"), []byte{0, 1, 2, 0xff}, 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "pic.txt"), pngBytes(t), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "latin1.svg"), []byte("<svg>\xe9\xff</svg>"), 0o644))
+	// A Latin-1 byte the sniff window never reaches: the answer carries the
+	// whole file, so the whole file decides, and a preview of it would draw
+	// the byte wrong.
+	writeFile(t, filepath.Join(root, "late.txt"), strings.Repeat("a", sniffBytes)+"\xe9\n")
+	writeFile(t, filepath.Join(root, "late-utf8.txt"), strings.Repeat("a", sniffBytes)+"é\n")
 	g, _ := startTestAt(t, root)
 	c := authedClient(t, g)
 
@@ -129,6 +135,14 @@ func TestWorkspaceFileTypesFollowTheBytes(t *testing.T) {
 		require.Equal(t, http.StatusUnsupportedMediaType, answer.status, p)
 		require.Contains(t, string(answer.body), "unsupported_type", p)
 	}
+
+	answer = readWorkspace(t, g, c, "late.txt")
+	require.Equal(t, http.StatusUnsupportedMediaType, answer.status, "a Latin-1 byte past the sniff window is binary")
+	require.Contains(t, string(answer.body), "unsupported_type")
+
+	answer = readWorkspace(t, g, c, "late-utf8.txt")
+	require.Equal(t, http.StatusOK, answer.status, "valid UTF-8 past the window is still text")
+	require.Equal(t, "text/plain; charset=utf-8", answer.header.Get("Content-Type"))
 }
 
 func TestWorkspaceFileRefusesOutsideAndSpecialPaths(t *testing.T) {
@@ -345,7 +359,7 @@ func TestIsText(t *testing.T) {
 	t.Parallel()
 	require.True(t, isText([]byte("plain\n")))
 	require.True(t, isText([]byte("caf\xc3\xa9")), "valid UTF-8")
-	require.True(t, isText([]byte("caf\xc3")), "a rune the sniff window cut is not binary")
+	require.False(t, isText([]byte("caf\xc3")), "a rune cut short is not text: the answer carries the whole file")
 	require.False(t, isText([]byte("a\x00b")))
 	require.False(t, isText([]byte("\xff\xfe")))
 }

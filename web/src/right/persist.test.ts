@@ -84,12 +84,20 @@ describe('layout persistence', () => {
     expect(parseLayout(initialLayout())).toEqual(initialLayout())
   })
 
-  it('keeps a review’s absolute path and refuses one outside the paths it may name', () => {
+  it('keeps any review target, which is only compared with the history list', () => {
+    // A review names the history path a tool recorded; the tab compares it
+    // with the session's changed files and never opens it as a path, so a
+    // spelling the gateway refuses is still a layout worth keeping.
+    const layout = openTab(withReviewTarget('/repo/we\\ird.txt'), 'files', '')
+    const storage = memoryStorage()
+    writeLayouts(storage, { s1: layout })
+    expect(readLayouts(storage)).toEqual({ s1: layout })
+    expect(Object.values(layout.tabs).map((entry) => entry.kind).sort()).toEqual(['files', 'review'])
     expect(parseLayout(withReviewTarget('/repo/docs/a.go'))).not.toBeNull()
     expect(parseLayout(withReviewTarget('')), 'a review with no file yet').not.toBeNull()
-    expect(parseLayout(withReviewTarget('C:\\repo\\a.go'))).toBeNull()
-    expect(parseLayout(withReviewTarget('relative/a.go'))).toBeNull()
-    expect(parseLayout(withReviewTarget('/repo/\\a.go'))).toBeNull()
+    expect(parseLayout(withReviewTarget('C:\\repo\\a.go'))).not.toBeNull()
+    expect(parseLayout(withReviewTarget('relative/a.go'))).not.toBeNull()
+    expect(parseLayout(withReviewTarget('x'.repeat(4097))), 'the schema bounds the target').toBeNull()
   })
 
   it('drops a preview, or a guide, whose path fails paths.ts', () => {

@@ -24,14 +24,17 @@ function searchProblem(cause: unknown): string {
   return 'The search failed. Try again.'
 }
 
-// searchStatus is the line under the field once an answer is in.
+// searchStatus is the line under the field once an answer is in. A cut
+// answer with nothing in it is not an empty one: the walk stopped before it
+// reached the match, so the person is told to try a longer name instead of
+// reading "No matches" as the repository's word.
 export function searchStatus(result: SearchResult): string {
   const count = result.matches.length
+  if (result.truncated) {
+    return count === 0 ? 'No matches in the part searched. Try a longer name.' : `First ${count} matches`
+  }
   if (count === 0) {
     return 'No matches'
-  }
-  if (result.truncated) {
-    return `First ${count} matches`
   }
   return count === 1 ? '1 match' : `${count} matches`
 }

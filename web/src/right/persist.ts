@@ -82,13 +82,16 @@ function referencesHold(layout: DockLayout): boolean {
 // targetHolds checks a saved tab's target through paths.ts. The guide and
 // the file tree carry none; a preview names a workspace-relative path, so
 // a Windows spelling or one that climbs out fails it (R9); a review names
-// the absolute path of the edited file, or '' before it has one.
+// the history path of the edited file, or '' before it has one. That path
+// is only compared with the session's changed files and never opened as a
+// path of its own, so any spelling the schema accepts holds: refusing one
+// would drop the whole layout around it.
 function targetHolds(tab: TabRecord): boolean {
   switch (tab.kind) {
     case 'preview':
       return workspaceRelative(tab.target, '') === tab.target
     case 'review':
-      return tab.target === '' || (tab.target.startsWith('/') && workspaceRelative(tab.target, '') !== null)
+      return true
     default:
       return tab.target === ''
   }

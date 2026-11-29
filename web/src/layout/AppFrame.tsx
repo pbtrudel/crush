@@ -220,8 +220,7 @@ export default function AppFrame({
     }
   }, [covered])
 
-  // A drag installs four window listeners; releasing, cancelling or unmounting
-  // takes them off, so a drag that ends outside the window still cleans up.
+  // stopDrag releases the listeners of the drag in progress, if any.
   const stopDrag = useRef<(() => void) | null>(null)
   useEffect(() => () => stopDrag.current?.(), [])
 
@@ -486,9 +485,6 @@ export default function AppFrame({
       )
     ;(first ?? element).focus()
   }, [rightOverlay])
-
-  // The column hands the focus on when the panel goes (RightColumn's
-  // useFocusLeave, Ruling M6): this frame tracks nothing of its own.
 
   // Ruling R14: a permission or question card arriving for the session on
   // screen dismisses the overlay, which would otherwise stand in front of

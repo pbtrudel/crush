@@ -16,7 +16,8 @@ const (
 	// maxWorkspaceFileBytes is the largest file the preview route answers
 	// (spec: 32 MiB). A larger one is refused from its stat, unread.
 	maxWorkspaceFileBytes = 32 << 20
-	// sniffBytes is how much of a file decides whether it is text.
+	// sniffBytes is how much of a file decides whether its bytes are an
+	// image. Text is decided from every byte the answer carries.
 	sniffBytes = 8 << 10
 	// maxConcurrentFileReads bounds the file reads every tab makes at
 	// once: each holds its file in memory until it is written.
@@ -42,13 +43,17 @@ var previewImages = map[string]string{
 
 // fileContentType decides how the preview may use a file's bytes: an
 // image the name and the bytes agree on, an SVG that is text, or UTF-8
-// text. Anything else is binary, and ok is false.
-func fileContentType(name string, head []byte) (string, bool) {
+// text. Anything else is binary, and ok is false. The image names are
+// decided from the sniff window; text is decided from every byte the
+// answer carries, because the bytes are already in memory and a Latin-1
+// byte past the window would still be drawn wrong.
+func fileContentType(name string, data []byte) (string, bool) {
 	ext := strings.ToLower(filepath.Ext(name))
+	head := data[:min(len(data), sniffBytes)]
 	if want, ok := previewImages[ext]; ok && http.DetectContentType(head) == want {
 		return want, true
 	}
-	if !isText(head) {
+	if !isText(data) {
 		return "", false
 	}
 	if ext == ".svg" {
@@ -57,21 +62,10 @@ func fileContentType(name string, head []byte) (string, bool) {
 	return "text/plain; charset=utf-8", true
 }
 
-// isText reports whether head reads as text: no NUL byte, and valid
-// UTF-8 apart from a last rune the sniff window cut short.
-func isText(head []byte) bool {
-	if bytes.IndexByte(head, 0) >= 0 {
-		return false
-	}
-	for cut := len(head) - 1; cut >= 0 && cut >= len(head)-utf8.UTFMax; cut-- {
-		if utf8.RuneStart(head[cut]) {
-			if !utf8.FullRune(head[cut:]) {
-				head = head[:cut]
-			}
-			break
-		}
-	}
-	return utf8.Valid(head)
+// isText reports whether data reads as text: no NUL byte and valid UTF-8
+// all the way through.
+func isText(data []byte) bool {
+	return bytes.IndexByte(data, 0) < 0 && utf8.Valid(data)
 }
 
 // readWorkspaceFile reads at most limit bytes of a file whose stat said
@@ -159,7 +153,7 @@ func (g *Gateway) handleWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 	}
 	// The type follows the file the link leads to, not the name the tab
 	// asked for: a link called .svg to an HTML page is served as text.
-	typ, ok := fileContentType(target.rel, data[:min(len(data), sniffBytes)])
+	typ, ok := fileContentType(target.rel, data)
 	if !ok {
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported_type", "the file is binary and has no preview")
 		return

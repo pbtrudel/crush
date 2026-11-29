@@ -395,7 +395,7 @@ languages, KaTeX and Lexical plugins load lazily.
 - Tabs do not drag and panes do not float; a tab moves with "Move the
   tab to the other pane". A tab's close mark is pointer-only; the
   keyboard closes a tab with Delete. Tabs beyond the 20-tab cap close the
-  oldest inactive tab silently.
+  leftmost inactive tab silently.
 - The side panel belongs to a session: with none open there is no
   panel. Its width is not saved; its layout is, per session, in the
   browser.
@@ -416,9 +416,9 @@ languages, KaTeX and Lexical plugins load lazily.
 - The workspace routes serve hidden and ignored files (`.env`,
   `.git/config`) behind the token, as the agent and the TUI read them;
   the tree greys an ignored entry, it does not refuse it.
-- The side panel cannot be resized while the wide overlay stands; the
-  sidebar beside it still collapses. No width or split drag has a
-  single-pointer alternative (WCAG 2.2 2.5.7), as for M1's sidebar
+- Neither the sidebar nor the side panel can be resized while the wide
+  overlay stands; the sidebar still collapses. No width or split drag has
+  a single-pointer alternative (WCAG 2.2 2.5.7), as for M1's sidebar
   resizer (Ruling R14).
 
 ## Error handling

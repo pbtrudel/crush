@@ -277,12 +277,17 @@ describe('FilesTab', () => {
       .fn()
       .mockResolvedValueOnce({ query: 'zz', matches: [], truncated: false })
       .mockResolvedValueOnce({ query: 'zzz', matches: [{ path: 'zzz', type: 'file' }], truncated: true })
+      .mockResolvedValueOnce({ query: 'zzzz', matches: [], truncated: true })
     renderTab(false, answers, searchFiles)
     const field = searchField()
     await userEvent.type(field, 'zz')
     expect(await screen.findByText('No matches')).toBeInTheDocument()
     await userEvent.type(field, 'z')
     expect(await screen.findByText('First 1 matches')).toBeInTheDocument()
+    // A cut answer with nothing in it is not the same as an empty one: the
+    // search may simply have stopped before it reached the match.
+    await userEvent.type(field, 'z')
+    expect(await screen.findByText('No matches in the part searched. Try a longer name.')).toBeInTheDocument()
   })
 
   it('reveals a directory from the results and clears the search', async () => {
