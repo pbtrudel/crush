@@ -123,7 +123,9 @@ Global frames, sent to every connection:
   `permission_mode_changed`, `question_batch_request` and
   `question_batch_notification`. These are global frames, and the session
   they belong to travels in the payload's `session_id` field, not in a frame
-  header.
+  header. A request a subagent raised names the subagent's session in
+  `session_id` and its top-level session in `root_session_id`; the
+  top-level session's status counts it, and the tab shows the card there.
 - `model_changed`, `config_changed`, `lsp_event`, `mcp_event`, `team_state`,
   `agent_runs`, `skills_event`, `update_available`, `gateway_closing`,
   `web_error`, `secure_prompt`, `signin`.
@@ -289,14 +291,18 @@ fresh.
 ### Composer
 
 - `/` opens the menu only at the start of the draft; an `@` mention opens
-  anywhere at the caret. The `!` shell prefix is deferred to M4 with the
-  interaction cards.
+  anywhere at the caret. A draft that starts with `!` is a shell command, the
+  TUI's bang mode: the composer shows a Shell badge and a Run button, a
+  mention gives its path, a file or a skill is refused, and the run streams
+  in a live card above the composer until its persisted row lands in the log.
 - The permission picker never offers sysadmin. It shows the mode when the
   terminal set it and can leave it.
 - Plan mode is the terminal's one global mode. "Keep planning" only hides
   the plan card in this tab; the terminal's mode does not change.
-- M4's interaction cards hide the composer, not unmount it, so a draft and
-  its attachments stay while a card is open.
+- An approval or question card hides the composer with a class, never an
+  unmount, so its draft, chips, attachments and undo history stay. A card
+  that arrives while the focus is in the composer takes it; one that arrives
+  while the person is elsewhere raises an info toast.
 - Lexical core, the plain-text binding and the trigger detection load at
   first paint; the undo history, the trigger key listener and menu keys,
   and the trigger menu component are lazy chunks, and
@@ -331,6 +337,37 @@ languages, KaTeX and Lexical plugins load lazily.
 - Drafts have no cross-tab sync; the last writer wins, and there is no
   clear-drafts control until M6.
 - Chip kind names are not announced: a chip reads by its label only.
+
+### Known limitations (M4)
+
+- A question card offers no per-choice notes (the TUI's Alt+N); the answer
+  model carries them, the card sends none.
+- The approval card answers Enter, Escape and its buttons; the TUI's letter
+  keys (A, S, D) and its diff layout toggle are not offered.
+- Question answers in progress live in the tab's memory: a reload starts the
+  batch over.
+- A security key touch is answered by the key only; the tab shows a notice it
+  cannot dismiss.
+- Sign-in never switches the model, and one OAuth flow runs per Crush:
+  starting one in a tab cancels the flow another tab was showing.
+- A shell command another tab started streams without its command line until
+  its persisted row lands. A reload or reconnect mid-run brings the live card
+  back on its next chunk without its command: the bootstrap lists no live
+  runs.
+- A re-authentication request is a toast with a Sign in action, not a dialog
+  that opens by itself as in the TUI. While a dialog stands the toast's
+  action is mouse-only: the dialog on top owns the keyboard, and the tab
+  never pulls it out for a toast.
+- A `!` command needs a ready agent: on a first run with no provider the
+  composer offers no shell command until one is set up.
+- A mention path that starts with `-` is passed as one quoted word, but the
+  agent's own parser may read it as an option.
+- Two Bedrock providers refreshing at once share one AWS SSO slot (the
+  gateway, the store and the TUI alike), so the first result clears the
+  second's card.
+- Manual checks still owed: headed Chrome must not offer to save a GPG
+  passphrase after the dialog closes, and the IME and screen reader passes
+  M3 deferred are still owed for the cards, the dialogs and the notices.
 
 ## Error handling
 
