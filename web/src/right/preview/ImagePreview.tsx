@@ -21,13 +21,17 @@ export const zoomStep = 0.25
 // panStep is how far one arrow key moves the image.
 const panStep = 40
 
+// clampZoom keeps a scale inside the range the fit leaves it: the fit is the
+// floor when it is narrower than a quarter and the ceiling when it is wider
+// than four times, so a zoom never walks away from the image the fit shows.
 function clampZoom(zoom: number, fit: number): number {
-  return Math.min(maxZoom, Math.max(Math.min(minZoom, fit), zoom))
+  return Math.min(Math.max(maxZoom, fit), Math.max(Math.min(minZoom, fit), zoom))
 }
 
 // steppedZoom is the next quarter step up or down from a scale: the step
-// above 1 is 1.25, the step below it 0.75. It never leaves the fit, the
-// floor, or the ceiling.
+// above 1 is 1.25, the step below it 0.75. From a fit between two steps the
+// step that was asked for lands past it, so a zoom in always grows the image
+// and a zoom out always shrinks it.
 function steppedZoom(zoom: number, direction: -1 | 1, fit: number): number {
   const step = direction === -1 ? Math.ceil(zoom / zoomStep) - 1 : Math.floor(zoom / zoomStep) + 1
   return clampZoom(step * zoomStep, fit)
@@ -74,6 +78,11 @@ export default function ImagePreview({ path, blob }: ImagePreviewProps) {
   // current is what a native listener, which a render does not refresh,
   // reads: the scale and whether the image is fitted.
   const current = useRef({ actual, zoom })
+  // stretched remembers whether the fit drew the image wider than its own
+  // size: a viewBox-only SVG has no intrinsic width, so the pane gives it
+  // one, and its fit is above 100%. It is a fact about the image, not a
+  // scale, so it survives a pane resize.
+  const stretched = useRef(false)
   // pending is the point a pinch at the cursor asked to keep: the share of
   // the image under the cursor and where the cursor was. The new width only
   // binds once the zoom renders, so the scroll is set there.
@@ -98,21 +107,30 @@ export default function ImagePreview({ path, blob }: ImagePreviewProps) {
     setZoom(1)
   }, [path])
 
-  // fittedScale answers the scale the fit draws the image at: the pane's
-  // width, less the frame's padding, over the image's natural width, capped
-  // at 1. It is computed from the pane rather than cached, so a pane that
-  // resizes while the image is zoomed moves the floor with it.
+  // fittedScale answers the scale the fit draws the image at. While the image
+  // is fitted its own box is that scale, measured with no cap: a viewBox-only
+  // SVG is drawn at the pane's width while Chromium reports a natural width
+  // of its own, so the fit can be above 100%. Once zoomed the drawn width is
+  // the scaled one, so the pane's width less the frame's padding stands in,
+  // and it follows a pane that resizes; it only caps at 100% when the fit
+  // never stretched the image.
   const fittedScale = useCallback((): number => {
     const element = image.current
     const scrollport = port.current
     if (element === null || scrollport === null || element.naturalWidth <= 0) {
       return 1
     }
+    const measured = element.clientWidth / element.naturalWidth
+    if (!current.current.actual && element.clientWidth > 0) {
+      stretched.current = measured > 1
+      return measured
+    }
     const width = scrollport.clientWidth - frameInset(element)
     if (width <= 0) {
       return 1
     }
-    return Math.min(1, width / element.naturalWidth)
+    const estimate = width / element.naturalWidth
+    return stretched.current ? estimate : Math.min(1, estimate)
   }, [])
 
   // applyZoom writes the scaled width as the custom property the sheet

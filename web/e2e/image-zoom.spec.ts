@@ -65,3 +65,34 @@ test('keeps the natural pixel under the cursor through six zoom steps', async ({
   expect(Math.abs(naturalAfter.x - fraction.x * natural.width), 'the pixel across').toBeLessThanOrEqual(2)
   expect(Math.abs(naturalAfter.y - fraction.y * natural.height), 'the pixel down').toBeLessThanOrEqual(2)
 })
+
+test('zooms a viewBox-only SVG from the size the pane draws it at', async ({ page }) => {
+  // A pane narrow enough that the SVG's fit stays under four times its
+  // natural width: the ceiling is what keeps a fit above four from shrinking.
+  await page.setViewportSize({ width: 600, height: 500 })
+  await page.goto(`${harness}?box`)
+  const image = page.getByRole('img', { name: 'box.svg' })
+  await expect(image).toBeVisible()
+  await expect(image).toHaveJSProperty('complete', true)
+  const natural = await image.evaluate((element) => (element as HTMLImageElement).naturalWidth)
+  expect(natural, 'a natural width of its own, not the pane’s').toBeGreaterThan(0)
+
+  // The pane draws the SVG wider than that 300 px: the fit is that scale,
+  // and a step from it must never shrink the image.
+  const fitted = await boxOf(image)
+  expect(fitted.width, 'the pane draws the SVG at its own width').toBeGreaterThan(natural)
+  const x = Math.round(fitted.left + fitted.width * 0.4)
+  const y = Math.round(fitted.top + fitted.height * 0.45)
+  const fraction = { x: (x - fitted.left) / fitted.width, y: (y - fitted.top) / fitted.height }
+
+  await page.mouse.move(x, y)
+  await page.keyboard.down('Control')
+  await page.mouse.wheel(0, -120)
+  await page.keyboard.up('Control')
+
+  const zoomed = await boxOf(image)
+  expect(zoomed.width, 'the zoom in grew the drawn image').toBeGreaterThan(fitted.width + 1)
+  // The point under the cursor is the same natural pixel, within two.
+  expect(Math.abs(((x - zoomed.left) / zoomed.width - fraction.x) * natural), 'the pixel across').toBeLessThanOrEqual(2)
+  expect(Math.abs(((y - zoomed.top) / zoomed.height - fraction.y) * natural), 'the pixel down').toBeLessThanOrEqual(2)
+})

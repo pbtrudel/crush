@@ -17,11 +17,21 @@ const wide = `<svg xmlns="http://www.w3.org/2000/svg" width="4000" height="3000"
   <circle cx="1000" cy="750" r="200" fill="#c0c0d0"/>
 </svg>`
 
+// boxOnly is a viewBox-only SVG: it has no width or height attribute, so
+// Chromium reports a natural width of 300 while the pane draws it across its
+// own width. The spec's second case pins that the fit is that scale.
+const boxOnly = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4000 3000">
+  <rect width="4000" height="3000" fill="#e6e0dc"/>
+  <path d="M0 0L4000 3000" stroke="#8c6c5c" stroke-width="8"/>
+</svg>`
+
 function Harness() {
-  const blob = useMemo(() => new Blob([wide], { type: 'image/svg+xml' }), [])
+  const boxed = new URLSearchParams(window.location.search).has('box')
+  const source = boxed ? boxOnly : wide
+  const blob = useMemo(() => new Blob([source], { type: 'image/svg+xml' }), [source])
   return (
     <div className="harness">
-      <ImagePreview path="wide.svg" blob={blob} />
+      <ImagePreview path={boxed ? 'box.svg' : 'wide.svg'} blob={blob} />
     </div>
   )
 }

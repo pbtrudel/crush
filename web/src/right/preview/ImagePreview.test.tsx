@@ -47,6 +47,16 @@ function fitted(image: HTMLElement, region: HTMLElement, naturalWidth: number, f
   })
 }
 
+// drawn stubs an image whose fit draws it at a size of its own: a
+// viewBox-only SVG has no intrinsic width, so the pane draws it wider than
+// the 300 px Chromium reports as its natural width.
+function drawn(image: HTMLElement, naturalWidth: number, drawnWidth: number): void {
+  Object.defineProperties(image, {
+    naturalWidth: { configurable: true, value: naturalWidth },
+    clientWidth: { configurable: true, value: drawnWidth },
+  })
+}
+
 // layout models the browser's box for the image: the width the component
 // set (or the fitted width while it has set none), centred in the pane when
 // it is smaller and moved by the scroll, so a zoom's anchor can be measured.
@@ -233,6 +243,48 @@ describe('ImagePreview', () => {
     fitted(screen.getByRole('img', { name: 'small.png' }), screen.getByRole('group', { name: 'Image small.png' }), 120, 1)
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
     expect(screen.getByText('125%'), 'the fit never enlarges a small image').toBeInTheDocument()
+    // Its ceiling is four times, not the pane's width over its own.
+    for (let press = 0; press < 20; press++) {
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    }
+    expect(screen.getByText('400%')).toBeInTheDocument()
+  })
+
+  // A viewBox-only SVG is drawn at the pane's width while Chromium reports a
+  // natural width of 300: the fit is the scale it is drawn at, not 100%, so
+  // a step from it must never shrink the image.
+  it('zooms a viewBox-only SVG from its drawn size', () => {
+    render(<ImagePreview path="logo.svg" blob={new Blob(['<svg/>'], { type: 'image/svg+xml' })} />)
+    const image = screen.getByRole('img', { name: 'logo.svg' })
+    drawn(image, 300, 606)
+    const into = screen.getByRole('button', { name: 'Zoom in' })
+    const out = screen.getByRole('button', { name: 'Zoom out' })
+    expect(screen.getByText('Fit')).toBeInTheDocument()
+    fireEvent.click(into)
+    expect(screen.getByText('225%'), 'the step above a 202% fit').toBeInTheDocument()
+    expect(image.style.getPropertyValue('--image-zoom-width')).toBe('675px')
+    fireEvent.click(out)
+    expect(screen.getByText('200%')).toBeInTheDocument()
+    fireEvent.click(out)
+    expect(screen.getByText('175%'), 'the steps below it keep shrinking').toBeInTheDocument()
+    expect(image.style.getPropertyValue('--image-zoom-width')).toBe('525px')
+    fireEvent.keyDown(screen.getByRole('group', { name: 'Image logo.svg' }), { key: '0' })
+    fireEvent.click(out)
+    expect(screen.getByText('200%'), 'the step below a 202% fit').toBeInTheDocument()
+  })
+
+  // The ceiling is the fit when the fit is above four times the natural
+  // width: a zoom in there leaves the image as it is, never smaller.
+  it('leaves a fit above four times the image its own size on a zoom in', () => {
+    render(<ImagePreview path="huge.svg" blob={new Blob(['<svg/>'], { type: 'image/svg+xml' })} />)
+    const image = screen.getByRole('img', { name: 'huge.svg' })
+    drawn(image, 300, 1500)
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    expect(screen.getByText('Fit'), 'a zoom in at the ceiling leaves it fitted').toBeInTheDocument()
+    expect(image).toHaveAttribute('data-fit', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }))
+    expect(screen.getByText('475%')).toBeInTheDocument()
+    expect(image.style.getPropertyValue('--image-zoom-width')).toBe('1425px')
   })
 
   // R22: the toggle is pressed only at the image's own size.
