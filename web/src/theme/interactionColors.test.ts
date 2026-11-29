@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import approvalCss from '../interactions/ApprovalCard.module.css?raw'
+import questionCss from '../interactions/QuestionCard.module.css?raw'
 import diffCss from '../tools/DiffView.module.css?raw'
 import { contrast, rgbOf, vars } from './contrast'
 import app from './app.css?raw'
@@ -92,6 +93,61 @@ describe('approval card colours', () => {
   it('paints the approving buttons of a flagged request in the error ink', () => {
     expect(rule(approvalCss, '.danger .approve', 'color')).toBe('var(--approval-danger-fg)')
     expect(rule(approvalCss, '.danger .approve', 'background')).toBe('transparent')
+  })
+})
+
+describe('question card colours', () => {
+  // Every ink the card paints: the question and its description, the option
+  // labels and descriptions on the plain, hovered and checked rows, the
+  // pager and the confirm copy, and the buttons, including the primary pair.
+  const pairs: [string, string][] = [
+    ['question-fg', 'question-surface'],
+    ['question-secondary-fg', 'question-surface'],
+    ['question-fg', 'question-hover-bg'],
+    ['question-secondary-fg', 'question-hover-bg'],
+    ['question-fg', 'question-selected-bg'],
+    ['question-secondary-fg', 'question-selected-bg'],
+    ['question-primary-fg', 'question-primary-bg'],
+  ]
+  const { lightLocal, darkLocal } = themes(questionCss)
+
+  it('keeps every ink at 4.5:1 in the light theme', () => {
+    expect(below(light, lightLocal, pairs)).toEqual([])
+  })
+
+  it('keeps every ink at 4.5:1 in the dark theme', () => {
+    expect(below(dark, darkLocal, pairs)).toEqual([])
+  })
+
+  // A card is only legible if nothing behind it shows through, in either
+  // theme. The token itself is the theme's input surface, never a tint.
+  it('paints the card on an opaque surface', () => {
+    expect(lightLocal.get('question-surface')).toBe('var(--dsw-specific-input-major)')
+    expect(rgbOf(lightLocal.get('question-surface') ?? '', light)).toEqual([255, 255, 255])
+    expect(rgbOf(darkLocal.get('question-surface') ?? '', dark)).toEqual([44, 44, 46])
+  })
+
+  // The checked and hovered rows paint their own surface, so the inks above
+  // are measured on these too.
+  it('pins the checked and hovered rows', () => {
+    expect(lightLocal.get('question-selected-bg')).toBe('var(--dsw-alias-bg-base)')
+    expect(darkLocal.get('question-selected-bg')).toBe('var(--dsw-alias-bg-layer-1)')
+    expect(lightLocal.get('question-hover-bg')).toBe('var(--dsw-static-neutral-bluish-75)')
+    expect(darkLocal.get('question-hover-bg')).toBe('var(--dsw-static-neutral-bluish-800)')
+  })
+
+  // Both primary pairs are the theme's brand button: a 70/30 mix in the
+  // light theme and the business alias in the dark theme, each with the
+  // ink the other theme's ramp end allows.
+  it('pins the primary button inks', () => {
+    expect(lightLocal.get('question-primary-bg')).toBe(
+      'color-mix(in srgb, var(--dsw-static-deepseek-500) 70%, var(--dsw-static-deepseek-900))',
+    )
+    expect(darkLocal.get('question-primary-bg')).toBe('var(--dsw-alias-state-business-primary)')
+    expect(lightLocal.get('question-primary-fg')).toBe('#ffffff')
+    expect(darkLocal.get('question-primary-fg')).toBe(
+      'color-mix(in srgb, var(--dsw-static-deepseek-800) 50%, var(--dsw-static-deepseek-900))',
+    )
   })
 })
 

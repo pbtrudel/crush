@@ -1,0 +1,226 @@
+/* Adapted from DeepSeek Harness
+ * packages/client/ui-user-questions/src/client/QuestionComposer.module.css
+ * at 4b399c39a6d1479cd84ca591b4d7c88e24d38a96 (MIT; see
+ * web/THIRD_PARTY_NOTICES.md). Kept: the card, header, body, option row,
+ * custom answer field and footer with its pager. Changed: the countdown,
+ * the minimise toggle, the recommended badge, the copy expanders and the
+ * auto-growing mirror are gone; the selected option is a tinted surface
+ * with a brand border instead of an icon; the hover row is a local
+ * property; every ink is a local property pinned by
+ * theme/interactionColors.test.ts. */
+.root {
+  --question-surface: var(--dsw-specific-input-major);
+  --question-fg: var(--dsw-alias-label-primary);
+  --question-secondary-fg: var(--dsw-alias-label-secondary);
+  --question-selected-bg: var(--dsw-alias-bg-base);
+  --question-hover-bg: var(--dsw-static-neutral-bluish-75);
+  --question-primary-bg: color-mix(in srgb, var(--dsw-static-deepseek-500) 70%, var(--dsw-static-deepseek-900));
+  --question-primary-fg: #ffffff;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 16px 12px;
+}
+
+[data-ds-theme='dark'] .root {
+  --question-selected-bg: var(--dsw-alias-bg-layer-1);
+  --question-hover-bg: var(--dsw-static-neutral-bluish-800);
+  --question-primary-bg: var(--dsw-alias-state-business-primary);
+  --question-primary-fg: color-mix(in srgb, var(--dsw-static-deepseek-800) 50%, var(--dsw-static-deepseek-900));
+}
+
+.root:focus-visible {
+  outline: none;
+}
+
+.root:focus-visible .card {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
+.card {
+  overflow: hidden;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--question-surface);
+  color: var(--question-fg);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px 0;
+  color: var(--question-secondary-fg);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.eyebrow {
+  flex: 1;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 45vh;
+  overflow-y: auto;
+  padding: 8px 16px 0;
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+
+.description {
+  margin: 0;
+  color: var(--question-secondary-fg);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.option {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 10px;
+  align-items: start;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--dsw-radius-lg);
+  cursor: pointer;
+}
+
+.option:has(input:checked) {
+  border-color: var(--dsw-alias-state-business-primary);
+  background: var(--question-selected-bg);
+}
+
+@media (hover: hover) {
+  .option:hover:not(:has(input:checked)) {
+    background: var(--question-hover-bg);
+  }
+}
+
+.optionLabel {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.optionDescription {
+  grid-column: 2;
+  color: var(--question-secondary-fg);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--question-secondary-fg);
+  font-size: 12px;
+}
+
+.input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md);
+  background: var(--question-surface);
+  color: var(--question-fg);
+  font: inherit;
+  font-size: 14px;
+  resize: vertical;
+}
+
+.summary {
+  margin: 0;
+  padding: 0 0 0 18px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.summaryAnswer {
+  color: var(--question-secondary-fg);
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+}
+
+.progress {
+  color: var(--question-secondary-fg);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.button,
+.primary,
+.dismiss {
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--question-fg);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.dismiss {
+  min-height: 28px;
+  padding: 0 10px;
+}
+
+.primary {
+  border-color: transparent;
+  background: var(--question-primary-bg);
+  color: var(--question-primary-fg);
+}
+
+@media (hover: hover) {
+  .button:hover:not([aria-disabled='true']),
+  .dismiss:hover:not([aria-disabled='true']) {
+    background: var(--question-hover-bg);
+  }
+}
+
+.button[aria-disabled='true'],
+.primary[aria-disabled='true'],
+.dismiss[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.7;
+}

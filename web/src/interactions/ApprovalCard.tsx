@@ -6,6 +6,7 @@ import { isComposingKey } from '../composer/editor/keymap'
 import type { GrantAction } from './api'
 import styles from './ApprovalCard.module.css'
 import PermissionDetail from './PermissionDetail'
+import { buttonTarget, inField, printable, reflexMs, swallowButtonKey, withinReflex } from './reflex'
 
 export interface ApprovalCardProps {
   request: PermissionRequest
@@ -18,11 +19,6 @@ export interface ApprovalCardProps {
   // and rejects for a failure the person can retry.
   onAnswer(action: GrantAction): Promise<void>
 }
-
-// reflexMs is how long the card ignores Enter and Escape after it appears,
-// and again after the last printable key on it: a key pressed by reflex, or
-// as an IME commits, cannot answer for the person (Ruling M4).
-const reflexMs = 600
 
 // titleCase capitalises every word of an MCP name, the way the terminal's
 // stringext.Capitalize does: underscores and dashes become spaces.
@@ -42,17 +38,6 @@ function toolLabel(name: string): string {
   }
   const spaced = name.replace(/[_-]/g, ' ')
   return spaced.charAt(0).toUpperCase() + spaced.slice(1)
-}
-
-// inField reports a key that belongs to a text field inside the card.
-function inField(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest('input, textarea, select, [contenteditable]') !== null
-}
-
-// printable reports a key that writes a character. A modifier-only key, an
-// arrow or a shortcut does not restart the reflex window.
-function printable(event: KeyboardEvent<HTMLElement>): boolean {
-  return event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey
 }
 
 // ApprovalCard asks for one permission. Enter allows and Escape denies from
@@ -129,20 +114,14 @@ export const ApprovalCard = forwardRef<HTMLElement, ApprovalCardProps>(function 
     // click per auto-repeat keydown. The card swallows that default action
     // while a held key, an IME commit or the reflex window says the press was
     // not meant for the button; otherwise the button acts.
-    if (
-      event.target instanceof Element &&
-      event.target.closest('button, a[href]') !== null &&
-      (event.key === 'Enter' || event.key === ' ')
-    ) {
-      if (
-        !event.defaultPrevented &&
-        (event.repeat ||
-          isComposingKey(event.nativeEvent) ||
-          compositionEnded.current ||
-          at - Math.max(started.current, lastPrintable.current) < reflexMs)
-      ) {
-        event.preventDefault()
-      }
+    if (buttonTarget(event) && (event.key === 'Enter' || event.key === ' ')) {
+      swallowButtonKey(
+        event,
+        at,
+        started.current,
+        lastPrintable.current,
+        isComposingKey(event.nativeEvent) || compositionEnded.current,
+      )
       return
     }
     // A printable key restarts the window wherever it was typed on the card.
@@ -163,7 +142,7 @@ export const ApprovalCard = forwardRef<HTMLElement, ApprovalCardProps>(function 
     if (event.repeat || isComposingKey(event.nativeEvent) || compositionEnded.current) {
       return
     }
-    if (at - Math.max(started.current, lastPrintable.current) < reflexMs) {
+    if (withinReflex(at, started.current, lastPrintable.current)) {
       return
     }
     event.preventDefault()
