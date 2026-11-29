@@ -9,15 +9,19 @@ import { readProblem, type FileDiff, type FileSummary } from '../api'
 import type { TabBodyProps } from '../bodies'
 import { nameRefused } from '../files/rows'
 import { baseName, workspaceRelative } from '../paths'
+import { diffFromCutPatch } from './cut'
 import styles from './ReviewTab.module.css'
 
 // maxReviewLines bounds the diff the tab draws; the gateway already cuts
 // an answer at 1 MiB.
 export const maxReviewLines = 5000
 
+// ListState's ready arm carries the sentence of a re-read that failed under
+// a list already on screen: the files stay, and the tab says the read did
+// not answer.
 type ListState =
   | { state: 'loading' }
-  | { state: 'ready'; files: FileSummary[] }
+  | { state: 'ready'; files: FileSummary[]; error: string | null }
   | { state: 'error'; message: string }
 // DiffState names the path its answer is about, so a kept diff or a refusal
 // is never drawn under another file's header.
@@ -44,10 +48,23 @@ function listProblem(cause: unknown): string {
   return 'The changed files could not be listed.'
 }
 
-// diffProblem words a refused diff. The gateway's code decides the sentence
-// through readProblem; a failure no code names is the diff's own.
+// diffProblem words a refused diff. The diff route has its own situations:
+// a file can leave the session between the list and the read, and a pair of
+// versions is only diffable while the history names it. A code no one names
+// is the diff failing, never a file to open.
 function diffProblem(cause: unknown): string {
-  return cause instanceof HttpError ? readProblem(cause, 'file') : 'The diff could not be read.'
+  if (!(cause instanceof HttpError)) {
+    return 'The diff could not be read.'
+  }
+  switch (cause.code) {
+    case 'unknown_path':
+      return "This file is no longer in the session's history."
+    case 'bad_version':
+      return "The versions asked for are not in this file's history."
+    case 'timeout':
+      return readProblem(cause)
+  }
+  return 'The diff could not be read.'
 }
 
 // ReviewTab is the session's changed files, one at a time, as the diff from
@@ -59,6 +76,9 @@ export default function ReviewTab({ tab, sessionId, services, open, retarget }: 
   const workingDir = useStore(services.store, (state) => state.bootstrap?.working_dir ?? '')
   const [attempt, setAttempt] = useState(0)
   const [list, setList] = useState<ListState>({ state: 'loading' })
+  // reading says a list read is in flight, so the Refresh control can say
+  // so while it holds the focus.
+  const [reading, setReading] = useState(true)
   const [diff, setDiff] = useState<DiffState>({ state: 'loading' })
   const [wrap, setWrap] = useState(false)
   const frame = useRef<HTMLDivElement>(null)
@@ -70,21 +90,25 @@ export default function ReviewTab({ tab, sessionId, services, open, retarget }: 
   const held = useRef<HTMLElement | null>(null)
 
   // The list is read again whenever the session's files may have changed. A
-  // read that fails after one succeeded keeps the list on screen: a failed
-  // refresh never takes away the files already listed.
+  // read that fails after one succeeded keeps the files on screen and says
+  // the read failed: a failed refresh never takes away what is listed.
   useEffect(() => {
     const controller = new AbortController()
+    setReading(true)
     services.api.sessionFiles(sessionId, controller.signal).then(
       (files) => {
         if (!controller.signal.aborted) {
-          setList({ state: 'ready', files })
+          setList({ state: 'ready', files, error: null })
+          setReading(false)
         }
       },
       (cause: unknown) => {
         if (!controller.signal.aborted) {
+          const message = listProblem(cause)
           setList((current) =>
-            current.state === 'ready' ? current : { state: 'error', message: listProblem(cause) },
+            current.state === 'ready' ? { ...current, error: message } : { state: 'error', message },
           )
+          setReading(false)
         }
       },
     )
@@ -163,12 +187,25 @@ export default function ReviewTab({ tab, sessionId, services, open, retarget }: 
   // draw: the tab reads the diff as loading until the new answer lands.
   const shownDiff = diff.state === 'loading' || diff.path !== selectedPath ? null : diff
   const readingDiff = selected !== undefined && shownDiff === null
-  const lines = useMemo(
-    () => (shownDiff?.state === 'ready' ? diffFromPatch(shownDiff.diff.unified) : []),
-    [shownDiff],
-  )
+  // lines are what the tab can draw of the answer. A cut answer is parsed
+  // hunk by hunk, so the hunks that did arrive are drawn instead of a
+  // diff jsdiff would refuse whole (Ruling R21's reader keeps its view).
+  const parsed = useMemo(() => {
+    if (shownDiff?.state !== 'ready') {
+      return { lines: [], cut: false }
+    }
+    return shownDiff.diff.truncated
+      ? diffFromCutPatch(shownDiff.diff.unified)
+      : { lines: diffFromPatch(shownDiff.diff.unified), cut: false }
+  }, [shownDiff])
+  const lines = parsed.lines
   const shown = lines.length > maxReviewLines ? lines.slice(0, maxReviewLines) : lines
   const again = () => setAttempt((count) => count + 1)
+  // Only a re-read says so on the Refresh control: the first read has its
+  // own loading line, and a control that names itself "Refreshing" before
+  // anything is on screen would say nothing a person can act on.
+  const refreshing = reading && list.state !== 'loading'
+  const refreshLabel = refreshing ? 'Refreshing the changed files' : 'Refresh the changed files'
   const relative = selected === undefined ? null : workspaceRelative(selected.path, workingDir)
   // A name the gateway refuses is listed but opens nothing (Ruling R13),
   // and a path outside the working directory has no preview either.
@@ -230,8 +267,9 @@ export default function ReviewTab({ tab, sessionId, services, open, retarget }: 
             ref={refresh}
             type="button"
             className={styles.tool}
-            aria-label="Refresh the changed files"
-            title="Refresh the changed files"
+            aria-label={refreshLabel}
+            title={refreshLabel}
+            aria-busy={refreshing ? true : undefined}
             onClick={again}
           >
             <span aria-hidden="true">↻</span>
@@ -258,7 +296,15 @@ export default function ReviewTab({ tab, sessionId, services, open, retarget }: 
       {list.state === 'error' ? (
         <div className={styles.status}>
           <p className={styles.statusText}>{list.message}</p>
-          <button type="button" className={styles.retry} onClick={again}>
+          <button type="button" className={styles.retry} aria-busy={refreshing ? true : undefined} onClick={again}>
+            Try again
+          </button>
+        </div>
+      ) : null}
+      {list.state === 'ready' && list.error !== null ? (
+        <div className={styles.status}>
+          <p className={styles.statusText}>{list.error}</p>
+          <button type="button" className={styles.retry} aria-busy={refreshing ? true : undefined} onClick={again}>
             Try again
           </button>
         </div>
@@ -281,15 +327,17 @@ export default function ReviewTab({ tab, sessionId, services, open, retarget }: 
           <p className={styles.status}>This file is too large to diff.</p>
         ) : (
           <>
-            {shownDiff.diff.truncated ? <p className={styles.note}>The diff is cut at 1 MiB.</p> : null}
+            {parsed.cut ? <p className={styles.note}>The diff is cut at 1 MiB.</p> : null}
             {lines.length > maxReviewLines ? (
               <p className={styles.note}>
                 Showing the first {maxReviewLines.toLocaleString('en-US')} lines of the diff.
               </p>
             ) : null}
-            <div className={styles.body}>
-              <DiffView lines={shown} whole wrap={wrap} />
-            </div>
+            {lines.length > 0 || !parsed.cut ? (
+              <div className={styles.body}>
+                <DiffView lines={shown} whole wrap={wrap} />
+              </div>
+            ) : null}
           </>
         )
       ) : null}

@@ -29,6 +29,21 @@ function diffOf(path: string, overrides: Partial<FileDiff> = {}): FileDiff {
   return { path, from: 0, to: 1, old: '', new: '', unified, language: 'go', truncated: false, ...overrides }
 }
 
+// cutHunks is two hunks whose text was cut inside the second, the way the
+// gateway's 1 MiB cut leaves a hunk short of the counts its header declares.
+const cutHunks = [
+  '--- a/internal/parser.go',
+  '+++ b/internal/parser.go',
+  '@@ -1,2 +1,2 @@',
+  ' package parser',
+  '-func Parse() {}',
+  '+func Parse() error { return nil }',
+  '@@ -10,2 +10,2 @@',
+  ' ten',
+  '-func Before() {}',
+  '',
+].join('\n')
+
 // patch is a diff of `count` added lines: one hunk header, every line after
 // it an add.
 function patch(count: number, text = 'line'): string {
@@ -38,6 +53,18 @@ function patch(count: number, text = 'line'): string {
 
 function tabOf(target: string) {
   return { id: 't3', kind: 'review' as const, target }
+}
+
+// deferredList is a list read that answers when the test says so, so a
+// refresh can be seen in flight.
+function deferredList() {
+  let resolve: (files: FileSummary[]) => void = () => undefined
+  let reject: (cause: unknown) => void = () => undefined
+  const promise = new Promise<FileSummary[]>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
 }
 
 // deferred is a read that answers when the test says so, so an answer can
@@ -201,23 +228,51 @@ describe('ReviewTab', () => {
     expect(screen.queryByRole('combobox')).toBeNull()
   })
 
-  it('says when a file is too large to diff, and when a diff is cut', async () => {
-    const fileDiff = vi
-      .fn()
-      .mockResolvedValueOnce(diffOf('/repo/internal/parser.go', { truncated: true, unified: '' }))
-      .mockResolvedValueOnce(diffOf('/repo/docs/guide.md', { truncated: true }))
-    const { rerender, services } = renderReview('', { fileDiff })
-    expect(await screen.findByText('This file is too large to diff.')).toBeInTheDocument()
-    rerender(
-      <ReviewTab
-        tab={tabOf('/repo/docs/guide.md')}
-        sessionId="s1"
-        services={services}
-        open={vi.fn()}
-        retarget={vi.fn()}
-      />,
+  it('says when a file is too large to diff', async () => {
+    const fileDiff = vi.fn(async (_sessionId: string, path: string) =>
+      diffOf(path, { truncated: true, unified: '' }),
     )
+    renderReview('', { fileDiff })
+    expect(await screen.findByText('This file is too large to diff.')).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Diff' })).toBeNull()
+  })
+
+  // The gateway cuts the unified text at a line break, which can leave the
+  // last hunk half there. jsdiff refuses the whole text then, and the tab
+  // drew "No changes" for a diff it had most of: the complete hunks are
+  // drawn, and the note says the rest was cut.
+  it('draws the hunks that arrived of a diff the gateway cut, and says it is cut', async () => {
+    const fileDiff = vi.fn(async (_sessionId: string, path: string) =>
+      diffOf(path, { truncated: true, unified: cutHunks }),
+    )
+    const { container } = renderReview('', { fileDiff })
     expect(await screen.findByText('The diff is cut at 1 MiB.')).toBeInTheDocument()
+    const region = screen.getByRole('group', { name: 'Diff' })
+    expect(region.querySelector('[data-kind="add"]')).toHaveTextContent('func Parse() error { return nil }')
+    expect(container.textContent, 'the half hunk is not drawn').not.toContain('func Before() {}')
+    expect(screen.queryByText('No changes')).toBeNull()
+  })
+
+  // truncated also marks an answer whose old and new sides pushed it over
+  // 1 MiB while the unified text arrived whole: nothing is missing from
+  // what the tab draws, so it takes no note.
+  it('shows no cut note when the unified text arrived whole', async () => {
+    const fileDiff = vi.fn(async (_sessionId: string, path: string) => diffOf(path, { truncated: true }))
+    renderReview('', { fileDiff })
+    expect(await screen.findByRole('group', { name: 'Diff' })).toBeInTheDocument()
+    expect(screen.getByText('func Parse() error { return nil }')).toBeInTheDocument()
+    expect(screen.queryByText('The diff is cut at 1 MiB.')).toBeNull()
+  })
+
+  it('says a cut diff arrived with no complete hunk, and draws no "No changes"', async () => {
+    const half = cutHunks.slice(cutHunks.indexOf('@@ -10'))
+    const fileDiff = vi.fn(async (_sessionId: string, path: string) =>
+      diffOf(path, { truncated: true, unified: half }),
+    )
+    renderReview('', { fileDiff })
+    expect(await screen.findByText('The diff is cut at 1 MiB.')).toBeInTheDocument()
+    expect(screen.queryByText('No changes')).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Diff' })).toBeNull()
   })
 
   it('caps a huge diff and says where it stops', async () => {
@@ -409,6 +464,24 @@ describe('ReviewTab', () => {
     expect(await screen.findByRole('group', { name: 'Diff' })).toBeInTheDocument()
   })
 
+  // Each refusal the diff route has reads as a diff refusal, one sentence
+  // per situation; a code no one names is the diff's own generic sentence.
+  it('words each refused diff by its code', async () => {
+    const cases: [HttpError, string][] = [
+      [new HttpError(404, 'unknown_path', 'server text'), "This file is no longer in the session's history."],
+      [new HttpError(400, 'bad_version', 'server text'), "The versions asked for are not in this file's history."],
+      [new HttpError(500, 'unknown', 'server text'), 'The diff could not be read.'],
+    ]
+    for (const [cause, sentence] of cases) {
+      const fileDiff = vi.fn(async () => {
+        throw cause
+      })
+      const view = renderReview('', { fileDiff })
+      expect(await screen.findByText(sentence)).toBeInTheDocument()
+      view.unmount()
+    }
+  })
+
   it('words a refused list and tries again', async () => {
     const sessionFiles = vi
       .fn()
@@ -423,14 +496,54 @@ describe('ReviewTab', () => {
     expect(await screen.findByRole('combobox', { name: 'Changed file' })).toBeInTheDocument()
   })
 
-  it('keeps a listed answer on screen when a read after it fails', async () => {
-    const sessionFiles = vi.fn().mockResolvedValueOnce(summaries).mockRejectedValueOnce(new Error('boom'))
+  // A refresh that fails after a good read keeps every file on screen and
+  // says the read failed, with a way to try again.
+  it('keeps the listed files when a refresh fails, and says so', async () => {
+    const third = deferredList()
+    const sessionFiles = vi
+      .fn()
+      .mockResolvedValueOnce(summaries)
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockImplementationOnce(() => third.promise)
     const { services } = renderReview('', { sessionFiles })
     await screen.findByRole('combobox', { name: 'Changed file' })
     filesChanged(services)
-    await vi.waitFor(() => expect(sessionFiles).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText('The changed files could not be listed.')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Changed file' })).toHaveValue('/repo/internal/parser.go')
+    expect(screen.getAllByRole('option')).toHaveLength(3)
+    // The retry says it is running, and the failure stays until it answers.
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(screen.getByRole('button', { name: 'Try again' })).toHaveAttribute('aria-busy', 'true')
+    expect(screen.getByText('The changed files could not be listed.')).toBeInTheDocument()
+    await act(async () => {
+      third.resolve(summaries)
+    })
+    await vi.waitFor(() => expect(screen.queryByText('The changed files could not be listed.')).toBeNull())
     expect(screen.getByRole('combobox', { name: 'Changed file' })).toBeInTheDocument()
-    expect(screen.queryByText('The changed files could not be listed.')).toBeNull()
+  })
+
+  // A re-read says so on the control that started it, which is where the
+  // keyboard is: no new live region, and the focus stays on the button.
+  it('says a re-read is running on the Refresh control, which keeps the focus', async () => {
+    const second = deferredList()
+    const sessionFiles = vi.fn().mockResolvedValueOnce(summaries).mockImplementationOnce(() => second.promise)
+    renderReview('', { sessionFiles })
+    const refresh = await screen.findByRole('button', { name: 'Refresh the changed files' })
+    expect(refresh).not.toHaveAttribute('aria-busy')
+    expect(document.activeElement, 'the mount read does not say it is refreshing').not.toHaveAttribute(
+      'aria-label',
+      'Refreshing the changed files',
+    )
+    await userEvent.click(refresh)
+    const busy = screen.getByRole('button', { name: 'Refreshing the changed files' })
+    expect(busy).toHaveAttribute('aria-busy', 'true')
+    expect(document.activeElement).toBe(busy)
+    await act(async () => {
+      second.resolve(summaries)
+    })
+    const idle = screen.getByRole('button', { name: 'Refresh the changed files' })
+    expect(idle).not.toHaveAttribute('aria-busy')
+    expect(document.activeElement).toBe(idle)
   })
 
   // StrictMode mounts the effects twice: the first read is aborted, and
