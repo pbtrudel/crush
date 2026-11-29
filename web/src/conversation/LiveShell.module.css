@@ -3,8 +3,9 @@
  * and the Stop button are pinned against this surface by
  * theme/interactionColors.test.ts. The card is not modal: a permission or
  * question card below it takes the composer's place, and this card stays
- * visible above it. The terminal's own output holds a 480 px cap, which is
- * what keeps a long run from pushing the composer off the screen. */
+ * visible above it. The followed output holds min(480px, 40vh) of height
+ * (Terminal.module.css), so on a short window the card leaves the dock and
+ * the composer their room (Ruling M24). */
 .shell {
   --shell-surface: var(--dsw-alias-bg-layer-1);
   --shell-status-fg: var(--dsw-alias-label-secondary);

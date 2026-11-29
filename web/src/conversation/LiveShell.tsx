@@ -1,7 +1,7 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import { errorText, useToasts } from '../app/toasts'
-import type { ComposerApi } from '../composer/api'
+import { isUnknownRun, type ComposerApi } from '../composer/api'
 import { shellRunFor, type AppState, type AppStore, type ShellRun } from '../store/app'
 import { useStore, type Store } from '../store/store'
 import Terminal from '../tools/Terminal'
@@ -19,8 +19,8 @@ export interface LiveShellProps {
 // LiveShell draws the newest ! command running in the session on screen, in
 // its own card between the log and the dock. The log keeps the finished run
 // as its persisted shell_command row; this card is only the run while it
-// streams. It is not modal: a card in the dock below takes the composer's
-// place, and this one stays visible above it.
+// streams, from its newest line. It is not modal: a card in the dock below
+// takes the composer's place, and this one stays visible above it.
 export default function LiveShell({ sessionId, store, api, onClosed }: LiveShellProps) {
   // The selector answers this session's run alone, so a chunk streamed in
   // another session leaves this component alone (and the log around it,
@@ -43,11 +43,13 @@ interface ShellCardProps {
 function ShellCard({ run, api, onClosed }: ShellCardProps) {
   const toasts = useToasts()
   const card = useRef<HTMLElement>(null)
-  // sent is the one Stop this card sends. It stays set after the route
-  // answers, because the run is still live until its end frame, and a second
-  // DELETE would be refused as an unknown run; a refused stop releases it so
-  // the person can try again, and the toast says why.
+  // sent is the one Stop this card sends, and stopping is what the button
+  // says while it stands. The flag stays set after the route answers,
+  // because the run is still live until its end frame and a second DELETE
+  // would be refused as an unknown run; a refused stop releases both so the
+  // person can try again, and the toast says why.
   const sent = useRef(false)
+  const [stopping, setStopping] = useState(false)
   // The hand-back reads the callback through a ref, so a parent re-render
   // with a fresh closure does not rerun the effect that owns it.
   const report = useRef(onClosed)
@@ -65,26 +67,39 @@ function ShellCard({ run, api, onClosed }: ShellCardProps) {
     },
     [],
   )
+  const stop = () => {
+    if (sent.current) {
+      return
+    }
+    sent.current = true
+    setStopping(true)
+    api.cancelShell(run.runId).catch((cause: unknown) => {
+      // The run is over already, so its end frame either came or is on its
+      // way: there is nothing left to stop and nothing to report.
+      if (isUnknownRun(cause)) {
+        return
+      }
+      sent.current = false
+      setStopping(false)
+      toasts.push('error', errorText(cause))
+    })
+  }
   return (
     <section ref={card} className={styles.shell} aria-label="Shell command" aria-busy="true">
-      <Terminal command={run.command} output={run.output} />
+      <Terminal command={run.command} output={run.output} follow />
       <div className={styles.row}>
-        <span className={styles.status}>Running in the working directory…</span>
+        {/* A run another tab started carries no command: the frames do not
+            have one, and the card must not claim to run it here. */}
+        <span className={styles.status}>
+          {run.command === '' ? 'Started elsewhere' : 'Running in the working directory…'}
+        </span>
         <button
           type="button"
           className={styles.stop}
-          onClick={() => {
-            if (sent.current) {
-              return
-            }
-            sent.current = true
-            api.cancelShell(run.runId).catch((cause: unknown) => {
-              sent.current = false
-              toasts.push('error', errorText(cause))
-            })
-          }}
+          aria-disabled={stopping ? true : undefined}
+          onClick={stop}
         >
-          Stop the command
+          {stopping ? 'Stopping…' : 'Stop the command'}
         </button>
       </div>
     </section>

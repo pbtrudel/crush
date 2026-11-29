@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import type { ApiClient } from '../api/http'
+import { HttpError, type ApiClient } from '../api/http'
 import { modelInfoSchema, type ModelInfo } from '../api/wire'
 import { sessionActions } from '../sidebar/actions'
 
@@ -127,6 +127,13 @@ function session(sessionId: string, rest: string): string {
 // without a second composer API object.
 export function cancelSession(client: ApiClient, sessionId: string): Promise<void> {
   return client.send('POST', session(sessionId, 'cancel'), undefined, quick)
+}
+
+// isUnknownRun reports the gateway's answer to a stop for a run it no longer
+// holds: the command is over, and its end frame either came or is on its way,
+// so a cancel that answers it has nothing left to do.
+export function isUnknownRun(cause: unknown): boolean {
+  return cause instanceof HttpError && cause.code === 'unknown_run'
 }
 
 // createComposerApi wraps every route the composer drives. Each answer is

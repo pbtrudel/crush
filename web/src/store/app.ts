@@ -910,14 +910,20 @@ function upsertById<T extends { id: string }>(entries: T[], next: T): T[] {
 }
 
 // holdShellTail keeps the last maxShellOutput units of a run's output. The
-// cut is a UTF-16 index, so it can land between the two halves of a
-// surrogate pair; the window moves one unit right then, so the terminal
-// never receives half a character.
+// cut is a text index, so it can land inside a line: the window starts at
+// the next line instead, dropping the partial one and any escape sequence
+// it split. One line with no newline to align to keeps the raw cut, moved
+// off a split surrogate pair so the terminal never receives half a
+// character.
 function holdShellTail(text: string): string {
   if (text.length <= maxShellOutput) {
     return text
   }
   let start = text.length - maxShellOutput
+  const newline = text.indexOf('\n', start)
+  if (newline >= 0) {
+    return text.slice(newline + 1)
+  }
   const unit = text.charCodeAt(start)
   if (unit >= 0xdc00 && unit <= 0xdfff) {
     start += 1

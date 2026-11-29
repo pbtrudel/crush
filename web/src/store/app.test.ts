@@ -1746,6 +1746,24 @@ describe('shell runs', () => {
     expect(output.endsWith('z')).toBe(true)
   })
 
+  // The cut is a text index as well, so without a line to align to it can
+  // land inside an escape sequence and show its bytes as text. The window
+  // starts at the next line instead, as a terminal's own scrollback would.
+  it('trims a long run at a line, never inside an escape sequence', () => {
+    const store = createAppStore(memoryStorage())
+    store.startShellRun('r1', 's1', 'printf')
+    const head = 'a'.repeat(5)
+    const tail = '\x1b[31mred\nok\n'
+    // s + b = maxShellOutput + 1, so the cut lands one unit into the escape
+    // and a bare slice would begin with its bytes: "[31mred".
+    const body = 'b'.repeat(maxShellOutput - tail.length + 1)
+    const text = head + tail + body
+    expect(text.length).toBe(maxShellOutput + 6)
+    expect(text.slice(-maxShellOutput).startsWith('[31mred')).toBe(true)
+    store.applyFrame(chunk('r1', text))
+    expect(shellRunFor(store.get(), 's1')?.output).toBe(`ok\n${body}`)
+  })
+
   it('reports a command that could not start', () => {
     const store = createAppStore(memoryStorage())
     store.startShellRun('r1', 's1', 'nope')

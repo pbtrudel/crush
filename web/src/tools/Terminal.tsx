@@ -1,6 +1,7 @@
 import { clsx } from 'clsx'
-import { useMemo } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 
+import { isAtEnd } from '../conversation/scroll'
 import { parseAnsi } from './ansi'
 import { clipChars, maxOutputChars, thousands } from './clip'
 import { useReveal } from './reveal'
@@ -13,10 +14,19 @@ export interface TerminalProps {
   // revealKey names the revealed state in the environment, the same way an
   // OutputBlock does, so "Show all" survives the log remounting the row.
   revealKey?: string
+  // follow reads a running command from its newest line: the window is the
+  // tail of the output, the view stays at the bottom while the person has
+  // not scrolled up, and "Show all" is gone, because a live card parses the
+  // window it shows and never the whole run. A finished row keeps the head
+  // of its output and its reveal.
+  follow?: boolean
 }
 
 interface Clipped {
   text: string
+  // earlier counts the run's lines the window leaves out. Head mode says its
+  // clip through the "Show all" label instead and answers zero.
+  earlier: number
   lines: number
   clipped: boolean
   charClipped: boolean
@@ -67,23 +77,72 @@ function clipLines(text: string, maxLines: number): Clipped {
     charClipped = true
   }
   const clipped = lineClipped || charClipped
-  return { text: visible, lines: clipped ? countLines(text) : shown, clipped, charClipped }
+  return { text: visible, earlier: 0, lines: clipped ? countLines(text) : shown, clipped, charClipped }
+}
+
+// clipTail cuts output to its last maxLines lines and its last maxOutputChars
+// characters, ahead of the parse. A run holds its last 256 KiB, so a chunk
+// costs a scan of that window and a parse of the visible tail alone: the
+// whole output is never handed to the escapes.
+//
+// A character cut that lands inside a line starts at the next line instead:
+// half a line reads as a glitch, and half an escape sequence reads as its
+// own bytes.
+function clipTail(text: string, maxLines: number): Clipped {
+  const total = countLines(text)
+  let start = 0
+  let line = 1
+  for (let index = text.length - 1; index >= 0; index -= 1) {
+    if (text.charCodeAt(index) !== 10) {
+      continue
+    }
+    line += 1
+    if (line > maxLines) {
+      start = index + 1
+      break
+    }
+  }
+  let visible = text.slice(start)
+  if (visible.length > maxOutputChars) {
+    let cut = visible.length - maxOutputChars
+    // The window starts on a whole character: half a surrogate pair renders
+    // as a replacement glyph.
+    const unit = visible.charCodeAt(cut)
+    if (unit >= 0xdc00 && unit <= 0xdfff) {
+      cut += 1
+    }
+    const newline = visible.indexOf('\n', cut)
+    if (newline >= 0) {
+      cut = newline + 1
+    }
+    visible = visible.slice(cut)
+  }
+  const earlier = Math.max(0, total - countLines(visible))
+  return { text: visible, earlier, lines: total, clipped: earlier > 0, charClipped: false }
+}
+
+// unclipped is the whole document, for a row the person revealed.
+function unclipped(text: string): Clipped {
+  return { text, earlier: 0, lines: 0, clipped: false, charClipped: false }
 }
 
 // Terminal is a command and its output, coloured from the ANSI escapes.
 // The escapes become classes only: the CSP forbids inline style, and no
 // control sequence ever reaches the DOM.
-export default function Terminal({ command = '', output, maxLines = 200, revealKey }: TerminalProps) {
+export default function Terminal({
+  command = '',
+  output,
+  maxLines = 200,
+  revealKey,
+  follow = false,
+}: TerminalProps) {
   const { all, reveal } = useReveal(revealKey)
   // The clip is memoised by the output, and the parse by the clipped text,
   // so a re-render costs neither scan nor regex.
   const text = useMemo(() => trimEnd(output), [output])
   const shown = useMemo(
-    () =>
-      all
-        ? { text, lines: 0, clipped: false, charClipped: false }
-        : clipLines(text, maxLines),
-    [all, text, maxLines],
+    () => (follow ? clipTail(text, maxLines) : all ? unclipped(text) : clipLines(text, maxLines)),
+    [all, follow, text, maxLines],
   )
   const lines = useMemo(() => parseAnsi(shown.text), [shown.text])
   // The label names the limit that cut the text. The character cap runs
@@ -91,6 +150,20 @@ export default function Terminal({ command = '', output, maxLines = 200, revealK
   const showAll = shown.charClipped
     ? `Show all (${thousands(text.length)} K characters)`
     : `Show all ${shown.lines} lines`
+
+  // The followed view stays at the bottom while the person has not scrolled
+  // up. Scrolling up is a request to read, so the stream leaves the view
+  // where it was put until the person returns to the end; the log's own
+  // slack decides what counts as the end.
+  const outputNode = useRef<HTMLPreElement>(null)
+  const pinned = useRef(true)
+  useLayoutEffect(() => {
+    const node = outputNode.current
+    if (!follow || node === null || !pinned.current) {
+      return
+    }
+    node.scrollTop = node.scrollHeight
+  }, [follow, shown.text])
   return (
     <div className={styles.terminal}>
       {command !== '' ? (
@@ -101,8 +174,17 @@ export default function Terminal({ command = '', output, maxLines = 200, revealK
           <span>{command}</span>
         </div>
       ) : null}
+      {shown.earlier > 0 ? <div className={styles.earlier}>… {shown.earlier} earlier lines</div> : null}
       {output !== '' ? (
-        <pre className={styles.output}>
+        <pre
+          ref={outputNode}
+          className={clsx(styles.output, follow && styles.outputFollow)}
+          onScroll={(event) => {
+            if (follow) {
+              pinned.current = isAtEnd(event.currentTarget)
+            }
+          }}
+        >
           {lines.map((line, index) => (
             <span key={index} className={styles.line}>
               {line.map((span, position) =>
@@ -118,7 +200,7 @@ export default function Terminal({ command = '', output, maxLines = 200, revealK
           ))}
         </pre>
       ) : null}
-      {shown.clipped ? (
+      {!follow && shown.clipped ? (
         <button type="button" className={styles.more} onClick={reveal}>
           {showAll}
         </button>
