@@ -1,0 +1,22 @@
+/* The image harness fills the window so the preview's own flex column gets a
+ * height: the preview is a flex child that takes the room it is given. */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+.harness {
+  display: flex;
+  width: 100%;
+  height: 100%;
+}
+
+/* The preview is a flex item, and a flex item's automatic minimum size
+ * would let a wide image widen the page instead of the scrollport. */
+.harness > * {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}

@@ -44,6 +44,19 @@ function clampScroll(port: HTMLElement | null): void {
   port.scrollTop = Math.max(0, Math.min(port.scrollHeight - port.clientHeight, port.scrollTop))
 }
 
+// frameInset is the horizontal padding the frame gives the image on each
+// side: a fitted image is the pane's width less it.
+function frameInset(image: HTMLImageElement): number {
+  const frame = image.parentElement
+  if (frame === null) {
+    return 0
+  }
+  const style = getComputedStyle(frame)
+  const left = Number.parseFloat(style.paddingLeft)
+  const right = Number.parseFloat(style.paddingRight)
+  return (Number.isFinite(left) ? left : 0) + (Number.isFinite(right) ? right : 0)
+}
+
 // ImagePreview draws an image the gateway vouched for from its fetched
 // bytes: an <img src> cannot send the bearer token, so the bytes arrive
 // first and an object URL points at them. The URL is revoked when the
@@ -61,12 +74,10 @@ export default function ImagePreview({ path, blob }: ImagePreviewProps) {
   // current is what a native listener, which a render does not refresh,
   // reads: the scale and whether the image is fitted.
   const current = useRef({ actual, zoom })
-  // fitted is the scale a fitted image is drawn at: its client width over
-  // its natural width, capped at 1, and measured while it is fitted.
-  const fitted = useRef(1)
-  // pending is the scroll a zoom at the cursor asked for: the new width only
-  // binds once the zoom renders, so the offsets are applied there.
-  const pending = useRef<{ left: number; top: number } | null>(null)
+  // pending is the point a pinch at the cursor asked to keep: the share of
+  // the image under the cursor and where the cursor was. The new width only
+  // binds once the zoom renders, so the scroll is set there.
+  const pending = useRef<{ fx: number; fy: number; clientX: number; clientY: number } | null>(null)
   const name = baseName(path)
 
   // A blob the effect has not answered yet has no URL of its own, and the
@@ -87,19 +98,21 @@ export default function ImagePreview({ path, blob }: ImagePreviewProps) {
     setZoom(1)
   }, [path])
 
-  // fittedScale answers the scale the fit draws the image at, measuring it
-  // while the image is fitted: once it is zoomed its client width is the
-  // scaled one. A fitted image is never drawn wider than its own size, and
-  // an image not laid out yet is at its own size.
+  // fittedScale answers the scale the fit draws the image at: the pane's
+  // width, less the frame's padding, over the image's natural width, capped
+  // at 1. It is computed from the pane rather than cached, so a pane that
+  // resizes while the image is zoomed moves the floor with it.
   const fittedScale = useCallback((): number => {
     const element = image.current
-    if (element === null || element.naturalWidth <= 0) {
-      return fitted.current
+    const scrollport = port.current
+    if (element === null || scrollport === null || element.naturalWidth <= 0) {
+      return 1
     }
-    if (!current.current.actual && element.clientWidth > 0) {
-      fitted.current = Math.min(1, element.clientWidth / element.naturalWidth)
+    const width = scrollport.clientWidth - frameInset(element)
+    if (width <= 0) {
+      return 1
     }
-    return fitted.current
+    return Math.min(1, width / element.naturalWidth)
   }, [])
 
   // applyZoom writes the scaled width as the custom property the sheet
@@ -117,20 +130,22 @@ export default function ImagePreview({ path, blob }: ImagePreviewProps) {
     } else {
       element.style.removeProperty('--image-zoom-width')
     }
+    // The sheet holds the new width now, so the image's own box says where
+    // the point under the cursor went: scroll by what it moved.
     const anchor = pending.current
     pending.current = null
     if (anchor !== null) {
-      scrollport.scrollLeft = anchor.left
-      scrollport.scrollTop = anchor.top
+      const rect = element.getBoundingClientRect()
+      scrollport.scrollLeft += rect.left + anchor.fx * rect.width - anchor.clientX
+      scrollport.scrollTop += rect.top + anchor.fy * rect.height - anchor.clientY
     }
     clampScroll(scrollport)
   }, [])
 
   useEffect(() => {
     current.current = { actual, zoom }
-    fittedScale()
     applyZoom(zoom)
-  }, [actual, applyZoom, fittedScale, zoom, url, broken])
+  }, [actual, applyZoom, zoom, url, broken])
 
   // The pan is bound only at the image's own size, where a drag has
   // somewhere to go; a fitted image keeps the scrollport's own scrolling.
@@ -169,17 +184,21 @@ export default function ImagePreview({ path, blob }: ImagePreviewProps) {
       if (next === base) {
         return
       }
-      // The point under the cursor stays where it is: the content around it
-      // grows or shrinks by the ratio the zoom applies.
-      const ratio = next / base
-      const bounds = element.getBoundingClientRect()
-      const x = event.clientX - bounds.left
-      const y = event.clientY - bounds.top
-      // Another pinch may not have rendered yet: it left its scroll here.
-      const from = pending.current
-      const left = from === null ? element.scrollLeft : from.left
-      const top = from === null ? element.scrollTop : from.top
-      pending.current = { left: (left + x) * ratio - x, top: (top + y) * ratio - y }
+      // Remember the cursor as a share of the image, padding and centring
+      // included: applyZoom puts that share back under the cursor once the
+      // new width is laid out. A step that has not rendered yet already
+      // holds such a point, and a rect measured now would be a zoom behind
+      // it, so the stored point is the one kept.
+      const picture = image.current
+      const rect = picture === null ? null : picture.getBoundingClientRect()
+      if (pending.current === null && rect !== null && rect.width > 0 && rect.height > 0) {
+        pending.current = {
+          fx: (event.clientX - rect.left) / rect.width,
+          fy: (event.clientY - rect.top) / rect.height,
+          clientX: event.clientX,
+          clientY: event.clientY,
+        }
+      }
       current.current = { actual: true, zoom: next }
       setActual(true)
       setZoom(next)
