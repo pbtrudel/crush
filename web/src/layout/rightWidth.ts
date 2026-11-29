@@ -1,0 +1,29 @@
+// The right column's DSH sizing: it opens at the CSS default (45% of the
+// viewport between 320 px and 70%), and a drag keeps it between
+// rightMinWidth and the smaller of 70% of the viewport and what leaves
+// the conversation its 400 px beside the left sidebar and two 1 px rules.
+export const rightMinWidth = 320
+export const centerMinWidth = 400
+export const rightMaxShare = 0.7
+// rightDefaultShare is the sheet's clamp() share, so the resizer's
+// aria-valuenow reports the width the panel opens at before a drag.
+export const rightDefaultShare = 0.45
+
+// rightMaxWidth is the widest a drag may leave the panel, and never under
+// the floor: a window with no room for more answers rightMinWidth.
+export function rightMaxWidth(viewport: number, leftWidth: number): number {
+  return Math.max(
+    rightMinWidth,
+    Math.min(Math.floor(viewport * rightMaxShare), viewport - leftWidth - centerMinWidth - 2),
+  )
+}
+
+export function clampRightWidth(px: number, viewport: number, leftWidth: number): number {
+  return Math.round(Math.max(rightMinWidth, Math.min(rightMaxWidth(viewport, leftWidth), px)))
+}
+
+// defaultRightWidth is the width the sheet sizes the panel to until the
+// first drag, kept inside the bounds that drag obeys.
+export function defaultRightWidth(viewport: number, leftWidth: number): number {
+  return clampRightWidth(Math.round(viewport * rightDefaultShare), viewport, leftWidth)
+}

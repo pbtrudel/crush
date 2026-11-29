@@ -7,10 +7,13 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
 
+import { isComposingKey } from '../composer/editor/keymap'
+import { land } from '../interactions/focus'
 import {
   applyTheme,
   readPreference,
@@ -19,11 +22,16 @@ import {
   type ThemePreference,
 } from '../theme/theme'
 import styles from './AppFrame.module.css'
-import { clampSidebarWidth, sidebarDefaultWidth } from './sidebarWidth'
+import { clampRightWidth, defaultRightWidth, rightMaxWidth, rightMinWidth } from './rightWidth'
+import { clampSidebarWidth, sidebarDefaultWidth, sidebarRailWidth } from './sidebarWidth'
 
 export interface AppFrameProps {
   sidebar: ReactNode
   right?: ReactNode
+  // onRightDismiss closes the side panel. Below the breakpoint the panel
+  // lays over the conversation, and Escape asks for it the way it closes
+  // the drawer.
+  onRightDismiss?: () => void
   // status is the connection row, rendered under the banner and above the
   // columns: the shell owns what it says, the frame owns where it goes.
   status?: ReactNode
@@ -53,6 +61,9 @@ export function useSessionChoice(): () => void {
 const narrowQuery = '(max-width: 767px)'
 const darkQuery = '(prefers-color-scheme: dark)'
 const panelId = 'crush-sidebar'
+const rightId = 'crush-right'
+// rightKeyStep is how far an arrow key moves the side panel's edge.
+const rightKeyStep = 16
 const focusableSelector =
   'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
 
@@ -91,20 +102,40 @@ function rememberPreference(storage: Storage | undefined, preference: ThemePrefe
   }
 }
 
-export default function AppFrame({ sidebar, right, status, children, covered = false, storage }: AppFrameProps) {
+export default function AppFrame({
+  sidebar,
+  right,
+  status,
+  children,
+  covered = false,
+  storage,
+  onRightDismiss,
+}: AppFrameProps) {
   const [collapsed, setCollapsed] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [narrow, setNarrow] = useState(() => window.matchMedia(narrowQuery).matches)
   const [width, setWidth] = useState(sidebarDefaultWidth)
+  // rightWidth is null until the first drag: the CSS default sizes the
+  // panel until the person chooses a width.
+  const [rightWidth, setRightWidth] = useState<number | null>(null)
+  const [viewport, setViewport] = useState(() => window.innerWidth)
   const store = resolveStorage(storage)
   const [preference, setPreference] = useState<ThemePreference>(() => storedPreference(store))
   const frame = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
   const main = useRef<HTMLElement>(null)
+  const aside = useRef<HTMLElement>(null)
   // focusMain records that the drawer closed because a session was picked, so
   // the next render moves the focus into the conversation.
   const focusMain = useRef(false)
+  // heldRight records that the side panel held the focus, so the frame can
+  // hand it on when the panel goes (Ruling M6).
+  const heldRight = useRef(false)
+  // askedDrawer records that opening the drawer already asked for the
+  // panel's close, so a caller that keeps it open is not asked again.
+  const askedDrawer = useRef(false)
+  const leftWidth = collapsed ? sidebarRailWidth : width
 
   // The width rides a custom property on the frame element, so a drag updates
   // the layout without re-rendering the tree and the CSP sees no inline
@@ -112,6 +143,16 @@ export default function AppFrame({ sidebar, right, status, children, covered = f
   useEffect(() => {
     frame.current?.style.setProperty('--crush-sidebar-width', `${width}px`)
   }, [width])
+
+  // The side panel's width rides the frame the same way; until the first
+  // drag the sheet's clamp sizes it, so the property stays off.
+  useEffect(() => {
+    if (rightWidth === null) {
+      frame.current?.style.removeProperty('--crush-right-width')
+    } else {
+      frame.current?.style.setProperty('--crush-right-width', `${rightWidth}px`)
+    }
+  }, [rightWidth])
 
   // The breakpoint is a live query: a window narrowed past it opens the
   // sidebar as a drawer, and a window widened past it goes back to columns
@@ -159,19 +200,14 @@ export default function AppFrame({ sidebar, right, status, children, covered = f
   const stopDrag = useRef<(() => void) | null>(null)
   useEffect(() => () => stopDrag.current?.(), [])
 
-  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) {
-      return
-    }
-    event.preventDefault()
-    const target = event.currentTarget
-    const pointerId = event.pointerId
-    const originX = event.clientX
-    const originWidth = width
-    target.setPointerCapture(pointerId)
-    const move = (moveEvent: PointerEvent) => {
-      setWidth(clampSidebarWidth(originWidth + (moveEvent.clientX - originX)))
-    }
+  // track installs a drag's four window listeners; releasing, cancelling
+  // or unmounting takes them off, so a drag that ends outside the window
+  // still cleans up.
+  const track = (
+    event: ReactPointerEvent<HTMLDivElement>,
+    move: (moveEvent: PointerEvent) => void,
+  ) => {
+    event.currentTarget.setPointerCapture(event.pointerId)
     const stop = () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', stop)
@@ -184,6 +220,47 @@ export default function AppFrame({ sidebar, right, status, children, covered = f
     window.addEventListener('pointercancel', stop)
     window.addEventListener('lostpointercapture', stop)
     stopDrag.current = stop
+  }
+
+  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) {
+      return
+    }
+    event.preventDefault()
+    const originX = event.clientX
+    const originWidth = width
+    track(event, (moveEvent) => setWidth(clampSidebarWidth(originWidth + (moveEvent.clientX - originX))))
+  }
+
+  // The right edge drags the other way: moving left widens the panel.
+  const startRightResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) {
+      return
+    }
+    event.preventDefault()
+    const originX = event.clientX
+    const originWidth = aside.current?.getBoundingClientRect().width ?? 0
+    track(event, (moveEvent) =>
+      setRightWidth(
+        clampRightWidth(originWidth - (moveEvent.clientX - originX), window.innerWidth, leftWidth),
+      ),
+    )
+  }
+
+  // A keyboard drag moves the edge the way the divider's arrows do; a held
+  // key or an IME commit never repeats it (Ruling R8).
+  const resizeRightFromKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+      return
+    }
+    if (event.defaultPrevented || event.repeat || isComposingKey(event.nativeEvent)) {
+      return
+    }
+    event.preventDefault()
+    const measured = Math.round(aside.current?.getBoundingClientRect().width ?? 0)
+    const origin = rightWidth ?? (measured > 0 ? measured : defaultRightWidth(viewport, leftWidth))
+    const step = event.key === 'ArrowLeft' ? rightKeyStep : -rightKeyStep
+    setRightWidth(clampRightWidth(origin + step, viewport, leftWidth))
   }
 
   const choosePreference = (event: ChangeEvent<HTMLSelectElement>) => {
@@ -212,6 +289,10 @@ export default function AppFrame({ sidebar, right, status, children, covered = f
   }, [drawerOpen, narrow])
 
   const drawerModal = narrow && drawerOpen
+  // Below the breakpoint the side panel lays over the conversation, which
+  // goes inert behind it the way it does behind the drawer.
+  const hasRight = right !== undefined && right !== null
+  const rightOverlay = narrow && hasRight
   // The focus move waits for the render that drops inert: a browser will not
   // focus an inert element, and the conversation is inert while the drawer is
   // modal.
@@ -272,10 +353,104 @@ export default function AppFrame({ sidebar, right, status, children, covered = f
     return () => window.removeEventListener('keydown', onKey)
   }, [drawerOpen, narrow])
 
+  // Escape closes the overlay, unless a control inside it handled the key
+  // first, the key is held or belongs to an IME, or a layer stands over the
+  // panel (Ruling R8).
+  useEffect(() => {
+    if (!rightOverlay || onRightDismiss === undefined) {
+      return
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.key !== 'Escape' ||
+        event.repeat ||
+        isComposingKey(event) ||
+        covered ||
+        drawerModal
+      ) {
+        return
+      }
+      onRightDismiss()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [covered, drawerModal, onRightDismiss, rightOverlay])
+
+  // The drawer is the top layer, so it and the overlay never stand
+  // together: opening the drawer asks for the panel's close.
+  useEffect(() => {
+    if (!drawerModal) {
+      askedDrawer.current = false
+      return
+    }
+    if (!rightOverlay || onRightDismiss === undefined || askedDrawer.current) {
+      return
+    }
+    askedDrawer.current = true
+    onRightDismiss()
+  }, [drawerModal, onRightDismiss, rightOverlay])
+
+  // The drag's bounds follow the window: a narrower viewport squeezes the
+  // panel back inside what leaves the conversation its 400 px.
+  useEffect(() => {
+    if (!hasRight) {
+      return
+    }
+    const onResize = () => {
+      setViewport(window.innerWidth)
+      setRightWidth((current) =>
+        current === null ? null : clampRightWidth(current, window.innerWidth, leftWidth),
+      )
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [hasRight, leftWidth])
+
+  // Opening the overlay takes the focus: the conversation behind it is
+  // inert, so a focus left there would go nowhere.
+  useEffect(() => {
+    if (!rightOverlay) {
+      return
+    }
+    const element = aside.current
+    if (element === null) {
+      return
+    }
+    const first = element.querySelector<HTMLElement>(focusableSelector)
+    ;(first ?? element).focus()
+  }, [rightOverlay])
+
+  // The panel hands the focus on when it goes, to the header toggle the
+  // conversation renders or whatever land() finds next (Rulings M6, M27).
+  // A focus move inside the panel does not re-render the frame, so the
+  // listener records the containment where it happens.
+  useEffect(() => {
+    if (!hasRight) {
+      if (heldRight.current) {
+        heldRight.current = false
+        land(document.querySelector<HTMLElement>('[data-right-toggle]'))
+      }
+      return
+    }
+    const element = aside.current
+    if (element === null) {
+      return
+    }
+    const record = () => {
+      heldRight.current = element.contains(document.activeElement)
+    }
+    record()
+    document.addEventListener('focusin', record)
+    return () => document.removeEventListener('focusin', record)
+  }, [hasRight])
+
   const sidebarHidden = narrow ? !drawerOpen : collapsed
+  const rightNow = rightWidth ?? defaultRightWidth(viewport, leftWidth)
+  const rightMax = rightMaxWidth(viewport, leftWidth)
   // React 18 does not know the inert attribute, so it arrives as an unknown
   // string attribute: any value other than undefined means inert.
-  const inert = drawerModal ? { inert: '' } : {}
+  const inert = drawerModal || rightOverlay ? { inert: '' } : {}
 
   return (
     <SessionChoiceContext.Provider value={chooseSession}>
@@ -346,7 +521,32 @@ export default function AppFrame({ sidebar, right, status, children, covered = f
           <main ref={main} className={styles.center} tabIndex={-1} {...inert}>
             {children}
           </main>
-          {right ? <aside className={styles.right}>{right}</aside> : null}
+          {hasRight ? (
+            <>
+              <div
+                className={styles.rightResizer}
+                role="separator"
+                aria-label="Resize side panel"
+                aria-orientation="vertical"
+                aria-valuemin={rightMinWidth}
+                aria-valuemax={rightMax}
+                aria-valuenow={rightNow}
+                tabIndex={0}
+                onPointerDown={startRightResize}
+                onKeyDown={resizeRightFromKey}
+              />
+              <aside
+                ref={aside}
+                id={rightId}
+                className={styles.right}
+                aria-label="Side panel"
+                data-overlay={rightOverlay ? 'true' : 'false'}
+                tabIndex={-1}
+              >
+                {right}
+              </aside>
+            </>
+          ) : null}
         </div>
       </div>
     </SessionChoiceContext.Provider>
