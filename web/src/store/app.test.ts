@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import golden from '../../../internal/web/testdata/frames.golden.json'
 import { bootstrapSchema, parseFrame, type Bootstrap, type ParsedFrame } from '../api/wire'
 import { memoryStorage } from '../app/storage'
 import {
@@ -1513,9 +1514,12 @@ describe('interactions', () => {
   it('never lets an older sign-in answer undo a newer frame', () => {
     const store = seeded()
     store.applyFrame(frame('signin', { flow_id: 'f1', state: 'done', provider_name: 'GitHub Copilot' }))
-    store.applySignIn({ flow_id: 'f1', state: 'waiting', user_code: 'AB-CD' })
+    // Both answers were captured after the frame, so the generation fits;
+    // the flow itself is what stops the first, which is already done.
+    const current = store.get().signInGeneration
+    store.applySignIn({ flow_id: 'f1', state: 'waiting', user_code: 'AB-CD' }, current)
     expect(store.get().signIn?.state).toBe('done')
-    store.applySignIn({ flow_id: 'f2', state: 'waiting', user_code: 'EF-GH' })
+    store.applySignIn({ flow_id: 'f2', state: 'waiting', user_code: 'EF-GH' }, current)
     expect(store.get().signIn?.flow_id).toBe('f2')
   })
 
@@ -1553,6 +1557,20 @@ describe('interactions', () => {
     expect(store.takeNotices('aws_sso_result')).toEqual([{ kind: 'aws_sso_result', error: '' }])
   })
 
+  it('leaves everything alone for an AWS SSO event with neither command nor URL', () => {
+    const store = seeded()
+    const before = store.get()
+    const event = frame('agent_event', { type: 'created', payload: { type: 'aws_sso_auth' } }, 3)
+    expect(reduceFrame(before, event)).toBe(before)
+    let calls = 0
+    store.subscribe(() => {
+      calls += 1
+    })
+    store.applyFrame(event)
+    expect(store.get()).toBe(before)
+    expect(calls).toBe(0)
+  })
+
   it('turns a re-authentication event into a notice', () => {
     const store = seeded()
     store.applyFrame(frame('agent_event', { type: 'created', payload: { type: 're_authenticate', provider_id: 'anthropic' } }))
@@ -1567,32 +1585,23 @@ describe('interactions', () => {
   })
 
   // A secret goes out in a request body and comes back nowhere, so the
-  // shapes the store keeps describe the prompt and the flow alone.
+  // shapes the store keeps describe the prompt and the flow alone. The
+  // frames come from the golden file, the gateway's own bodies.
   it('stores no secret from a secure prompt or a sign-in frame', () => {
     const store = createAppStore(memoryStorage())
-    store.applyFrame(
-      parseFrame(
-        JSON.stringify({
-          seq: 1,
-          type: 'secure_prompt',
-          payload: {
-            prompts: [{ source: 'pinentry', id: 'g1', kind: 'passphrase', title: 'GPG passphrase', message: 'Unlock', details: [], retry: '' }],
-          },
-        }),
-      ),
-    )
-    store.applyFrame(
-      parseFrame(
-        JSON.stringify({
-          seq: 2,
-          type: 'signin',
-          payload: { flow_id: 'f1', state: 'waiting', kind: 'device', user_code: 'AB-CD', verification_url: 'https://example.test' },
-        }),
-      ),
-    )
+    store.applyFrame(parseFrame(JSON.stringify(golden.secure_prompt)))
+    store.applyFrame(parseFrame(JSON.stringify(golden.signin)))
     const state = store.get()
     expect(Object.keys(state.securePrompts[0]).sort()).toEqual(['details', 'id', 'kind', 'message', 'retry', 'source', 'title'])
-    expect(Object.keys(state.signIn ?? {}).sort()).toEqual(['flow_id', 'kind', 'state', 'user_code', 'verification_url'])
+    expect(Object.keys(state.signIn ?? {}).sort()).toEqual([
+      'flow_id',
+      'kind',
+      'provider',
+      'provider_name',
+      'state',
+      'user_code',
+      'verification_url',
+    ])
     for (const key of ['secret', 'passphrase', 'pin', 'api_key', 'code', 'token', 'password']) {
       expect(state.securePrompts[0]).not.toHaveProperty(key)
       expect(state.signIn).not.toHaveProperty(key)

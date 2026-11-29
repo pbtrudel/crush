@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import golden from '../../../internal/web/testdata/frames.golden.json'
 import { parsePart } from '../chat/parts'
@@ -139,13 +139,21 @@ describe('interaction schemas', () => {
     expect(batch.questions[0]).toMatchObject({ type: 'free_text', choices: [] })
   })
 
-  it('drops one unreadable request instead of the whole bootstrap', () => {
-    const golden = structuredClone(frames.bootstrap) as { payload: Record<string, unknown> }
-    golden.payload.permissions = [{ id: 'p1', session_id: 's1', tool_name: 'bash' }, { nope: true }]
-    golden.payload.secure_prompts = [{ source: 'ssh', id: 'x', kind: 'password', title: 'SSH', message: 'pw' }]
-    const parsed = bootstrapSchema.parse(golden.payload)
-    expect(parsed.permissions.map((entry) => entry.id)).toEqual(['p1'])
-    expect(parsed.questions).toEqual([])
-    expect(parsed.secure_prompts[0]).toMatchObject({ details: [], retry: '' })
+  it('drops one unreadable request instead of the whole bootstrap, and says so without its content', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const golden = structuredClone(frames.bootstrap) as { payload: Record<string, unknown> }
+      golden.payload.permissions = [{ id: 'p1', session_id: 's1', tool_name: 'bash' }, { nope: true }]
+      golden.payload.secure_prompts = [{ source: 'ssh', id: 'x', kind: 'password', title: 'SSH', message: 'pw' }]
+      const parsed = bootstrapSchema.parse(golden.payload)
+      expect(parsed.permissions.map((entry) => entry.id)).toEqual(['p1'])
+      expect(parsed.questions).toEqual([])
+      expect(parsed.secure_prompts[0]).toMatchObject({ details: [], retry: '' })
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn).toHaveBeenCalledWith('web: dropping a row the client cannot read')
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('nope')
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

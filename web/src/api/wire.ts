@@ -93,7 +93,8 @@ export type SignInState = z.infer<typeof signInStateSchema>
 
 // rowsOf reads a list row by row: one unreadable entry must not cost the
 // tab every entry beside it, so a row that fails is dropped instead of
-// failing the whole bootstrap or frame.
+// failing the whole bootstrap or frame. Neither the row nor the parse error
+// is logged, because both can carry the session's content.
 export function rowsOf<T extends ZodTypeAny>(schema: T) {
   return z.array(z.unknown()).transform((rows) => {
     const out: z.output<T>[] = []
@@ -101,6 +102,8 @@ export function rowsOf<T extends ZodTypeAny>(schema: T) {
       const parsed = schema.safeParse(row)
       if (parsed.success) {
         out.push(parsed.data)
+      } else {
+        console.warn('web: dropping a row the client cannot read')
       }
     }
     return out

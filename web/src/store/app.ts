@@ -290,10 +290,10 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
     // applySignIn writes a sign-in route's answer. generation is the
     // signInGeneration the caller read when its request began: a frame
     // that landed since then is newer, whoever it names, so the answer is
-    // dropped (Ruling M9). Without one, only a frame for the same flow
-    // that already moved past waiting wins, because a fast flow can beat
-    // its own start answer to the tab.
-    applySignIn: (signIn: SignInState, generation: number = store.get().signInGeneration) =>
+    // dropped (Ruling M9). A frame for the same flow that already moved
+    // past waiting also wins, because a fast flow can beat its own start
+    // answer to the tab.
+    applySignIn: (signIn: SignInState, generation: number) =>
       store.set((state) => {
         if (generation !== state.signInGeneration) {
           return {}
@@ -413,7 +413,7 @@ export interface AppStore {
   resolvePermission(id: string): void
   resolveQuestion(batchId: string): void
   resolveSecurePrompt(source: string, id: string): void
-  applySignIn(signIn: SignInState, generation?: number): void
+  applySignIn(signIn: SignInState, generation: number): void
   beginOlderPage(sessionID: string): OlderPageTicket | null
   applyOlderPage(ticket: OlderPageTicket, page: MessagesPage): void
   failOlderPage(ticket: OlderPageTicket, error: string): void
@@ -742,7 +742,10 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
     case 'agent_event': {
       const event = (frame.payload as { payload: AgentEvent }).payload
       if (event.type === 'aws_sso_auth') {
-        return { ...state, awsSso: followAwsSso(state.awsSso, event) }
+        // An event with neither a command nor a URL is not news: the same
+        // state goes back, so nothing redraws and no listener fires.
+        const awsSso = followAwsSso(state.awsSso, event)
+        return awsSso === state.awsSso ? state : { ...state, awsSso }
       }
       if (event.type === 'aws_sso_auth_result') {
         return {
