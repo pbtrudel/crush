@@ -47,6 +47,8 @@ its header comment and lists what changed:
   (`packages/client/ui-sidebar-documentpreview/src/client/code/CodeBody.module.css`).
 - `web/src/right/preview/ImagePreview.module.css`
   (`packages/client/ui-sidebar-documentpreview/src/client/image/ImageBody.module.css`).
+- `web/src/right/preview/pan.ts`
+  (`packages/client/ui-sidebar-documentpreview/src/client/image/pan.ts`).
 
 MIT License
 

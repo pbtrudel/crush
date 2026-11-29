@@ -5,12 +5,95 @@
  * scroller's width with 12px around the image, the image centred by auto
  * margins, shrunk to the pane at its aspect ratio when wider and kept at
  * its own size when smaller, the md radius, and the status line.
- * Changed: the scrollport is this sheet's own focusable region; the
- * status ink is a local property pinned by theme/rightColors.test.ts; the
- * loading and pan hooks are dropped (Task 11 adds panning). */
-.scrollport {
+ * Changed: the scrollport is this sheet's own focusable region; the inks
+ * are local properties pinned by theme/rightColors.test.ts; the toolbar
+ * with the Actual size toggle and the zoom controls is added, with the
+ * image's scale riding the --image-zoom property the component sets; the
+ * grab and grabbing cursors mark a pannable image. */
+.view {
   --image-surface: var(--dsw-alias-bg-base);
   --image-status-fg: var(--dsw-alias-label-secondary);
+  --image-toggle-fg: var(--dsw-alias-label-primary);
+  --image-toggle-on-bg: var(--dsw-alias-markdown-tag);
+  --image-toggle-on-border: var(--dsw-alias-state-business-primary);
+  --image-focus-ring: var(--dsw-alias-state-business-primary);
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--image-surface);
+}
+
+.toolbar {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 10px 0;
+}
+
+.toggle {
+  flex: none;
+  padding: 2px 8px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--image-toggle-fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* The pressed fill alone reads at 1.1:1 on the surface, so the boundary
+ * takes the business ink: the state is legible without the fill's colour
+ * carrying it (WCAG 1.4.11). */
+.toggle[aria-pressed='true'] {
+  border-color: var(--image-toggle-on-border);
+  background: var(--image-toggle-on-bg);
+}
+
+.zoomControls {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  align-items: center;
+  margin-left: auto;
+}
+
+.step {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--image-toggle-fg);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.zoomValue {
+  flex: none;
+  min-width: 36px;
+  color: var(--image-toggle-fg);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.toggle:focus-visible,
+.step:focus-visible {
+  outline: 2px solid var(--image-focus-ring);
+  outline-offset: -2px;
+}
+
+.scrollport {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
@@ -18,7 +101,7 @@
 }
 
 .scrollport:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline: 2px solid var(--image-focus-ring);
   outline-offset: -2px;
 }
 
@@ -40,6 +123,30 @@
   margin: auto;
   border-radius: var(--dsw-radius-md);
   user-select: none;
+}
+
+/* The scale change is a motion of its own: it only happens for a person
+ * who has not asked the system to reduce motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .image {
+    transition: width 120ms ease-out;
+  }
+}
+
+/* At its own size the image keeps its intrinsic width, scaled by the zoom
+ * the component sets, and the scrollport scrolls; the pan marks whether a
+ * drag moves it. */
+.image[data-fit='false'] {
+  width: var(--image-zoom-width, auto);
+  max-width: none;
+}
+
+.image[data-pan='available'] {
+  cursor: grab;
+}
+
+.image[data-pan='active'] {
+  cursor: grabbing;
 }
 
 .status {

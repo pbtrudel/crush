@@ -8,7 +8,7 @@ import imageCss from '../right/preview/ImagePreview.module.css?raw'
 import previewCss from '../right/preview/Preview.module.css?raw'
 import columnCss from '../right/RightColumn.module.css?raw'
 import toggleCss from '../right/RightToggle.module.css?raw'
-import { rgbOf } from './contrast'
+import { contrast, rgbOf } from './contrast'
 import { below, darkSheet, lightSheet, themes } from './sheetContrast'
 
 // rule reads one property of one rule, so a test can pin which token a
@@ -101,7 +101,51 @@ pinned('the preview', previewCss, [
   ['preview-toggle-fg', 'preview-toggle-on-bg'],
 ])
 
-pinned('the image preview', imageCss, [['image-status-fg', 'image-surface']])
+pinned('the image preview', imageCss, [
+  ['image-status-fg', 'image-surface'],
+  ['image-toggle-fg', 'image-surface'],
+  ['image-toggle-fg', 'image-toggle-on-bg'],
+])
+
+// P4 non-text: the pressed fill is a whisper on the surface, so the toggle's
+// boundary carries the state and the focus ring marks every control. Both
+// are 3:1 on the surface (WCAG 1.4.11).
+describe('the image controls', () => {
+  it('spends the business ink on the pressed boundary and the focus ring', () => {
+    expect(rule(imageCss, ".toggle[aria-pressed='true']", 'border-color')).toBe('var(--image-toggle-on-border)')
+    expect(rule(imageCss, '.toggle:focus-visible', 'outline')).toBe('2px solid var(--image-focus-ring)')
+    expect(rule(imageCss, '.step:focus-visible', 'outline')).toBe('2px solid var(--image-focus-ring)')
+  })
+
+  it('keeps the pressed boundary and the focus ring at 3:1 in both themes', () => {
+    const { lightLocal, darkLocal } = themes(imageCss)
+    for (const [theme, sheet, local] of [
+      ['light', lightSheet, lightLocal],
+      ['dark', darkSheet, darkLocal],
+    ] as const) {
+      const surface = rgbOf(local.get('image-surface') ?? '', sheet)
+      for (const ink of ['image-toggle-on-border', 'image-focus-ring']) {
+        expect(contrast(rgbOf(local.get(ink) ?? '', sheet), surface), `${theme} ${ink}`).toBeGreaterThanOrEqual(3)
+      }
+    }
+  })
+
+  // The scale rides custom properties the component sets on the element, so
+  // the sheet consumes it and no style attribute comes from the render.
+  it('scales the image through the property the component sets', () => {
+    expect(rule(imageCss, '.image', 'max-width')).toBe('100%')
+    expect(rule(imageCss, ".image[data-fit='false']", 'max-width')).toBe('none')
+    expect(rule(imageCss, ".image[data-fit='false']", 'width')).toBe('var(--image-zoom-width, auto)')
+    expect(rule(imageCss, '.scrollport', 'overflow'), 'the scaled image scrolls the region').toBe('auto')
+  })
+
+  // The scale change is the view's only motion, and it is declared for a
+  // person who has not asked the system for less.
+  it('moves the scale only when motion is welcome', () => {
+    expect(rule(imageCss, '.image', 'transition')).toBe('width 120ms ease-out')
+    expect(imageCss).toContain('@media (prefers-reduced-motion: no-preference)')
+  })
+})
 
 // The preview hands each view one scroll region that takes the focus: axe's
 // scrollable-region-focusable, and CodeBlock's own pre stops scrolling
