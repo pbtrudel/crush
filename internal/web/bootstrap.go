@@ -9,6 +9,7 @@ import (
 
 	"github.com/charmbracelet/crush/internal/agentrun"
 	"github.com/charmbracelet/crush/internal/agentteam"
+	"github.com/charmbracelet/crush/internal/permission"
 	"github.com/charmbracelet/crush/internal/proto"
 	"github.com/charmbracelet/crush/internal/pubsub"
 	"github.com/charmbracelet/crush/internal/question"
@@ -110,7 +111,19 @@ func (g *Gateway) buildBootstrap(ctx context.Context) Bootstrap {
 			Error:     errText(info.Error),
 		}
 	}
-	b.Permissions = entities(g.pending.permissions())
+	// Each request carries the top-level session it waits in, the same
+	// field the live frame carries.
+	for _, req := range g.pending.permissions() {
+		raw := innerPayload(pubsub.Event[permission.PermissionRequest]{Type: pubsub.CreatedEvent, Payload: req})
+		if raw == nil {
+			continue
+		}
+		root, _ := g.pending.root(req.SessionID)
+		if withRoot, ok := withRootField(raw, root); ok {
+			raw = withRoot
+		}
+		b.Permissions = append(b.Permissions, raw)
+	}
 	b.Questions = []json.RawMessage{}
 	if prompts := g.pending.securePrompts(); len(prompts) > 0 {
 		b.SecurePrompts = prompts
@@ -118,7 +131,15 @@ func (g *Gateway) buildBootstrap(ctx context.Context) Bootstrap {
 	b.SignIn = g.signInState()
 	b.AWSSSO = g.pending.awsSSO()
 	for _, q := range g.pending.questions() {
-		b.Questions = append(b.Questions, innerPayload(pubsub.Event[question.Request]{Type: pubsub.CreatedEvent, Payload: q}))
+		raw := innerPayload(pubsub.Event[question.Request]{Type: pubsub.CreatedEvent, Payload: q})
+		if raw == nil {
+			continue
+		}
+		root, _ := g.pending.root(q.SessionID)
+		if withRoot, ok := withRootField(raw, root); ok {
+			raw = withRoot
+		}
+		b.Questions = append(b.Questions, raw)
 	}
 	return b
 }

@@ -71,13 +71,48 @@ type pending struct {
 	qorder []string
 	secure []SecurePrompt
 	sso    *AWSSSO
+	// roots maps a session that asked for a permission or a question to
+	// the top-level session it runs under, as the gateway resolved it. A
+	// top-level session maps to itself.
+	roots map[string]string
 }
 
 func newPending() *pending {
 	return &pending{
 		perms: make(map[string]permission.PermissionRequest),
 		qs:    make(map[string]question.Request),
+		roots: make(map[string]string),
 	}
+}
+
+// setRoot records the top-level session sessionID runs under.
+func (p *pending) setRoot(sessionID, root string) {
+	if sessionID == "" || root == "" {
+		return
+	}
+	p.mu.Lock()
+	p.roots[sessionID] = root
+	p.mu.Unlock()
+}
+
+// root answers the top-level session sessionID runs under and whether the
+// gateway resolved it. An unresolved session answers itself.
+func (p *pending) root(sessionID string) (string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	root, ok := p.roots[sessionID]
+	if !ok {
+		return sessionID, false
+	}
+	return root, true
+}
+
+// rootLocked is root for a caller that holds the lock.
+func (p *pending) rootLocked(sessionID string) string {
+	if root, ok := p.roots[sessionID]; ok {
+		return root
+	}
+	return sessionID
 }
 
 func (p *pending) observe(ev any) bool {
@@ -310,18 +345,18 @@ func (p *pending) forgetSecure(source, id string) bool {
 	return p.removeSecureLocked(source, id)
 }
 
-// interacts reports whether a permission or a question for sessionID still
-// waits for an answer.
+// interacts reports whether a permission or a question for sessionID, or
+// for a subagent running under it, still waits for an answer.
 func (p *pending) interacts(sessionID string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, req := range p.perms {
-		if req.SessionID == sessionID {
+		if req.SessionID == sessionID || p.rootLocked(req.SessionID) == sessionID {
 			return true
 		}
 	}
 	for _, batch := range p.qs {
-		if batch.SessionID == sessionID {
+		if batch.SessionID == sessionID || p.rootLocked(batch.SessionID) == sessionID {
 			return true
 		}
 	}
