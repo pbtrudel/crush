@@ -3,6 +3,8 @@ package web
 import (
 	"cmp"
 	"context"
+	"errors"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -95,15 +97,19 @@ func (g *Gateway) handleWorkspaceSearch(w http.ResponseWriter, r *http.Request) 
 // opened through, the ignore rules the agent's glob uses, and what the
 // walk has matched so far.
 type searchWalk struct {
-	ctx       context.Context
-	dir       *os.Root
-	walker    *fsext.FastGlobWalker
-	root      string
-	needle    string
-	byPath    bool
-	limit     int
+	ctx    context.Context
+	dir    *os.Root
+	walker *fsext.FastGlobWalker
+	root   string
+	needle string
+	byPath bool
+	limit  int
+	// visits bounds the entries the walk enters; seen counts them and
+	// held counts the entries of ancestor directories still waiting in
+	// memory, so a deep chain cannot buffer more than the cap.
 	visits    int
 	seen      int
+	held      int
 	matches   []workspaceMatch
 	truncated bool
 }
@@ -136,30 +142,75 @@ func searchWorkspace(ctx context.Context, root, query string, limit, visits int)
 	}
 	defer dir.Close()
 	w.dir = dir
-	w.walk(".")
+	w.walk(".", nil)
 	return w.matches, w.truncated
 }
 
 // walk searches one directory of the working directory and, as it meets
 // them, the directories it holds, so the matches come out in walk order.
-func (s *searchWalk) walk(rel string) {
+// d is the entry the parent's listing saw, and nil for the root itself.
+func (s *searchWalk) walk(rel string, d fs.DirEntry) {
 	if s.ctx.Err() != nil {
 		s.truncated = true
 		return
 	}
-	f, err := s.dir.Open(rel)
-	if err != nil {
-		// A directory that will not open, or one swapped for a link that
-		// leads out after the resolve, is left alone: the rest of the
-		// walk goes on.
+	f, ok := s.openDir(rel, d)
+	if !ok {
 		return
 	}
-	defer f.Close()
-	for _, d := range s.list(f) {
-		if !s.enter(rel, d) {
+	dirents := s.list(f)
+	// The handle has given what it has: close it before descending, so a
+	// deep chain holds no descriptor per level.
+	f.Close()
+	for i, child := range dirents {
+		held := s.held
+		s.held += len(dirents) - i - 1
+		ok := s.enter(rel, child)
+		s.held = held
+		if !ok {
 			return
 		}
 	}
+}
+
+// openDir opens one directory of the walk through the root without
+// blocking, and checks it is still the directory the listing saw. A FIFO
+// where a directory was expected answers at once instead of waiting for a
+// writer, and a name swapped for a link after the listing, even a link
+// that stays inside the root, is refused rather than followed.
+func (s *searchWalk) openDir(rel string, d fs.DirEntry) (*os.File, bool) {
+	f, err := s.dir.OpenFile(rel, os.O_RDONLY|mentionOpenFlag, 0)
+	if err != nil {
+		// Gone, unreadable, or a link that leads out after the resolve:
+		// the rest of the walk goes on.
+		return nil, false
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, false
+	}
+	if !info.IsDir() {
+		// A directory swapped for a FIFO or a file: nothing to walk.
+		f.Close()
+		return nil, false
+	}
+	if d != nil {
+		listed, err := d.Info()
+		if err != nil || !os.SameFile(info, listed) {
+			// The name is something else than the listing saw: a link
+			// swapped in is never followed.
+			f.Close()
+			return nil, false
+		}
+	}
+	return f, true
+}
+
+// dirReader is what list needs of a directory: the open handle, or a
+// fake in a test.
+type dirReader interface {
+	ReadDir(int) ([]fs.DirEntry, error)
 }
 
 // list reads one directory's entries in batches of searchBatch, checking
@@ -167,17 +218,18 @@ func (s *searchWalk) walk(rel string) {
 // name order. It reads no more than the budget and one batch over, so a
 // directory of a million entries costs a bounded read; entries it leaves
 // unread make the answer truncated.
-func (s *searchWalk) list(f *os.File) []fs.DirEntry {
+func (s *searchWalk) list(f dirReader) []fs.DirEntry {
 	var dirents []fs.DirEntry
 	for {
 		if s.ctx.Err() != nil {
 			s.truncated = true
 			return nil
 		}
-		budget := s.visits - s.seen
+		budget := s.visits - s.seen - s.held
 		if budget <= 0 {
 			// No visit is left: one more entry means the answer was cut.
-			if more, _ := f.ReadDir(1); len(more) > 0 {
+			more, err := f.ReadDir(1)
+			if len(more) > 0 || (err != nil && !errors.Is(err, io.EOF)) {
 				s.truncated = true
 			}
 			break
@@ -191,7 +243,11 @@ func (s *searchWalk) list(f *os.File) []fs.DirEntry {
 			break
 		}
 		if err != nil {
-			// The listing is drained; err is io.EOF.
+			// The listing is drained when err is io.EOF; any other error
+			// leaves entries unread, so the answer is cut.
+			if !errors.Is(err, io.EOF) {
+				s.truncated = true
+			}
 			break
 		}
 	}
@@ -243,6 +299,6 @@ func (s *searchWalk) enter(parent string, d fs.DirEntry) bool {
 		// classified by its target, and nothing behind it is searched.
 		return true
 	}
-	s.walk(rel)
+	s.walk(rel, d)
 	return !s.truncated
 }

@@ -3,7 +3,9 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,8 +13,78 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/crush/internal/fsext"
 	"github.com/stretchr/testify/require"
 )
+
+// newTestSearchWalk builds a walk of root the way searchWorkspace does,
+// so a test can hand it the directory entry a listing saw.
+func newTestSearchWalk(t *testing.T, root string) *searchWalk {
+	t.Helper()
+	dir, err := os.OpenRoot(root)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = dir.Close() })
+	return &searchWalk{
+		ctx:     t.Context(),
+		dir:     dir,
+		walker:  fsext.NewFastGlobWalker(root),
+		root:    root,
+		needle:  "parser",
+		limit:   10,
+		visits:  100,
+		matches: []workspaceMatch{},
+	}
+}
+
+// dirEntryNamed returns the entry a listing of dir gives name, so a test
+// can hold what a walk would see before the name changes under it.
+func dirEntryNamed(t *testing.T, dir, name string) fs.DirEntry {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	for _, entry := range entries {
+		if entry.Name() == name {
+			return entry
+		}
+	}
+	t.Fatalf("no entry %q in %s", name, dir)
+	return nil
+}
+
+// errNoInfo is what a fake entry answers when something stats it.
+var errNoInfo = errors.New("no info")
+
+// endlessDir answers every read with fresh entries, the way a directory
+// that never ends would.
+type endlessDir struct {
+	name string
+	// read counts the entries handed out.
+	read int
+}
+
+func (e *endlessDir) ReadDir(n int) ([]fs.DirEntry, error) {
+	out := make([]fs.DirEntry, n)
+	for i := range out {
+		out[i] = endlessEntry{name: fmt.Sprintf("%s-%d", e.name, e.read+i)}
+	}
+	e.read += n
+	return out, nil
+}
+
+// endlessEntry is one entry of an endlessDir; nothing stats it.
+type endlessEntry struct{ name string }
+
+func (e endlessEntry) Name() string               { return e.name }
+func (e endlessEntry) IsDir() bool                { return false }
+func (e endlessEntry) Type() fs.FileMode          { return 0 }
+func (e endlessEntry) Info() (fs.FileInfo, error) { return nil, errNoInfo }
+
+// failingDir answers one batch and then fails.
+type failingDir struct{}
+
+func (failingDir) ReadDir(int) ([]fs.DirEntry, error) {
+	return []fs.DirEntry{endlessEntry{name: "a"}, endlessEntry{name: "b"}}, errors.New("read failed")
+}
 
 // searchRoute asks the search route and decodes a 200 answer.
 func searchRoute(t *testing.T, g *Gateway, c *http.Client, q string) (int, workspaceSearch, string) {
@@ -148,6 +220,48 @@ func TestWorkspaceSearchDoesNotDescendIntoLinks(t *testing.T) {
 	require.Equal(t, []workspaceMatch{
 		{Path: "real/parser.go", Type: entryFile},
 	}, out.Matches, "the link's target is searched once, under its own name")
+}
+
+// TestSearchWalkRefusesADirectorySwappedForALink pins the same-file
+// check: a directory the listing saw that is a link by the time the walk
+// opens it is refused, even when the link stays inside the root.
+func TestSearchWalkRefusesADirectorySwappedForALink(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "sub", "parser.go"), "package parser\n")
+	writeFile(t, filepath.Join(root, "other", "parser.go"), "package parser\n")
+	sub := dirEntryNamed(t, root, "sub")
+	require.True(t, sub.IsDir())
+	require.NoError(t, os.RemoveAll(filepath.Join(root, "sub")))
+	require.NoError(t, os.Symlink("other", filepath.Join(root, "sub")))
+
+	w := newTestSearchWalk(t, root)
+	w.walk("sub", sub)
+	require.Empty(t, w.matches, "nothing behind the swapped name is searched")
+	require.False(t, w.truncated)
+}
+
+// TestSearchWalkListStopsAtTheBatchBound pins the read bound: an endless
+// directory is read no more than its visit budget and one batch, and the
+// answer says it was cut.
+func TestSearchWalkListStopsAtTheBatchBound(t *testing.T) {
+	t.Parallel()
+	f := &endlessDir{name: "f"}
+	w := &searchWalk{ctx: t.Context(), visits: 10, matches: []workspaceMatch{}}
+	dirents := w.list(f)
+	require.True(t, w.truncated)
+	require.NotEmpty(t, dirents)
+	require.LessOrEqual(t, f.read, w.visits+searchBatch)
+}
+
+// TestSearchWalkListTruncatesOnAReadError pins that a read that fails is
+// not read as a directory that simply ended.
+func TestSearchWalkListTruncatesOnAReadError(t *testing.T) {
+	t.Parallel()
+	w := &searchWalk{ctx: t.Context(), visits: 100, matches: []workspaceMatch{}}
+	dirents := w.list(failingDir{})
+	require.Len(t, dirents, 2)
+	require.True(t, w.truncated)
 }
 
 // TestWorkspaceSearchReleasesItsSlot pins that a search gives its slot
