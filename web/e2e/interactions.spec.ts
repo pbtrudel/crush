@@ -275,6 +275,77 @@ test.describe('approval card', () => {
   })
 })
 
+// A hand-back that names an element the composer's concealment hides leaves
+// the keyboard on the page itself: Chrome moves the focus to the body when
+// the element it was on is removed, and a display:none element cannot take
+// it back. Every one of these lands on the card that stands (Ruling M27).
+test.describe('focus hand-backs', () => {
+  // The model picker sits in the composer the waiting card conceals, so the
+  // sign-in open from it has a hidden opener by the time it closes.
+  test('lands the focus on the waiting card when the sign-in closes over it', async ({ page, launchInteractions }) => {
+    const app = await launchInteractions({ laterOnFile: true })
+    await page.goto(app.launchUrl)
+    await openSession(page, 'Approve later')
+    await openSignIn(page)
+    const signIn = page.getByRole('dialog', { name: 'Sign in to a provider' })
+    await expect(signIn).toBeVisible()
+
+    // The request lands while the dialog stands, so the composer holding
+    // the dialog's opener is concealed under the card.
+    const pending = app.pendingFile
+    expect(pending, 'the fake got no permission file').not.toBeNull()
+    writeFileSync(pending ?? '', 'open')
+    const card = page.getByRole('region', { name: 'Allow Bash to execute?' })
+    await expect(card).toBeVisible()
+    await expect(composer(page)).toBeHidden()
+
+    await pastReflex(page)
+    await page.keyboard.press('Escape')
+    await expect(signIn).toHaveCount(0)
+    await expect(card).toBeFocused()
+
+    // Escape still reaches the card, and the composer comes back with the
+    // focus once the card goes.
+    await pastReflex(page)
+    await page.keyboard.press('Escape')
+    await expect(card).toBeHidden()
+    await expect(editor(page)).toBeFocused()
+  })
+
+  // The live card's Stop can be pressed while a waiting card conceals the
+  // composer: the card under the focus goes, and the card that stands takes
+  // the keyboard.
+  test('lands the focus on the waiting card when the live card goes', async ({ page, launchInteractions }) => {
+    const app = await launchInteractions({ laterOnFile: true })
+    await page.goto(app.launchUrl)
+    await openSession(page, 'Approve later')
+    await editor(page).click()
+    await page.keyboard.type('!slow loop')
+    await page.keyboard.press('Enter')
+    const live = page.getByRole('region', { name: 'Shell command' })
+    await expect(live).toContainText('tick')
+
+    const pending = app.pendingFile
+    expect(pending, 'the fake got no permission file').not.toBeNull()
+    writeFileSync(pending ?? '', 'open')
+    const card = page.getByRole('region', { name: 'Allow Bash to execute?' })
+    await expect(card).toBeVisible()
+    await expect(composer(page)).toBeHidden()
+
+    await pastReflex(page)
+    await live.getByRole('button', { name: 'Stop the command' }).focus()
+    await page.keyboard.press('Enter')
+    await expect(live).toHaveCount(0)
+    await expect(card).toBeFocused()
+
+    // Enter still reaches the card once the composer is back.
+    await pastReflex(page)
+    await page.keyboard.press('Enter')
+    await expect(card).toBeHidden()
+    await expect(editor(page)).toBeFocused()
+  })
+})
+
 test.describe('question card', () => {
   test('answers a batch through Review and Submit', async ({ page, launchInteractions }) => {
     const app = await launchInteractions()

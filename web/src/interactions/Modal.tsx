@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 
 import { isComposingKey } from '../composer/editor/keymap'
-import { editor, topDialog } from './focus'
+import { land, topDialog } from './focus'
 import styles from './Modal.module.css'
 
 export interface ModalProps {
@@ -19,7 +19,7 @@ const focusable =
 // on the way into the dialog would land there, so the dialog takes the
 // focus itself instead of the field it just put under it (Ruling M4). A
 // dialog that opens over a text entry asks writesText the same question.
-export const textEntry = 'input, textarea, [contenteditable="true"]'
+const textEntry = 'input, textarea, [contenteditable="true"]'
 
 // writesText reports a focus that would take a key typed on the way in.
 export function writesText(node: Element | null): boolean {
@@ -81,19 +81,15 @@ export default function Modal({ labelledBy, describedBy, busy = false, onEscape,
         if (active instanceof Element && active.closest('[role="dialog"][aria-modal="true"]') !== null) {
           return
         }
-        const next = back !== null && back.isConnected ? back : editor()
-        if (next === null) {
-          return
-        }
-        // A dialog that stands and does not hold the target is the one the
+        const opener = back !== null && back.isConnected ? back : null
+        // A dialog that stands and does not hold the opener is the one the
         // keyboard belongs to: an opener outside it (a toast action, say)
         // must not take the focus back while it is live (Task 13 carry).
         const top = topDialog()
-        if (top !== null && !top.contains(next)) {
-          top.focus()
-          return
-        }
-        next.focus()
+        const preferred = top !== null && (opener === null || !top.contains(opener)) ? top : opener
+        // The opener can be hidden under a card that conceals the composer,
+        // so land falls through to whatever can take the focus (Ruling M27).
+        land(preferred)
       })
     }
   }, [])

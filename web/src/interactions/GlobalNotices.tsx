@@ -1,10 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import type { AwsSso } from '../api/wire'
 import { useToasts } from '../app/toasts'
 import { touchPrompt, type AppState, type AppStore } from '../store/app'
 import { useStore, type Store } from '../store/store'
-import { handBack } from './focus'
+import { land, useFocusLeave } from './focus'
 import styles from './GlobalNotices.module.css'
 import { hostOf, webHref } from './signin/links'
 
@@ -19,15 +19,13 @@ function AwsCard({ aws, onHide }: { aws: AwsSso; onHide(): void }) {
   const card = useRef<HTMLElement>(null)
   // The cleanup runs while the node is still in the DOM, so the focus it
   // is about to lose can be read there: a result, a Hide or a superseding
-  // refresh must not leave it on the body.
-  useLayoutEffect(
-    () => () => {
-      if (card.current !== null && card.current.contains(document.activeElement)) {
-        handBack()
-      }
-    },
-    [],
-  )
+  // refresh must not leave it on the body. It goes to whatever can take it
+  // (Ruling M27).
+  useFocusLeave(card, (held) => {
+    if (held) {
+      land(null)
+    }
+  })
   const titleId = useId()
   const href = webHref(aws.url)
   return (

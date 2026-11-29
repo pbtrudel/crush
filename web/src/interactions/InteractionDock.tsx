@@ -6,6 +6,7 @@ import composerStyles from '../composer/Composer.module.css'
 import { ownerSession, permissionCount, permissionFor, questionFor, type AppState, type AppStore } from '../store/app'
 import { useStore, type Store } from '../store/store'
 import { ApprovalCard } from './ApprovalCard'
+import { useFocusLeave } from './focus'
 import styles from './InteractionDock.module.css'
 import { QuestionCard } from './QuestionCard'
 import { progressFor, type QuestionProgress } from './questions'
@@ -52,14 +53,7 @@ function FocusLifetime({
   onLeave(held: boolean): void
   children: ReactNode
 }) {
-  const report = useRef(onLeave)
-  report.current = onLeave
-  useLayoutEffect(
-    () => () => {
-      report.current(node.current !== null && node.current.contains(document.activeElement))
-    },
-    [node],
-  )
+  useFocusLeave(node, onLeave)
   return <>{children}</>
 }
 

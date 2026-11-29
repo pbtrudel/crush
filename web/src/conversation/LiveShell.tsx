@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { errorText, useToasts } from '../app/toasts'
 import { isUnknownRun, type ComposerApi } from '../composer/api'
+import { land, useFocusLeave } from '../interactions/focus'
 import { shellRunFor, type AppState, type AppStore, type ShellRun } from '../store/app'
 import { useStore, type Store } from '../store/store'
 import Terminal from '../tools/Terminal'
@@ -13,6 +14,8 @@ export interface LiveShellProps {
   api: Pick<ComposerApi, 'cancelShell'>
   // onClosed hands the focus back to the editor when the card goes while it
   // held the focus (Ruling M6): the container focuses its editor with it.
+  // It follows land, which has already moved the focus off the card, so the
+  // editor it reaches is the one on screen (Ruling M27).
   onClosed?(): void
 }
 
@@ -50,23 +53,20 @@ function ShellCard({ run, api, onClosed }: ShellCardProps) {
   // person can try again, and the toast says why.
   const sent = useRef(false)
   const [stopping, setStopping] = useState(false)
-  // The hand-back reads the callback through a ref, so a parent re-render
-  // with a fresh closure does not rerun the effect that owns it.
-  const report = useRef(onClosed)
-  report.current = onClosed
   // The card goes when the run ends, which can be under the focus (the Stop
   // was just pressed). A removed node drops the focus to the body in Chrome
   // without firing a blur, so containment is read here, while the node
-  // still stands (Ruling M6). StrictMode's throw-away mount finds the focus
-  // elsewhere and reports nothing.
-  useLayoutEffect(
-    () => () => {
-      if (card.current !== null && card.current.contains(document.activeElement)) {
-        report.current?.()
-      }
-    },
-    [],
-  )
+  // still stands (Ruling M6). The focus it hands on goes to whatever can
+  // take it: a waiting card that conceals the composer, else the editor
+  // (Ruling M27). StrictMode's throw-away mount finds the focus elsewhere
+  // and reports nothing.
+  useFocusLeave(card, (held) => {
+    if (!held) {
+      return
+    }
+    land(null)
+    onClosed?.()
+  })
   const stop = () => {
     if (sent.current) {
       return
