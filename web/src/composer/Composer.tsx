@@ -20,7 +20,7 @@ import type { SessionStatus } from '../api/wire'
 import { useToasts } from '../app/toasts'
 import Attachments from './Attachments'
 import { addFiles, namesOnly, refusalText, type PendingFile } from './attachments'
-import { draftText, emptyDraft, isDraftEmpty, leadingCommand, remainderAfter, type Draft } from './draft'
+import { draftText, emptyDraft, isDraftEmpty, leadingCommand, remainderAfter, shellCommandOf, type Draft } from './draft'
 import { loadDraft, saveDraft } from './drafts'
 import { ContentEditable } from './editor/ContentEditable'
 import editorStyles from './editor/Editor.module.css'
@@ -103,11 +103,15 @@ export interface ComposerProps {
   concealed?: boolean
 }
 
-// canSend says whether a draft has something to send: text, or a leading
-// command chip (a lone /goal asks for the status or resumes the goal). The
-// gateway refuses a prompt with no text, so a draft of blanks or a lone
-// skill waits.
+// canSend says whether a draft has something to send: text, a leading
+// command chip (a lone /goal asks for the status or resumes the goal), or
+// a ! command with something after the !. The gateway refuses a prompt
+// with no text, so a draft of blanks or a lone skill waits.
 function canSend(draft: Draft): boolean {
+  const shell = shellCommandOf(draft)
+  if (shell !== null) {
+    return shell !== ''
+  }
   return leadingCommand(draft) !== null || (!isDraftEmpty(draft) && draftText(draft) !== '')
 }
 
@@ -474,6 +478,9 @@ export default function Composer({
   const running = status === 'running' || status === 'pending_interaction'
   const busy = sending.has(sessionId) || runPending
   const ready = agentReady && canSend(draft) && !busy
+  // A ! draft is a shell command, not a prompt: the card says so with its
+  // border, a badge, a Run button and the shell's own hint.
+  const shell = shellCommandOf(draft) !== null
   // currentSession follows the selection; the submit below captures the
   // session it sent for, so a send that finishes after a switch clears the
   // session it belongs to, not the one on screen.
@@ -692,7 +699,7 @@ export default function Composer({
         onDragEnd={endDrag}
         onDrop={onDrop}
       >
-        <div className={clsx(styles.card, dropping && styles.dropping)}>
+        <div className={clsx(styles.card, dropping && styles.dropping, shell && styles.shell)}>
           <Attachments
             files={files}
             onRemove={(id) => writeFiles(filesRef.current.filter((entry) => entry.id !== id))}
@@ -734,6 +741,7 @@ export default function Composer({
           </div>
           <div className={styles.toolbar}>
             <div className={styles.tools}>
+              {shell ? <span className={styles.shellBadge}>Shell</span> : null}
               <input
                 ref={fileInput}
                 type="file"
@@ -761,12 +769,12 @@ export default function Composer({
               disabled={!ready}
               title={agentReady ? undefined : 'Crush is starting'}
             >
-              {running ? 'Queue' : 'Send'}
+              {shell ? 'Run' : running ? 'Queue' : 'Send'}
             </button>
           </div>
         </div>
         <p id={hintId} className={styles.hint}>
-          Enter to send, Shift+Enter for a new line
+          {shell ? 'Enter runs the command in the working directory' : 'Enter to send, Shift+Enter for a new line'}
         </p>
       </form>
     </div>

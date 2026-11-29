@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import composerCss from '../composer/Composer.module.css?raw'
 import approvalCss from '../interactions/ApprovalCard.module.css?raw'
 import noticesCss from '../interactions/GlobalNotices.module.css?raw'
 import modalCss from '../interactions/Modal.module.css?raw'
@@ -289,5 +290,57 @@ describe('live shell colours', () => {
     expect(rgbOf(lightLocal.get('shell-surface') ?? '', light)).toEqual([255, 255, 255])
     expect(darkLocal.get('shell-surface')).toBe('var(--dsw-alias-bg-layer-2)')
     expect(rgbOf(darkLocal.get('shell-surface') ?? '', dark)).toEqual([44, 44, 46])
+  })
+})
+
+// Shell mode reuses the composer's Send pair and hint ink; the badge and
+// the card's border are the only inks it adds. The warn amber ramp is the
+// one the TUI's bang prompt evokes: amber-500 is 1.99:1 on its tint, so the
+// badge ink mixes halfway toward amber-900, as the approval strip does.
+describe('the shell mode of the composer', () => {
+  const { lightLocal, darkLocal } = themes(composerCss)
+  const pairs: [string, string][] = [
+    ['shell-badge-fg', 'shell-badge-bg'],
+    ['send-fg', 'send-bg'],
+    ['hint-fg', 'var(--dsw-alias-bg-base)'],
+  ]
+
+  it('keeps the badge, the Run label and the shell hint at 4.5:1 in both themes', () => {
+    expect(below(light, lightLocal, pairs)).toEqual([])
+    expect(below(dark, darkLocal, pairs)).toEqual([])
+  })
+
+  // The border is the card's edge, a non-text boundary: 3:1 against the
+  // card is the bar (WCAG 1.4.11). The warn amber-400 is 1.91:1 on the
+  // light card, so the light border mixes toward the deep end of its ramp;
+  // the dark card takes amber-400 as it is (8.21:1).
+  it('keeps the shell border at 3:1 on the card in both themes', () => {
+    for (const [sheet, local] of [
+      [light, lightLocal],
+      [dark, darkLocal],
+    ] as const) {
+      const ratio = contrast(
+        rgbOf(local.get('shell-border') ?? '', sheet),
+        rgbOf('var(--dsw-alias-bg-layer-1)', sheet),
+      )
+      expect(ratio).toBeGreaterThanOrEqual(3)
+    }
+  })
+
+  // A token change that takes either mix below its bar fails here even if
+  // it still compiles: the exact values are pinned.
+  it('pins the badge and border inks and the rules that spend them', () => {
+    expect(lightLocal.get('shell-badge-bg')).toBe('var(--dsw-alias-state-warn-tertiary)')
+    expect(lightLocal.get('shell-badge-fg')).toBe(
+      'color-mix(in srgb, var(--dsw-static-amber-500) 50%, var(--dsw-static-amber-900))',
+    )
+    expect(darkLocal.get('shell-badge-fg')).toBe('var(--dsw-static-amber-500)')
+    expect(lightLocal.get('shell-border')).toBe(
+      'color-mix(in srgb, var(--dsw-static-amber-500) 50%, var(--dsw-static-amber-900))',
+    )
+    expect(darkLocal.get('shell-border')).toBe('var(--dsw-alias-state-warn-secondary)')
+    expect(rule(composerCss, '.card.shell', 'border-color')).toBe('var(--shell-border)')
+    expect(rule(composerCss, '.shellBadge', 'background')).toBe('var(--shell-badge-bg)')
+    expect(rule(composerCss, '.shellBadge', 'color')).toBe('var(--shell-badge-fg)')
   })
 })

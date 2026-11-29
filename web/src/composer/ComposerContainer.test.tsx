@@ -11,7 +11,7 @@ import Toaster from '../app/Toaster'
 import { ToastContext, createToasts, forwardGlobalErrors } from '../app/toasts'
 import { createAppStore } from '../store/app'
 import { useStore } from '../store/store'
-import ComposerContainer from './ComposerContainer'
+import ComposerContainer, { shellBusyText, shellExtrasText } from './ComposerContainer'
 import { composerRequestMs, runTimeoutText } from './api'
 import { emptyDraft, textDraft } from './draft'
 import { extrasMarker } from './editor/extras'
@@ -297,6 +297,186 @@ describe('ComposerContainer', () => {
     pressKey(box(), 'Enter')
     await waitFor(() => expect(store.get().selectedSessionId).toBe('s9'))
     await waitFor(() => expect(loadDraft(storage, null)).toEqual(emptyDraft))
+  })
+
+  // A ! draft is a shell command, not a prompt: the shell route starts it
+  // and the store follows the run it answered. The editor clears the
+  // delivered draft only once the route accepted it.
+  it('runs a ! command in the open session and follows it', async () => {
+    const { client, store, calls } = setup({
+      'POST /api/sessions/s1/shell': new Response(JSON.stringify({ run_id: 'r1' }), { status: 202 }),
+    })
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    typeText(box(), '!go test ./...')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(store.get().shellRuns.r1).toMatchObject({ sessionId: 's1', command: 'go test ./...' }))
+    expect(calls.map((call) => [call.method, call.path])).toEqual([['POST', '/api/sessions/s1/shell']])
+    expect(JSON.parse(String(calls[0].body))).toEqual({ command: 'go test ./...' })
+    await waitFor(() => expect(box().textContent).toBe(''))
+    expect(readDraft(editorIn(box()))).toEqual(emptyDraft)
+  })
+
+  // Ruling M5: a mention in a ! command travels as its path, never as the
+  // @ label, and the path reaches the shell as one POSIX single-quoted
+  // word: a space, a quote and a $ stay literal.
+  it('sends a mention in a ! command as a quoted shell word', async () => {
+    const storage = memoryStorage()
+    const { client, store, calls } = setup({
+      'POST /api/sessions/s1/shell': new Response(JSON.stringify({ run_id: 'r1' }), { status: 202 }),
+    })
+    saveDraft(storage, 's1', {
+      parts: [
+        { kind: 'text', text: '!cat ' },
+        { kind: 'mention', path: "dir/it's a $file.go" },
+      ],
+    })
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />)
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(store.get().shellRuns.r1).toBeDefined())
+    expect(calls.map((call) => call.path)).toEqual(['/api/sessions/s1/shell'])
+    expect(JSON.parse(String(calls[0].body))).toEqual({ command: "cat 'dir/it'\\''s a $file.go'" })
+    expect(store.get().shellRuns.r1?.command).toBe("cat 'dir/it'\\''s a $file.go'")
+  })
+
+  it('refuses a ! command with a skill, and keeps the draft', async () => {
+    const { client, store, toasts, calls } = setup()
+    const storage = memoryStorage()
+    saveDraft(storage, 's1', { parts: [{ kind: 'text', text: '!ls ' }, { kind: 'skill', name: 'go-tests' }] })
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(toasts.get()).toMatchObject([{ tone: 'info', text: shellExtrasText }]))
+    expect(calls).toEqual([])
+    expect(box()).toHaveTextContent('!ls')
+  })
+
+  it('refuses a ! command with a file, and keeps the draft', async () => {
+    const { client, store, toasts, calls } = setup()
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />
+      </ToastContext.Provider>,
+    )
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['x'], 'notes.txt'))
+    typeText(box(), '!ls')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(toasts.get()).toMatchObject([{ tone: 'info', text: shellExtrasText }]))
+    expect(calls).toEqual([])
+    expect(box()).toHaveTextContent('!ls')
+  })
+
+  // Ruling M24: one command per session at a time from this tab. A second
+  // send is refused in words and its draft stays where it was written.
+  it('refuses a second ! while a run of the session is live', async () => {
+    const { client, store, toasts, calls } = setup()
+    store.startShellRun('r0', 's1', 'sleep 60')
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />
+      </ToastContext.Provider>,
+    )
+    typeText(box(), '!ls')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(toasts.get()).toMatchObject([{ tone: 'info', text: shellBusyText }]))
+    expect(calls).toEqual([])
+    expect(box()).toHaveTextContent('!ls')
+  })
+
+  // The refusal lasts only while the run does: an end frame frees the
+  // session for the next command.
+  it('runs another ! once the session\'s run ended', async () => {
+    const { client, store, calls } = setup({
+      'POST /api/sessions/s1/shell': new Response(JSON.stringify({ run_id: 'r2' }), { status: 202 }),
+    })
+    store.startShellRun('r1', 's1', 'sleep 1')
+    store.applyFrame({
+      seq: 4,
+      type: 'shell_output',
+      sessionId: 's1',
+      payload: { run_id: 'r1', session_id: 's1', done: true, exit_code: 0 },
+    })
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    typeText(box(), '!ls')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(store.get().shellRuns.r2).toBeDefined())
+    expect(calls.map((call) => call.path)).toEqual(['/api/sessions/s1/shell'])
+  })
+
+  // The TUI's bang mode runs beside the agent, and the queue is the
+  // prompt's: a ! never takes a place in it.
+  it('runs a ! command while a turn works, without queueing it', async () => {
+    const { client, store, calls } = setup({
+      'POST /api/sessions/s1/shell': new Response(JSON.stringify({ run_id: 'r1' }), { status: 202 }),
+    })
+    store.applyFrame({ seq: 3, type: 'session_status', payload: { session_id: 's1', status: 'running' } })
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    typeText(box(), '!ls')
+    expect(screen.getByRole('button', { name: 'Run' })).toBeEnabled()
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(store.get().shellRuns.r1).toBeDefined())
+    expect(calls.map((call) => call.path)).toEqual(['/api/sessions/s1/shell'])
+    expect(store.get().sessionData.s1?.queued ?? []).toEqual([])
+  })
+
+  // Plan mode is the terminal's global mode for the agent: a shell command
+  // is not a prompt and runs the same way there.
+  it('runs a ! command in plan mode', async () => {
+    const { client, store, calls } = setup({
+      'POST /api/sessions/s1/shell': new Response(JSON.stringify({ run_id: 'r1' }), { status: 202 }),
+    })
+    store.set({ inputMode: 'plan' })
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    typeText(box(), '!ls')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(store.get().shellRuns.r1).toBeDefined())
+    expect(calls.map((call) => call.path)).toEqual(['/api/sessions/s1/shell'])
+  })
+
+  it('creates and opens the session a first ! runs in', async () => {
+    const storage = memoryStorage()
+    const { client, store, calls } = setup({
+      'POST /api/sessions': new Response(JSON.stringify({ id: 's9', title: 'New Session' }), { status: 201 }),
+      'POST /api/sessions/s9/shell': new Response(JSON.stringify({ run_id: 'r1' }), { status: 202 }),
+    })
+    store.set({ selectedSessionId: null })
+    render(<Bound client={client} store={store} storage={storage} />)
+    typeText(box(), '!ls')
+    // The ~new draft is really stored before the run, so the clear below is
+    // the run's doing.
+    await waitFor(() => expect(loadDraft(storage, null)).toEqual(textDraft('!ls')))
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(store.get().selectedSessionId).toBe('s9'))
+    expect(store.get().shellRuns.r1).toMatchObject({ sessionId: 's9', command: 'ls' })
+    expect(calls.map((call) => call.path)).toEqual(['/api/sessions', '/api/sessions/s9/shell'])
+    await waitFor(() => expect(loadDraft(storage, null)).toEqual(emptyDraft))
+  })
+
+  it('keeps the new draft and the view when a first ! fails to start', async () => {
+    const storage = memoryStorage()
+    const { client, store, toasts } = setup({
+      'POST /api/sessions': new Response(JSON.stringify({ id: 's9', title: 'New Session' }), { status: 201 }),
+      'POST /api/sessions/s9/shell': new Response(
+        JSON.stringify({ code: 'agent_starting', error: 'Crush is still starting' }),
+        { status: 503 },
+      ),
+    })
+    store.set({ selectedSessionId: null })
+    render(
+      <ToastContext.Provider value={toasts}>
+        <Bound client={client} store={store} storage={storage} />
+      </ToastContext.Provider>,
+    )
+    typeText(box(), '!ls')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(toasts.get()).toMatchObject([{ tone: 'error', text: 'Crush is still starting' }]))
+    expect(store.get().selectedSessionId).toBeNull()
+    expect(store.get().shellRuns).toEqual({})
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('!ls'))
+    cleanup()
+    expect(loadDraft(storage, null)).toEqual(textDraft('!ls'))
   })
 
   // P2: a first send creates the session, opens it and clears the ~new

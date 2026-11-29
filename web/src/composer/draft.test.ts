@@ -10,6 +10,7 @@ import {
   normalizeDraft,
   remainderAfter,
   sanitizeText,
+  shellCommandOf,
   textDraft,
 } from './draft'
 
@@ -56,6 +57,45 @@ describe('the draft model', () => {
   it('calls a draft of blanks empty, and a lone chip not', () => {
     expect(isDraftEmpty(textDraft(' \n '))).toBe(true)
     expect(isDraftEmpty(normalizeDraft([{ kind: 'skill', name: 'go-tests' }]))).toBe(false)
+  })
+
+  it('reads a ! draft as its shell command', () => {
+    expect(shellCommandOf({ parts: [{ kind: 'text', text: '  !go test ./... ' }] })).toBe('go test ./...')
+    expect(
+      shellCommandOf({ parts: [{ kind: 'text', text: '!ls ' }, { kind: 'skill', name: 'go-tests' }] }),
+    ).toBe('ls')
+    expect(shellCommandOf({ parts: [{ kind: 'text', text: '!' }] })).toBe('')
+    expect(shellCommandOf({ parts: [{ kind: 'text', text: '  !  ' }] })).toBe('')
+    expect(shellCommandOf({ parts: [{ kind: 'text', text: 'run !ls' }] })).toBeNull()
+    expect(shellCommandOf({ parts: [{ kind: 'mention', path: 'a.go' }, { kind: 'text', text: ' !ls' }] })).toBeNull()
+    expect(shellCommandOf({ parts: [] })).toBeNull()
+  })
+
+  // Ruling M5: a mention in a ! command is the file's path, never the @
+  // label the editor showed, and the path reaches the shell as one word.
+  // POSIX single quotes keep a space, a $ and the like literal; the one
+  // character they cannot hold, the quote, leaves the quoted run and
+  // rejoins it as \'.
+  it('writes a mention into a ! command as a single-quoted shell word', () => {
+    expect(
+      shellCommandOf({ parts: [{ kind: 'text', text: '!cat ' }, { kind: 'mention', path: 'internal/a b.go' }] }),
+    ).toBe("cat 'internal/a b.go'")
+    expect(
+      shellCommandOf({ parts: [{ kind: 'text', text: '!cat ' }, { kind: 'mention', path: "it's.go" }] }),
+    ).toBe("cat 'it'\\''s.go'")
+    expect(
+      shellCommandOf({ parts: [{ kind: 'text', text: '!echo ' }, { kind: 'mention', path: '$HOME/notes.md' }] }),
+    ).toBe("echo '$HOME/notes.md'")
+    expect(
+      shellCommandOf({
+        parts: [
+          { kind: 'text', text: '!wc -l ' },
+          { kind: 'mention', path: 'internal/a b.go' },
+          { kind: 'text', text: ' ' },
+          { kind: 'mention', path: "it's.go" },
+        ],
+      }),
+    ).toBe("wc -l 'internal/a b.go' 'it'\\''s.go'")
   })
 
   it('strips the characters that stand for a chip', () => {

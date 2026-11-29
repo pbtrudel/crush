@@ -314,6 +314,71 @@ describe('Composer', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
   })
 
+  // The browser keeps the ! as the draft's first character, so the mode is
+  // shown rather than entered: the card's border, a badge, a Run button and
+  // the shell's own hint. Enter on a lone ! sends nothing, because an empty
+  // command is not a command.
+  it('shows shell mode for a ! draft and runs it with Enter', async () => {
+    const onSubmit = vi.fn(async () => true)
+    render(<Composer {...props({ onSubmit })} />)
+    typeText(box(), '!')
+    expect(screen.getByText('Shell')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Run' })).toBeDisabled()
+    expect(screen.getByText('Enter runs the command in the working directory')).toBeInTheDocument()
+    pressKey(box(), 'Enter')
+    await act(async () => undefined)
+    expect(onSubmit).not.toHaveBeenCalled()
+    typeText(box(), 'go test ./...')
+    expect(screen.getByRole('button', { name: 'Run' })).toBeEnabled()
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit).toHaveBeenCalledWith({ draft: textDraft('!go test ./...'), files: [] })
+  })
+
+  // Deleting the ! leaves shell mode the way it entered, as the TUI's bang
+  // mode does: the rest of the draft is a prompt again.
+  it('leaves shell mode when the leading ! goes', () => {
+    render(<Composer {...props()} />)
+    typeText(box(), '!ls')
+    expect(screen.getByRole('button', { name: 'Run' })).toBeEnabled()
+    act(() => writeDraft(editorIn(box()), textDraft('ls')))
+    expect(screen.queryByText('Shell')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+    expect(screen.getByText('Enter to send, Shift+Enter for a new line')).toBeInTheDocument()
+  })
+
+  // A shell command does not wait for a turn to settle (the TUI's bang mode
+  // runs beside the agent) and it is never queued as a prompt: the button
+  // says Run, not Queue.
+  it('runs a ! command while the session works instead of queueing it', async () => {
+    const onSubmit = vi.fn(async () => true)
+    render(<Composer {...props({ status: 'running', onSubmit })} />)
+    typeText(box(), '!ls')
+    expect(screen.getByRole('button', { name: 'Run' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Queue' })).toBeNull()
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+  })
+
+  it('shows no shell mode for a draft that does not start with !', () => {
+    render(<Composer {...props()} />)
+    typeText(box(), 'run !ls')
+    expect(screen.queryByText('Shell')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+  })
+
+  // M7: an Enter that belongs to an IME composition never runs the
+  // command, the same guard the prompt send and the menu carry.
+  it('does not run a ! command on an IME Enter', async () => {
+    const onSubmit = vi.fn(async () => true)
+    render(<Composer {...props({ onSubmit })} />)
+    typeText(box(), '!ls')
+    pressKey(box(), 'Enter', { isComposing: true })
+    pressKey(box(), 'Enter', { keyCode: 229 })
+    await act(async () => undefined)
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
   it('shows the queue and clears it', async () => {
     const onClearQueue = vi.fn()
     render(<Composer {...props({ queued: ['and the tests', 'then the docs'], onClearQueue })} />)
@@ -657,6 +722,17 @@ describe('Composer', () => {
     await within(list).findAllByRole('option')
     return list
   }
+
+  // A / is a command only at the start of the draft, and a ! draft starts
+  // with the !: the command menu stays shut, the text stays the command.
+  it('does not open the slash menu in a ! draft', async () => {
+    render(<Composer {...props({ sources: [noteSource] })} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '!/')
+    await act(async () => undefined)
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(readDraft(editorIn(box()))).toEqual(textDraft('!/'))
+  })
 
   it('opens the / menu, moves through it and picks with Enter without sending', async () => {
     const onPick = vi.fn()
