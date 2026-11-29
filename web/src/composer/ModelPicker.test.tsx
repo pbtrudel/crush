@@ -685,4 +685,22 @@ describe('ModelPicker', () => {
       remove.mockRestore()
     }
   })
+
+  it('offers to sign in to a provider from the panel', async () => {
+    const onSignIn = vi.fn()
+    render(<ModelPicker generation={noFrames} model={model} api={api()} onModel={vi.fn()} onSignIn={onSignIn} />)
+    const button = screen.getByRole('button', { name: 'Model: Model One · low' })
+    await userEvent.click(button)
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign in to a provider…' }))
+    expect(onSignIn).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog', { name: 'Model' })).toBeNull()
+    expect(document.activeElement).toBe(button)
+  })
+
+  it('offers no sign-in row without an onSignIn', async () => {
+    render(<ModelPicker generation={noFrames} model={model} api={api()} onModel={vi.fn()} />)
+    await userEvent.click(trigger())
+    await screen.findByRole('dialog', { name: 'Model' })
+    expect(screen.queryByRole('button', { name: 'Sign in to a provider…' })).toBeNull()
+  })
 })

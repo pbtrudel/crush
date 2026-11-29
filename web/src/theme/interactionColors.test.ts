@@ -4,6 +4,7 @@ import approvalCss from '../interactions/ApprovalCard.module.css?raw'
 import noticesCss from '../interactions/GlobalNotices.module.css?raw'
 import modalCss from '../interactions/Modal.module.css?raw'
 import questionCss from '../interactions/QuestionCard.module.css?raw'
+import signInCss from '../interactions/signin/SignInDialog.module.css?raw'
 import diffCss from '../tools/DiffView.module.css?raw'
 import { contrast, rgbOf, vars } from './contrast'
 import app from './app.css?raw'
@@ -218,5 +219,31 @@ describe('dialog and notice colours', () => {
     expect(rgbOf(notices.lightLocal.get('notice-surface') ?? '', light)).toEqual([255, 255, 255])
     expect(notices.darkLocal.get('notice-surface')).toBe('var(--dsw-alias-bg-layer-2)')
     expect(rgbOf(notices.darkLocal.get('notice-surface') ?? '', dark)).toEqual([44, 44, 46])
+  })
+})
+
+describe('sign-in dialog colours', () => {
+  // The sign-in dialog draws on the modal's sheet: its provider rows and
+  // its signed-in note spend the modal inks, and the sheet declares no
+  // surface of its own, so the dialog's opaque one shows through.
+  const modal = themes(modalCss)
+  const pairs: [string, string][] = [
+    ['modal-fg', 'modal-surface'],
+    ['modal-secondary-fg', 'modal-surface'],
+  ]
+
+  it('keeps the provider row and the signed-in note at 4.5:1 in both themes', () => {
+    expect(below(light, modal.lightLocal, pairs)).toEqual([])
+    expect(below(dark, modal.darkLocal, pairs)).toEqual([])
+  })
+
+  it('spends the pinned modal inks on the opaque dialog surface', () => {
+    expect(rule(signInCss, '.provider', 'color')).toBe('var(--modal-fg)')
+    expect(rule(signInCss, '.provider', 'background')).toBe('transparent')
+    expect(rule(signInCss, '.status', 'color')).toBe('var(--modal-secondary-fg)')
+    // No ink of its own: a local colour here would escape the modal's pins.
+    expect(vars(signInCss, 'light').size).toBe(0)
+    expect(rgbOf(modal.lightLocal.get('modal-surface') ?? '', light)).toEqual([255, 255, 255])
+    expect(rgbOf(modal.darkLocal.get('modal-surface') ?? '', dark)).toEqual([44, 44, 46])
   })
 })

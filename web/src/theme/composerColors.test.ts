@@ -31,6 +31,24 @@ function below(
     .filter((entry) => entry.ratio < 4.5)
 }
 
+// rule reads one property of one rule, so a test can pin which token a
+// selector spends.
+function rule(sheet: string, selector: string, property: string): string | null {
+  let found: string | null = null
+  const source = sheet.replace(/\/\*[\s\S]*?\*\//g, '')
+  for (const block of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selectors = block[1].split(',').map((entry) => entry.trim())
+    if (!selectors.includes(selector)) {
+      continue
+    }
+    const value = new RegExp(`${property}:\\s*([^;]+);`).exec(block[2])
+    if (value) {
+      found = value[1].trim()
+    }
+  }
+  return found
+}
+
 describe('composer colours', () => {
   const pairs: [string, string][] = [
     ['chip-fg', 'chip-bg'],
@@ -433,5 +451,12 @@ describe('picker colours', () => {
     const sheet = pickerCss.replace(/\/\*[\s\S]*?\*\//g, '')
     expect(sheet).toContain('max-width: min(320px, calc(100vw - 32px));')
     expect(sheet).toContain('max-height: min(360px, 50dvh);')
+  })
+
+  // The sign-in row the model picker offers spends the panel's option ink
+  // on the panel surface, which the pairs above pin in both themes.
+  it('paints the sign-in row in the option ink on the panel surface', () => {
+    expect(rule(pickerCss, '.footer', 'color')).toBe('var(--picker-option-fg)')
+    expect(rule(pickerCss, '.footer', 'background')).toBe('transparent')
   })
 })

@@ -1,0 +1,31 @@
+/* The sign-in dialog draws on the modal's inks (Modal.module.css), which
+ * theme/interactionColors.test.ts pins; this sheet only lays out the list. */
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.provider {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--modal-fg);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.status {
+  color: var(--modal-secondary-fg);
+  font-size: 12px;
+}

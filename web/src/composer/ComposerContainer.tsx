@@ -4,6 +4,7 @@ import type { ApiClient } from '../api/http'
 import type { ModelInfo } from '../api/wire'
 import { errorText, useToasts } from '../app/toasts'
 import { isTurnActive } from '../chat/toolStatus'
+import { useSignIn } from '../interactions/signin/launcher'
 import { visibleMessages, type AppState, type AppStore } from '../store/app'
 import { useStore, type Store } from '../store/store'
 import { ActionRefusal, actionSpecs, actionSource, refusal, runAction, startsTurn, type ActionResult } from './actions'
@@ -124,6 +125,7 @@ export default function ComposerContainer({
   // busy while any of them is in flight.
   const guardBusy = useSyncExternalStore(pending.subscribe, () => pending.busy(sessionId))
   const toasts = useToasts()
+  const signIn = useSignIn()
   const status = useStore(store, (state) => state.sessions.find((row) => row.id === sessionId)?.status)
   const queued = useStore(store, (state) =>
     sessionId === null ? noQueue : (state.sessionData[sessionId]?.queued ?? noQueue),
@@ -687,7 +689,13 @@ export default function ComposerContainer({
       toolbar={
         <>
           {model !== null ? (
-            <ModelPicker generation={modelGeneration} model={model} api={api} onModel={onModel} />
+            <ModelPicker
+              generation={modelGeneration}
+              model={model}
+              api={api}
+              onModel={onModel}
+              onSignIn={() => signIn.open()}
+            />
           ) : null}
           <PermissionPicker mode={permissionMode} onChange={setPermission} />
           <PlanModeChip mode={inputMode} onToggle={togglePlan} />

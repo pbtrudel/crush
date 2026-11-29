@@ -1,6 +1,6 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from './App'
 import type { ApiClient } from './api/http'
@@ -221,5 +221,180 @@ describe('App', () => {
     expect(screen.getByRole('region', { name: 'Security key' })).toHaveTextContent(
       'Confirm user presence for key ED25519-SK',
     )
+  })
+})
+
+// sign-in is the model picker's foot in the door: a dialog over the shell
+// that takes a provider key. The clock is mocked so no test sleeps through
+// the reflex windows the dialog and its key form keep (Rulings M4, M19).
+describe('sign-in', () => {
+  let clock = 0
+  beforeEach(() => {
+    clock = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => clock)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+  function tick(ms: number): void {
+    clock += ms
+  }
+
+  // readyStore is the shell's bootstrap: a tab needs a model for the
+  // composer to carry its model picker.
+  function readyStore() {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap({
+      version: 't',
+      working_dir: '/w',
+      current_session_id: '',
+      sessions: [],
+      model: {
+        id: 'm',
+        name: 'Model One',
+        provider: 'p',
+        context_window: 1,
+        agent_ready: true,
+        can_reason: false,
+        effort_levels: [],
+        reasoning_effort: '',
+        think: false,
+      },
+      agent_ready: true,
+      permission_mode: 'normal',
+      input_mode: 'code',
+      plan_ready_session_id: '',
+      lsp: {},
+      mcp: {},
+      agent_runs: [],
+    } as unknown as Parameters<typeof store.applyBootstrap>[0])
+    return store
+  }
+
+  async function openSignIn() {
+    await userEvent.click(screen.getByRole('button', { name: /^Model:/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign in to a provider…' }))
+  }
+
+  it('opens the sign-in dialog from the model picker, over an inert shell', async () => {
+    const store = readyStore()
+    const get = vi.fn(async (path: string) =>
+      path === '/api/auth/providers' ? { providers: [] } : path === '/api/providers' ? { choices: [] } : {},
+    )
+    vi.mocked(useGateway).mockReturnValue(gateway({ store, client: { get, send: vi.fn() } as unknown as ApiClient }))
+    render(<App />)
+    await openSignIn()
+    expect(screen.getByRole('dialog', { name: 'Sign in to a provider' })).toBeInTheDocument()
+    expect(screen.getByTestId('app-frame').closest('[data-shell]')).toHaveAttribute('inert')
+  })
+
+  it('signs in and the picker lists the provider it configured', async () => {
+    const store = readyStore()
+    let signedIn = false
+    const providers = () => [
+      ...(signedIn
+        ? [
+            {
+              provider: 'anthropic',
+              provider_name: 'Anthropic',
+              id: 'claude',
+              name: 'Claude',
+              context_window: 200000,
+              can_reason: false,
+              effort_levels: [],
+              default_effort: '',
+            },
+          ]
+        : []),
+    ]
+    const get = vi.fn(async (path: string) =>
+      path === '/api/auth/providers'
+        ? {
+            providers: [
+              { id: 'anthropic', name: 'Anthropic', configured: signedIn, methods: ['api_key'], oauth_kind: '' },
+            ],
+          }
+        : path === '/api/providers'
+          ? { choices: providers() }
+          : {},
+    )
+    const send = vi.fn(async (_method: string, path: string) => {
+      if (path === '/api/auth/provider/key') {
+        signedIn = true
+        return { signed_in: true, model_applied: false, reason: '' }
+      }
+      return {}
+    })
+    vi.mocked(useGateway).mockReturnValue(
+      gateway({ store, client: { get, send } as unknown as ApiClient }),
+    )
+    render(<App />)
+    const trigger = screen.getByRole('button', { name: /^Model:/ })
+    await openSignIn()
+    await userEvent.click(await screen.findByRole('button', { name: 'Anthropic' }))
+    const field = screen.getByLabelText('API key')
+    await userEvent.type(field, 'sk-ant-1')
+    tick(600)
+    await userEvent.keyboard('{Enter}')
+    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: /^Sign in to/ })).toBeNull())
+    // Ruling M15: the key route is asked for the provider's key alone.
+    expect(send).toHaveBeenCalledWith(
+      'POST',
+      '/api/auth/provider/key',
+      { provider: 'anthropic', api_key: 'sk-ant-1' },
+      expect.anything(),
+    )
+    const notifications = screen.getByRole('region', { name: 'Notifications' })
+    expect(within(notifications).getByText('Signed in to Anthropic.')).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('sk-ant-1')
+    for (const input of [...document.querySelectorAll('input')]) {
+      expect(input.value).not.toContain('sk-ant-1')
+    }
+    await vi.waitFor(() => expect(document.activeElement).toBe(trigger))
+    // The picker reads its choices afresh on every open: the provider the
+    // key just configured is there.
+    await userEvent.click(trigger)
+    expect(await screen.findByRole('group', { name: 'Anthropic' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Claude' })).toBeInTheDocument()
+  })
+
+  it('puts a secure prompt over the sign-in dialog, which goes inert under it', async () => {
+    const store = readyStore()
+    const get = vi.fn(async (path: string) =>
+      path === '/api/auth/providers' ? { providers: [] } : path === '/api/providers' ? { choices: [] } : {},
+    )
+    vi.mocked(useGateway).mockReturnValue(gateway({ store, client: { get, send: vi.fn() } as unknown as ApiClient }))
+    render(<App />)
+    const trigger = screen.getByRole('button', { name: /^Model:/ })
+    await openSignIn()
+    const signIn = screen.getByRole('dialog', { name: 'Sign in to a provider' })
+    act(() => {
+      store.applyFrame({ seq: 1, type: 'secure_prompt', payload: { prompts: [gpgPrompt] } })
+    })
+    const secure = screen.getByRole('dialog', { name: 'GPG passphrase' })
+    const covered = signIn.closest('[inert]')
+    expect(covered).not.toBeNull()
+    expect(secure.closest('[inert]')).toBeNull()
+    // The secure prompt's layer follows the sign-in dialog's, so it paints
+    // over it.
+    expect(covered instanceof Element ? covered.compareDocumentPosition(secure) : 0).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+    expect(document.activeElement).toBe(screen.getByLabelText('Passphrase'))
+    act(() => {
+      store.applyFrame({ seq: 2, type: 'secure_prompt', payload: { prompts: [] } })
+    })
+    expect(screen.queryByRole('dialog', { name: 'GPG passphrase' })).toBeNull()
+    // Both layers give the focus back: the secure prompt to the sign-in
+    // dialog, and the sign-in dialog to the picker button.
+    await vi.waitFor(() => expect(document.activeElement).toBe(signIn))
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByRole('dialog', { name: 'Sign in to a provider' })).toBeInTheDocument()
+    tick(600)
+    await userEvent.keyboard('{Escape}')
+    await vi.waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Sign in to a provider' })).toBeNull(),
+    )
+    await vi.waitFor(() => expect(document.activeElement).toBe(trigger))
   })
 })

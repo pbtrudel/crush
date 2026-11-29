@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
 import type { ApiClient } from './api/http'
 import ConnectionStatus from './app/ConnectionStatus'
@@ -11,6 +11,8 @@ import { useGateway } from './app/useGateway'
 import ConversationContainer from './conversation/ConversationContainer'
 import { createInteractionApi } from './interactions/api'
 import SecurePromptDialog from './interactions/SecurePromptDialog'
+import SignInDialog from './interactions/signin/SignInDialog'
+import { SignInContext, createSignInLauncher } from './interactions/signin/launcher'
 import AppFrame from './layout/AppFrame'
 import SidebarContainer from './sidebar/SidebarContainer'
 import { secureDialogPrompt, type AppState, type AppStore } from './store/app'
@@ -55,16 +57,21 @@ interface ShellProps {
 // makes the frame inert, and only the frame, so the toasts' region keeps
 // speaking while a dialog is open. A secure prompt is that dialog: the key
 // or PIN it asks for blocks the terminal, so the tab cannot be used around
-// it.
+// it. The sign-in dialog is the other one, opened from the model picker; a
+// secure prompt that arrives while it stands sits over it and makes it
+// inert.
 function Shell({ client, store, storage, toasts }: ShellProps) {
   const interactions = useMemo(() => createInteractionApi(client), [client])
+  const [launcher] = useState(createSignInLauncher)
+  const signInRequest = useSyncExternalStore(launcher.subscribe, launcher.get)
   const securePrompt = useStore(store, secureDialogPrompt)
-  const modal = securePrompt !== null
+  const modal = securePrompt !== null || signInRequest !== null
   // React 18 does not know the inert attribute, so it goes through as an
   // unknown string attribute: any value other than undefined means inert.
   const inert = modal ? { inert: '' } : {}
+  const signInInert = securePrompt !== null ? { inert: '' } : {}
   return (
-    <>
+    <SignInContext.Provider value={launcher}>
       <div data-shell="" {...inert}>
         <AppFrame
           covered={modal}
@@ -75,6 +82,11 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
         </AppFrame>
       </div>
       <Toaster toasts={toasts} />
+      {signInRequest !== null ? (
+        <div {...signInInert}>
+          <SignInDialog api={interactions} store={store} launcher={launcher} request={signInRequest} />
+        </div>
+      ) : null}
       {securePrompt !== null ? (
         <SecurePromptDialog
           key={`${securePrompt.source}:${securePrompt.id}`}
@@ -83,6 +95,6 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
           store={store}
         />
       ) : null}
-    </>
+    </SignInContext.Provider>
   )
 }
