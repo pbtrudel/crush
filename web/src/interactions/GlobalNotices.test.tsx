@@ -57,6 +57,14 @@ function awsAuth(store: ReturnType<typeof createAppStore>, payload: Record<strin
   })
 }
 
+function awsResult(store: ReturnType<typeof createAppStore>, error: string, seq: number): void {
+  store.applyFrame({
+    seq,
+    type: 'agent_event',
+    payload: { type: 'created', payload: { type: 'aws_sso_auth_result', error } },
+  })
+}
+
 function setup() {
   const store = createAppStore(memoryStorage())
   const toasts = createToasts()
@@ -162,23 +170,29 @@ describe('GlobalNotices', () => {
     expect(screen.queryByRole('link')).toBeNull()
   })
 
+  // The coordinator sends the same refresh command every time and the
+  // gateway clears its refresh on the result, so Hide closes the refresh
+  // it closed, not the text it carried (Ruling M23).
   it('hides the card for this refresh only', async () => {
-    const { event } = renderNotices()
-    act(() => event({ aws_sso_command: 'aws sso login --profile dev' }, 1))
+    const { store, event } = renderNotices()
+    act(() => event({ aws_sso_command: 'aws sso login' }, 1))
     await userEvent.click(screen.getByRole('button', { name: 'Hide' }))
     expect(screen.queryByRole('region', { name: 'Refreshing AWS credentials' })).toBeNull()
-    act(() => event({ aws_sso_command: 'aws sso login --profile prod' }, 2))
+    act(() => awsResult(store, '', 2))
+    act(() => event({ aws_sso_command: 'aws sso login' }, 3))
     expect(screen.getByRole('region', { name: 'Refreshing AWS credentials' })).toBeInTheDocument()
   })
 
-  // The person hid a refresh, not the notice: a new one is new news.
-  it('announces a new refresh after one was hidden', async () => {
-    const { toasts, event } = renderNotices()
-    act(() => event({ aws_sso_command: 'aws sso login --profile dev' }, 1))
-    await userEvent.click(screen.getByRole('button', { name: 'Hide' }))
-    act(() => toasts.dismiss(toasts.get()[0].id))
-    act(() => event({ aws_sso_command: 'aws sso login --profile prod' }, 2))
-    expect(toasts.get()).toMatchObject([{ tone: 'info', text: awsArrivalText }])
+  // A second refresh is new news even though its command is the same one,
+  // and the toast stack's dedup of a repeated line is not the count.
+  it('announces each refresh, even with the same command', () => {
+    const { store, toasts, event } = renderNotices()
+    const push = vi.spyOn(toasts, 'push')
+    act(() => event({ aws_sso_command: 'aws sso login' }, 1))
+    act(() => awsResult(store, '', 2))
+    act(() => event({ aws_sso_command: 'aws sso login' }, 3))
+    const arrivals = push.mock.calls.filter(([tone, text]) => tone === 'info' && text === awsArrivalText)
+    expect(arrivals).toHaveLength(2)
   })
 
   // The Hide button goes with the card: the focus it held must not fall to
@@ -190,6 +204,21 @@ describe('GlobalNotices', () => {
     hide.focus()
     expect(document.activeElement).toBe(hide)
     await userEvent.keyboard('{Enter}')
+    expect(screen.queryByRole('region', { name: 'Refreshing AWS credentials' })).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message' }))
+  })
+
+  // A result can take the card away while its link holds the focus: the
+  // focus goes back to the composer, not to the body (Ruling M6).
+  it('hands the focus to the editor when the result takes the card away', () => {
+    const { store, event } = renderNotices()
+    act(() =>
+      event({ aws_sso_command: 'aws sso login', aws_sso_url: 'https://device.sso.example/?code=AB' }, 1),
+    )
+    const link = screen.getByRole('link', { name: 'Open the AWS sign-in page' })
+    link.focus()
+    expect(document.activeElement).toBe(link)
+    act(() => awsResult(store, '', 2))
     expect(screen.queryByRole('region', { name: 'Refreshing AWS credentials' })).toBeNull()
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message' }))
   })
@@ -211,10 +240,12 @@ describe('GlobalNotices', () => {
     expect(push.mock.calls).toEqual([['info', awsArrivalText]])
   })
 
-  // A reload restores the card from the bootstrap. A tab that already
-  // announced this refresh repeats no news, even when a later bootstrap
-  // brings the card back after the result cleared it.
-  it('restores the card from a bootstrap and announces it once', () => {
+  // A reload restores the card from the bootstrap. A bootstrap applied
+  // again while the gateway still holds the refresh is the same refresh
+  // and repeats no news; one that brings a refresh back after the result
+  // cleared it is a refresh this tab never saw, and it is announced
+  // (Ruling M23).
+  it('restores the card from a bootstrap and announces a new refresh', () => {
     const store = createAppStore(memoryStorage())
     const toasts = createToasts()
     store.applyBootstrap(bootstrap)
@@ -227,18 +258,16 @@ describe('GlobalNotices', () => {
       'aws sso login --profile dev',
     )
     expect(toasts.get()).toMatchObject([{ tone: 'info', text: awsArrivalText }])
+    const push = vi.spyOn(toasts, 'push')
+    const arrivals = () =>
+      push.mock.calls.filter(([tone, text]) => tone === 'info' && text === awsArrivalText)
     act(() => store.applyBootstrap(bootstrap))
     expect(toasts.get()).toHaveLength(1)
-    act(() =>
-      store.applyFrame({
-        seq: 2,
-        type: 'agent_event',
-        payload: { type: 'created', payload: { type: 'aws_sso_auth_result', error: '' } },
-      }),
-    )
+    expect(arrivals()).toHaveLength(0)
+    act(() => awsResult(store, '', 2))
     act(() => store.applyBootstrap(bootstrap))
     expect(screen.getByRole('region', { name: 'Refreshing AWS credentials' })).toBeInTheDocument()
-    expect(toasts.get()).toHaveLength(1)
+    expect(arrivals()).toHaveLength(1)
   })
 
   // A card that stands while an approval conceals the composer hands the

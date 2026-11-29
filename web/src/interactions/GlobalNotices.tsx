@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 
+import type { AwsSso } from '../api/wire'
 import { useToasts } from '../app/toasts'
 import { touchPrompt, type AppState, type AppStore } from '../store/app'
 import { useStore, type Store } from '../store/store'
@@ -9,6 +10,54 @@ import { hostOf, webHref } from './signin/links'
 
 export const touchArrivalText = 'Touch your security key to continue.'
 export const awsArrivalText = 'AWS needs you to sign in: open the link in the AWS card.'
+
+// AwsCard is one AWS SSO refresh's notice. A new refresh mounts its own
+// card (the parent keys it on the store's count), and a card that goes
+// while one of its controls holds the focus hands it back before React
+// detaches the node (Ruling M6).
+function AwsCard({ aws, onHide }: { aws: AwsSso; onHide(): void }) {
+  const card = useRef<HTMLElement>(null)
+  // The cleanup runs while the node is still in the DOM, so the focus it
+  // is about to lose can be read there: a result, a Hide or a superseding
+  // refresh must not leave it on the body.
+  useLayoutEffect(
+    () => () => {
+      if (card.current !== null && card.current.contains(document.activeElement)) {
+        handBack()
+      }
+    },
+    [],
+  )
+  const titleId = useId()
+  const href = webHref(aws.url)
+  return (
+    <section ref={card} className={styles.notice} aria-labelledby={titleId} data-notice="aws">
+      <h2 id={titleId} className={styles.title}>
+        Refreshing AWS credentials
+      </h2>
+      <p className={styles.message}>
+        Crush is running <code className={styles.command}>{aws.command}</code>
+      </p>
+      <div className={styles.row}>
+        {aws.url === '' ? (
+          <p className={styles.message}>Waiting for the sign-in address…</p>
+        ) : href === null ? (
+          <span className={styles.address}>{aws.url}</span>
+        ) : (
+          <span className={styles.page}>
+            <a className={styles.link} href={href} target="_blank" rel="noopener noreferrer">
+              Open the AWS sign-in page
+            </a>
+            <span className={styles.host}>{hostOf(href)}</span>
+          </span>
+        )}
+        <button type="button" className={styles.button} onClick={onHide}>
+          Hide
+        </button>
+      </div>
+    </section>
+  )
+}
 
 // GlobalNotices shows what waits on the person outside any session: a
 // security key touch, which only the key can answer, and an AWS SSO
@@ -33,26 +82,24 @@ export default function GlobalNotices({ store }: { store: Store<AppState> & AppS
   }, [toasts, touchId])
 
   const aws = useStore(store, (state) => state.awsSso)
-  const awsTitleId = useId()
-  // hidden is the refresh the person hid; a refresh with another command
-  // is a new one and shows again.
-  const [hidden, setHidden] = useState<string | null>(null)
-  const awsCommand = aws?.command ?? null
-  // awsAnnounced is the refresh commands the tab has already toasted: a
-  // frame that replaces the refresh, or a bootstrap re-applied while it
-  // still runs, is the same news and StrictMode's second effect run too.
-  const awsAnnounced = useRef(new Set<string>())
+  const refresh = useStore(store, (state) => state.awsSsoRefresh)
+  // hidden is the refresh the person hid; the next refresh, even with the
+  // same command, is a new card.
+  const [hidden, setHidden] = useState<number | null>(null)
+  // awsAnnounced is the refresh counts the tab has already toasted: a frame
+  // that replaces the refresh object, a bootstrap applied again while it
+  // still runs, and StrictMode's second effect run are the same news. A
+  // refresh the tab never saw gets the next count and is announced.
+  const awsAnnounced = useRef(new Set<number>())
+  const awsRefresh = aws === null ? null : refresh
   useEffect(() => {
-    if (awsCommand === null || awsAnnounced.current.has(awsCommand)) {
+    if (awsRefresh === null || awsAnnounced.current.has(awsRefresh)) {
       return
     }
-    awsAnnounced.current.add(awsCommand)
+    awsAnnounced.current.add(awsRefresh)
     toasts.push('info', awsArrivalText)
-  }, [awsCommand, toasts])
-  const showAws = aws !== null && hidden !== aws.command
-  // webHref answers a page to open, or null: an address that is not a web
-  // page is shown as the text it is, never as a link.
-  const awsHref = aws === null ? null : webHref(aws.url)
+  }, [awsRefresh, toasts])
+  const showAws = aws !== null && hidden !== refresh
   if (touch === null && !showAws) {
     return null
   }
@@ -72,40 +119,7 @@ export default function GlobalNotices({ store }: { store: Store<AppState> & AppS
         </section>
       )}
       {showAws && aws !== null ? (
-        <section className={styles.notice} aria-labelledby={awsTitleId} data-notice="aws">
-          <h2 id={awsTitleId} className={styles.title}>
-            Refreshing AWS credentials
-          </h2>
-          <p className={styles.message}>
-            Crush is running <code className={styles.command}>{aws.command}</code>
-          </p>
-          <div className={styles.row}>
-            {aws.url === '' ? (
-              <p className={styles.message}>Waiting for the sign-in address…</p>
-            ) : awsHref === null ? (
-              <span className={styles.address}>{aws.url}</span>
-            ) : (
-              <span className={styles.page}>
-                <a className={styles.link} href={awsHref} target="_blank" rel="noopener noreferrer">
-                  Open the AWS sign-in page
-                </a>
-                <span className={styles.host}>{hostOf(awsHref)}</span>
-              </span>
-            )}
-            <button
-              type="button"
-              className={styles.button}
-              onClick={() => {
-                // The button goes with the card: the focus it holds moves
-                // before the commit that takes it away.
-                handBack()
-                setHidden(aws.command)
-              }}
-            >
-              Hide
-            </button>
-          </div>
-        </section>
+        <AwsCard key={refresh} aws={aws} onHide={() => setHidden(refresh)} />
       ) : null}
     </div>
   )

@@ -1557,6 +1557,43 @@ describe('interactions', () => {
     expect(store.takeNotices('aws_sso_result')).toEqual([{ kind: 'aws_sso_result', error: '' }])
   })
 
+  // The coordinator sends the same refresh command every time and the
+  // gateway clears its refresh on the result, so a refresh is identified
+  // by its count, not by its command (Ruling M23).
+  it('counts each AWS SSO refresh', () => {
+    const store = seeded()
+    const event = (payload: Record<string, unknown>, seq: number) =>
+      frame('agent_event', { type: 'created', payload: { type: 'aws_sso_auth', ...payload } }, seq)
+    const result = (seq: number) =>
+      frame('agent_event', { type: 'created', payload: { type: 'aws_sso_auth_result', error: '' } }, seq)
+    expect(store.get().awsSsoRefresh).toBe(0)
+    store.applyFrame(event({ aws_sso_command: 'aws sso login' }, 1))
+    expect(store.get().awsSsoRefresh).toBe(1)
+    store.applyFrame(event({ aws_sso_url: 'https://device.sso.example/?code=AB' }, 2))
+    expect(store.get().awsSsoRefresh).toBe(1)
+    store.applyFrame(result(3))
+    expect(store.get().awsSsoRefresh).toBe(1)
+    store.applyFrame(event({ aws_sso_command: 'aws sso login' }, 4))
+    expect(store.get().awsSsoRefresh).toBe(2)
+  })
+
+  // A reload hands the tab the refresh through the bootstrap: one the tab
+  // still holds keeps its count, one that comes back after the state was
+  // empty is a refresh the tab never saw and gets the next count.
+  it('counts a bootstrap refresh the tab never saw', () => {
+    const running = { ...bootstrap, aws_sso: { command: 'aws sso login', url: '' } } as Bootstrap
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(running)
+    expect(store.get().awsSsoRefresh).toBe(1)
+    store.applyBootstrap(running)
+    expect(store.get().awsSsoRefresh).toBe(1)
+    store.applyBootstrap(bootstrap)
+    expect(store.get().awsSso).toBeNull()
+    expect(store.get().awsSsoRefresh).toBe(1)
+    store.applyBootstrap(running)
+    expect(store.get().awsSsoRefresh).toBe(2)
+  })
+
   it('leaves everything alone for an AWS SSO event with neither command nor URL', () => {
     const store = seeded()
     const before = store.get()

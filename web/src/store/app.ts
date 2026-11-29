@@ -127,6 +127,11 @@ export interface AppState {
   signIn: SignInState | null
   // awsSso is a running AWS SSO refresh.
   awsSso: AwsSso | null
+  // awsSsoRefresh counts the refreshes the tab has seen. The coordinator
+  // sends the same command every time and the gateway clears its refresh
+  // on the result, so a refresh is identified by this count, not by its
+  // text (Ruling M23).
+  awsSsoRefresh: number
 }
 
 export const emptySessionData: SessionData = {
@@ -230,6 +235,7 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
     securePrompts: [],
     signIn: null,
     awsSso: null,
+    awsSsoRefresh: 0,
   })
   // persistSeen writes lastSeen through after an action. Only a new reference
   // is durable: markSeen and pruneSeen hand back their input when they
@@ -478,6 +484,14 @@ export function reduceBootstrap(state: AppState, payload: Bootstrap): AppState {
     securePrompts: payload.secure_prompts ?? [],
     signIn: payload.signin ?? null,
     awsSso: payload.aws_sso ?? null,
+    // A bootstrap that brings a refresh while the tab already had one is
+    // the same refresh, whose count stays; one that brings it back from
+    // nothing is a refresh the tab never saw and gets the next count
+    // (Ruling M23).
+    awsSsoRefresh:
+      state.awsSso === null && (payload.aws_sso ?? null) !== null
+        ? state.awsSsoRefresh + 1
+        : state.awsSsoRefresh,
   }
 }
 
@@ -745,7 +759,17 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
         // An event with neither a command nor a URL is not news: the same
         // state goes back, so nothing redraws and no listener fires.
         const awsSso = followAwsSso(state.awsSso, event)
-        return awsSso === state.awsSso ? state : { ...state, awsSso }
+        if (awsSso === state.awsSso) {
+          return state
+        }
+        // A refresh that starts from nothing is a new refresh, however
+        // familiar its command is (Ruling M23).
+        return {
+          ...state,
+          awsSso,
+          awsSsoRefresh:
+            state.awsSso === null && awsSso !== null ? state.awsSsoRefresh + 1 : state.awsSsoRefresh,
+        }
       }
       if (event.type === 'aws_sso_auth_result') {
         return {
