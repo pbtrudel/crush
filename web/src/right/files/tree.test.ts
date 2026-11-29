@@ -196,6 +196,52 @@ describe('createFileTree', () => {
     expect(tree.get().levels['docs/sub']).toBeUndefined()
   })
 
+  // An open directory under one that reopens is read too: the refresh left
+  // it off screen, so its entries may have changed while nobody looked.
+  it('reads the open directories under one it reopens after a refresh', async () => {
+    const answers: Record<string, string[]> = { '': ['a'], a: ['b'], 'a/b': ['old.go'] }
+    const listDirectory = vi.fn(async (path: string) => listing(path, answers[path] ?? []))
+    const tree = createFileTree({ listDirectory })
+    tree.toggle('a')
+    await vi.waitFor(() => expect(tree.get().levels.a?.state).toBe('ready'))
+    tree.toggle('a/b')
+    await vi.waitFor(() => expect(tree.get().levels['a/b']?.state).toBe('ready'))
+    tree.toggle('a')
+    answers['a/b'] = ['fresh.go']
+    await tree.refresh()
+    tree.toggle('a')
+    await vi.waitFor(() => {
+      const level = tree.get().levels['a/b']
+      expect(level?.state === 'ready' ? level.entries.map((entry) => entry.name) : []).toEqual(['fresh.go'])
+    })
+  })
+
+  // A read that was on its way when its directory was forgotten must not
+  // leave an orphan level behind: a recreated directory would show it as
+  // fresh.
+  it('drops an answer whose directory was forgotten while it was on its way', async () => {
+    let release: (value: DirListing) => void = () => undefined
+    const answers: Record<string, string[]> = { '': ['a'], a: ['b'] }
+    const listDirectory = vi.fn((path: string) => {
+      if (path === 'a/b') {
+        return new Promise<DirListing>((resolve) => {
+          release = resolve
+        })
+      }
+      return Promise.resolve(listing(path, answers[path] ?? []))
+    })
+    const tree = createFileTree({ listDirectory })
+    tree.toggle('a')
+    await vi.waitFor(() => expect(tree.get().levels.a?.state).toBe('ready'))
+    const read = tree.load('a/b')
+    answers[''] = []
+    await tree.refresh()
+    expect(tree.get().levels.a, 'the refresh forgot the directory').toBeUndefined()
+    release(listing('a/b', ['old.go']))
+    await read
+    expect(tree.get().levels['a/b'], 'the orphan answer is dropped').toBeUndefined()
+  })
+
   it('drops a level that answers after its parent has gone', async () => {
     let release: (value: DirListing) => void = () => undefined
     const listDirectory = vi.fn((path: string) => {

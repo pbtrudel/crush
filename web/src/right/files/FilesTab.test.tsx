@@ -137,6 +137,42 @@ describe('FilesTab', () => {
     expect(screen.queryByRole('treeitem', { name: /^old\.go/ })).toBeNull()
   })
 
+  // The Chromium repro: an open subdirectory under one that is reopened
+  // comes back with its new entries, without being opened again.
+  it('reads a nested open directory when its parent reopens after a refresh', async () => {
+    const files: Record<string, DirListing> = {
+      '': {
+        path: '',
+        entries: [{ name: 'internal', type: 'directory', size: 0, ignored: false }],
+        truncated: false,
+      },
+      internal: {
+        path: 'internal',
+        entries: [{ name: 'deep', type: 'directory', size: 0, ignored: false }],
+        truncated: false,
+      },
+      'internal/deep': {
+        path: 'internal/deep',
+        entries: [{ name: 'old.go', type: 'file', size: 1, ignored: false }],
+        truncated: false,
+      },
+    }
+    renderTab(false, files)
+    await userEvent.click(await screen.findByRole('treeitem', { name: /^internal/ }))
+    await userEvent.click(await screen.findByRole('treeitem', { name: /^deep/ }))
+    await screen.findByRole('treeitem', { name: /^old\.go/ })
+    await userEvent.click(screen.getByRole('treeitem', { name: /^internal/ }))
+    files['internal/deep'] = {
+      path: 'internal/deep',
+      entries: [{ name: 'fresh.go', type: 'file', size: 1, ignored: false }],
+      truncated: false,
+    }
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh the file tree' }))
+    await userEvent.click(screen.getByRole('treeitem', { name: /^internal/ }))
+    expect(await screen.findByRole('treeitem', { name: /^fresh\.go/ })).toBeInTheDocument()
+    expect(screen.queryByRole('treeitem', { name: /^old\.go/ })).toBeNull()
+  })
+
   it('words a refused level and offers to try again', async () => {
     const declined = vi.fn(async (): Promise<DirListing> => {
       throw new HttpError(404, 'not_found', 'server text')

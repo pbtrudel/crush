@@ -53,6 +53,14 @@ export function createFileTree(api: Pick<RightApi, 'listDirectory'>): FileTreeSt
   // entries may have changed while nobody looked, so reopening one reads
   // it again.
   const stale = new Set<string>()
+  // forgets counts the directories dropped from the tree, and forgottenAt
+  // records when each of those was dropped. A read captures the count when
+  // it starts, so an answer that crosses a forget is dropped instead of
+  // leaving an orphan level behind. The marks of forgets no read in flight
+  // can still be older than are trimmed, so the map stays small.
+  let forgets = 0
+  const forgottenAt = new Map<string, number>()
+  const began = new Map<string, number>()
 
   const setLevel = (path: string, level: Level) =>
     store.set((state) => ({ levels: { ...state.levels, [path]: level } }))
@@ -62,6 +70,10 @@ export function createFileTree(api: Pick<RightApi, 'listDirectory'>): FileTreeSt
   const forget = (paths: string[]): void => {
     if (paths.length === 0) {
       return
+    }
+    forgets += 1
+    for (const path of paths) {
+      forgottenAt.set(path, forgets)
     }
     store.set((state) => {
       const under = (path: string) => paths.some((root) => path === root || path.startsWith(`${root}/`))
@@ -111,17 +123,47 @@ export function createFileTree(api: Pick<RightApi, 'listDirectory'>): FileTreeSt
     return [...new Set([...Object.keys(levels), ...expanded].filter((entry) => entry.startsWith(prefix)))]
   }
 
-  const settle = (path: string, level: Level): void => {
+  // forgottenSince reports whether path, or a directory above it, was
+  // dropped from the tree after a read began.
+  const forgottenSince = (path: string, started: number): boolean => {
+    for (let dir = path; ; dir = parentPath(dir)) {
+      const at = forgottenAt.get(dir)
+      if (at !== undefined && at > started) {
+        return true
+      }
+      if (dir === '') {
+        return false
+      }
+    }
+  }
+
+  // trimForgets drops the marks no read in flight can be older than: a
+  // mark only matters to a read that started before it.
+  const trimForgets = (): void => {
+    let oldest = Number.POSITIVE_INFINITY
+    for (const started of began.values()) {
+      oldest = Math.min(oldest, started)
+    }
+    for (const [path, at] of forgottenAt) {
+      if (at <= oldest) {
+        forgottenAt.delete(path)
+      }
+    }
+  }
+
+  const settle = (path: string, level: Level, started: number): void => {
     inflight.delete(path)
+    began.delete(path)
     stale.delete(path)
-    if (!keepable(path)) {
+    if (!keepable(path) || forgottenSince(path, started)) {
       forget([path])
-      return
+    } else {
+      setLevel(path, level)
+      if (level.state === 'ready') {
+        prune(path, level.entries)
+      }
     }
-    setLevel(path, level)
-    if (level.state === 'ready') {
-      prune(path, level.entries)
-    }
+    trimForgets()
   }
 
   const load = (path: string): Promise<void> => {
@@ -129,13 +171,15 @@ export function createFileTree(api: Pick<RightApi, 'listDirectory'>): FileTreeSt
     if (running !== undefined) {
       return running
     }
+    const started = forgets
+    began.set(path, started)
     if (store.get().levels[path]?.state !== 'ready') {
       setLevel(path, { state: 'loading' })
     }
     const task = api.listDirectory(path).then(
-      (listing) => settle(path, { state: 'ready', entries: listing.entries, truncated: listing.truncated }),
+      (listing) => settle(path, { state: 'ready', entries: listing.entries, truncated: listing.truncated }, started),
       (cause: unknown) => {
-        settle(path, { state: 'error', message: listProblem(cause) })
+        settle(path, { state: 'error', message: listProblem(cause) }, started)
         if (path !== '' && cause instanceof HttpError && cause.code === 'not_found') {
           forget(descendants(path))
         }
@@ -178,11 +222,17 @@ export function createFileTree(api: Pick<RightApi, 'listDirectory'>): FileTreeSt
         store.set({ expanded: expanded.filter((entry) => entry !== path) })
         return
       }
-      store.set({ expanded: [...expanded, path] })
-      const level = levels[path]
-      if (level === undefined || level.state === 'error' || stale.has(path)) {
-        stale.delete(path)
-        void load(path)
+      const next = [...expanded, path]
+      store.set({ expanded: next })
+      // Every level that comes back on screen is read: the one just opened,
+      // and any open directory under it the refresh left off screen.
+      for (const shown of onScreen({ expanded: next })) {
+        const level = levels[shown]
+        const unread = shown === path && (level === undefined || level.state === 'error')
+        if (unread || stale.has(shown)) {
+          stale.delete(shown)
+          void load(shown)
+        }
       }
     },
     refresh: async () => {
