@@ -712,6 +712,9 @@ describe('the right column', () => {
       // 940 px holds the rail's 56 + 400 + 320 and the rules, not the 280.
       expect(screen.getByRole('complementary', { name: 'Side panel' }).dataset.overlay).toBe('true')
       expect(container.querySelector('main')?.hasAttribute('inert')).toBe(true)
+      // Ruling R16: only the conversation goes inert; the sidebar keeps
+      // its controls, so its collapse still works beside the overlay.
+      expect(screen.getByTestId('sidebar-panel').hasAttribute('inert')).toBe(false)
 
       await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
       expect(screen.getByRole('complementary', { name: 'Side panel' }).dataset.overlay).toBe('false')

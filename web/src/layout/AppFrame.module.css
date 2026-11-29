@@ -259,4 +259,15 @@
   .frame[data-collapsed='true'][data-right-overlay='true']:has(> .right) {
     grid-template-columns: var(--crush-layout-sidebar-rail) 0 minmax(0, 1fr);
   }
+
+  /* Ruling R16: the overlay starts at the sidebar's right edge (the
+   * rail's when collapsed), so the sidebar stays visible and its controls
+   * stay usable while the panel covers the conversation. */
+  .frame[data-right-overlay='true'] .right {
+    left: var(--crush-sidebar-width, var(--crush-layout-sidebar-default));
+  }
+
+  .frame[data-collapsed='true'][data-right-overlay='true'] .right {
+    left: var(--crush-layout-sidebar-rail);
+  }
 }
