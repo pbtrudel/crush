@@ -122,6 +122,25 @@ describe('toast colours', () => {
       }
     }
   })
+
+  // The action is a text button in the card's own ink, so each card's pair
+  // is its contrast: the info ink on a plain toast and the error ink on a
+  // refusal, both on the opaque toast surface.
+  it('keeps the toast action at 4.5:1 on a toast and on an error in both themes', () => {
+    const source = toaster.replace(/\/\*[\s\S]*?\*\//g, '')
+    const action = /\.action\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect(/color:\s*inherit/.test(action)).toBe(true)
+    expect(/background:\s*transparent/.test(action)).toBe(true)
+    for (const [sheet, local] of [
+      [light, lightToaster],
+      [dark, darkToaster],
+    ] as const) {
+      const surface = rgbOf(local.get('toast-bg') ?? '', sheet)
+      for (const ink of ['toast-fg', 'toast-error-fg']) {
+        expect(contrast(rgbOf(local.get(ink) ?? '', sheet), surface), ink).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  })
 })
 
 describe('end-of-turn colours', () => {

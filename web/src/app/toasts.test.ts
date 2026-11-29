@@ -46,6 +46,16 @@ describe('createToasts', () => {
     expect(toasts.get()).toHaveLength(3)
   })
 
+  it('keeps the action of the newest repeat', () => {
+    const toasts = createToasts()
+    const first = { label: 'Sign in', run: () => undefined }
+    const second = { label: 'Sign in', run: () => undefined }
+    toasts.push('error', 'anthropic asked you to sign in again.', first)
+    toasts.push('error', 'anthropic asked you to sign in again.', second)
+    expect(toasts.get()).toHaveLength(1)
+    expect(toasts.get()[0].action).toBe(second)
+  })
+
   it('gives up an info toast before an error when the stack overflows', () => {
     const toasts = createToasts()
     toasts.push('error', 'refused 0')

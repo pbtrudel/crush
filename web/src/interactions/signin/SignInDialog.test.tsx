@@ -9,10 +9,10 @@ import { memoryStorage } from '../../app/storage'
 import { ToastContext, createToasts } from '../../app/toasts'
 import { createAppStore } from '../../store/app'
 import type { InteractionApi, KeySignInResult, SignInTarget } from '../api'
-import { resetSignInCompletion } from './completion'
-import { createSignInLauncher, type SignInRequest } from './launcher'
+import { resetSignInCompletion, signedInText } from './completion'
+import { createSignInLauncher, type SignInLauncher, type SignInRequest } from './launcher'
 import { startFlow } from './OAuthFlow'
-import SignInDialog, { signedInText } from './SignInDialog'
+import SignInDialog from './SignInDialog'
 import SignInWatch from './SignInWatch'
 
 // inert is the attribute React 18 types do not know; App passes it the same
@@ -143,6 +143,36 @@ function setupReopening(signInKey: InteractionApi['signInKey']) {
   }
   render(<Harness />)
   return { launcher, toasts }
+}
+
+// setupLauncher mounts the dialog the way App does: it appears and goes
+// with the launcher, and every open is a new request with a new id, so the
+// dialog starts over (Task 12 carry A).
+function setupLauncher(
+  api: InteractionApi,
+  open: (store: ReturnType<typeof createAppStore>, launcher: SignInLauncher) => void,
+) {
+  const store = createAppStore(memoryStorage())
+  const toasts = createToasts()
+  const launcher = createSignInLauncher()
+  open(store, launcher)
+  function Harness() {
+    const request = useSyncExternalStore(launcher.subscribe, launcher.get)
+    return (
+      <ToastContext.Provider value={toasts}>
+        <SignInWatch store={store} />
+        {request === null ? null : (
+          <SignInDialog key={request.id} api={api} store={store} launcher={launcher} request={request} />
+        )}
+      </ToastContext.Provider>
+    )
+  }
+  render(<Harness />)
+  return { store, toasts, launcher }
+}
+
+function targetOf(id: string): SignInTarget {
+  return targets.find((target) => target.id === id) as SignInTarget
 }
 
 describe('SignInDialog', () => {
@@ -874,5 +904,235 @@ describe('SignInDialog', () => {
     expect(await screen.findByRole('button', { name: 'Start the sign-in' })).toBeInTheDocument()
     expect(screen.getByRole('dialog', { name: 'Sign in to GitHub Copilot' })).toBeInTheDocument()
     expect(signInStart).not.toHaveBeenCalled()
+  })
+
+  // Task 12 carry A: a re-open while a key check is out must give the
+  // person a working form again, not one stuck at "Checking…".
+  it('gives a re-opened provider a fresh form while its key check is out', async () => {
+    const pending = deferred()
+    const signInKey = vi.fn(async () => pending.promise)
+    const { launcher, toasts } = setupLauncher(
+      { signInProviders: async () => targets, signInKey } as unknown as InteractionApi,
+      (_store, opened) => opened.open('openrouter'),
+    )
+    const field = await screen.findByLabelText('API key')
+    await userEvent.type(field, 'sk-or-1')
+    tick(600)
+    await userEvent.keyboard('{Enter}')
+    expect(screen.getByRole('button', { name: 'Checking…' })).toBeInTheDocument()
+    await act(async () => {
+      launcher.open('openrouter')
+    })
+    expect(await screen.findByRole('button', { name: 'Save key' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Checking…' })).toBeNull()
+    // The first request's answer still speaks, and it closes nothing: the
+    // dialog on screen is another one (Ruling M20).
+    await act(async () => {
+      pending.resolve({ signed_in: true, model_applied: false, reason: '' })
+    })
+    expect(toasts.get()).toMatchObject([{ tone: 'info', text: signedInText('OpenRouter') }])
+    expect(launcher.get()).not.toBeNull()
+  })
+
+  // Ruling M21: the request the opener's click began wins over a flow that
+  // merely waits for the same provider.
+  it('opens on the flow the caller started over the one that was waiting', async () => {
+    const pending = deferredSignIn()
+    const signInStart = vi.fn(() => pending.promise)
+    const api = { signInProviders: async () => targets, signInStart } as unknown as InteractionApi
+    const copilot = targetOf('copilot')
+    const { store } = setupLauncher(api, (store, launcher) => {
+      store.set({
+        signIn: { flow_id: 'f7', provider: 'copilot', state: 'waiting', kind: 'device', user_code: 'OLD-CODE' },
+      })
+      launcher.open('copilot', startFlow(api, store, copilot))
+    })
+    expect(await screen.findByText('Starting the sign-in…')).toBeInTheDocument()
+    expect(screen.queryByText('OLD-CODE')).toBeNull()
+    await act(async () => {
+      pending.resolve({
+        flow_id: 'f8',
+        provider: 'copilot',
+        state: 'waiting',
+        kind: 'device',
+        user_code: 'NEW-CODE',
+      })
+    })
+    expect(await screen.findByText('NEW-CODE')).toBeInTheDocument()
+    expect(signInStart).toHaveBeenCalledTimes(1)
+    expect(store.get().signIn).toMatchObject({ flow_id: 'f8' })
+  })
+
+  // A start whose view never mounts still writes its flow to the store and
+  // cancels it while it waits (Task 12 carry from the Task 11 re-review).
+  it('cancels a start it never showed when the provider list fails', async () => {
+    const pending = deferredSignIn()
+    const signInStart = vi.fn(() => pending.promise)
+    const signInCancel = vi.fn(async () => undefined)
+    const api = {
+      signInProviders: async () => {
+        throw new HttpError(502, 'providers_unavailable', 'The provider list is not available yet.')
+      },
+      signInStart,
+      signInCancel,
+    } as unknown as InteractionApi
+    const copilot = targetOf('copilot')
+    const { toasts } = setupLauncher(api, (store, launcher) => {
+      launcher.open('copilot', startFlow(api, store, copilot))
+    })
+    expect(await screen.findByText('The provider list is not available yet.')).toBeInTheDocument()
+    await act(async () => {
+      pending.resolve({ flow_id: 'f1', provider: 'copilot', state: 'waiting', kind: 'device', user_code: 'AB-CD' })
+    })
+    await vi.waitFor(() => expect(signInCancel).toHaveBeenCalledWith('f1'))
+    expect(toasts.get()).toEqual([])
+  })
+
+  it('cancels a start for a provider it cannot sign in to', async () => {
+    const pending = deferredSignIn()
+    const signInStart = vi.fn(() => pending.promise)
+    const signInCancel = vi.fn(async () => undefined)
+    const api = {
+      signInProviders: async () => targets.filter((target) => target.id !== 'copilot'),
+      signInStart,
+      signInCancel,
+    } as unknown as InteractionApi
+    const copilot = targetOf('copilot')
+    setupLauncher(api, (store, launcher) => {
+      launcher.open('copilot', startFlow(api, store, copilot))
+    })
+    expect(await screen.findByText('Crush cannot sign in to that provider here.')).toBeInTheDocument()
+    await act(async () => {
+      pending.resolve({ flow_id: 'f1', provider: 'copilot', state: 'waiting', kind: 'device', user_code: 'AB-CD' })
+    })
+    await vi.waitFor(() => expect(signInCancel).toHaveBeenCalledWith('f1'))
+  })
+
+  it('cancels a start whose dialog closed before it had a view', async () => {
+    const pending = deferredSignIn()
+    const signInStart = vi.fn(() => pending.promise)
+    const signInCancel = vi.fn(async () => undefined)
+    const listed = new Promise<SignInTarget[]>(() => undefined)
+    const api = {
+      signInProviders: () => listed,
+      signInStart,
+      signInCancel,
+    } as unknown as InteractionApi
+    const copilot = targetOf('copilot')
+    const { launcher } = setupLauncher(api, (store, opened) => {
+      opened.open('copilot', startFlow(api, store, copilot))
+    })
+    expect(await screen.findByText('Loading providers…')).toBeInTheDocument()
+    tick(600)
+    await userEvent.keyboard('{Escape}')
+    expect(launcher.get()).toBeNull()
+    await act(async () => {
+      pending.resolve({ flow_id: 'f1', provider: 'copilot', state: 'waiting', kind: 'device', user_code: 'AB-CD' })
+    })
+    await vi.waitFor(() => expect(signInCancel).toHaveBeenCalledWith('f1'))
+  })
+
+  // Task 12 carry from the Task 11 re-review: an imported Copilot login
+  // that answers after the close says so once, and is not cancelled.
+  it('says the sign-in finished when an imported flow answers after the close', async () => {
+    const pending = deferredSignIn()
+    const signInStart = vi.fn(() => pending.promise)
+    const signInCancel = vi.fn(async () => undefined)
+    const listed = new Promise<SignInTarget[]>(() => undefined)
+    const api = {
+      signInProviders: () => listed,
+      signInStart,
+      signInCancel,
+    } as unknown as InteractionApi
+    const copilot = targetOf('copilot')
+    const { launcher, toasts } = setupLauncher(api, (store, opened) => {
+      opened.open('copilot', startFlow(api, store, copilot))
+    })
+    await screen.findByText('Loading providers…')
+    tick(600)
+    await userEvent.keyboard('{Escape}')
+    expect(launcher.get()).toBeNull()
+    await act(async () => {
+      pending.resolve({
+        flow_id: 'f1',
+        provider: 'copilot',
+        provider_name: 'GitHub Copilot',
+        state: 'done',
+        kind: 'device',
+        user_code: 'AB-CD',
+        imported: true,
+      })
+    })
+    await vi.waitFor(() => expect(toasts.get()).toHaveLength(1))
+    expect(toasts.get()).toMatchObject([{ tone: 'info', text: signedInText('GitHub Copilot') }])
+    expect(signInCancel).not.toHaveBeenCalled()
+  })
+
+  it('says nothing when a cancel finds no sign-in running', async () => {
+    const pending = deferredSignIn()
+    const signInStart = vi.fn(() => pending.promise)
+    const signInCancel = vi.fn(async () => {
+      throw new HttpError(404, 'no_flow', 'no such sign-in is running')
+    })
+    const listed = new Promise<SignInTarget[]>(() => undefined)
+    const api = {
+      signInProviders: () => listed,
+      signInStart,
+      signInCancel,
+    } as unknown as InteractionApi
+    const copilot = targetOf('copilot')
+    const { launcher, toasts } = setupLauncher(api, (store, opened) => {
+      opened.open('copilot', startFlow(api, store, copilot))
+    })
+    await screen.findByText('Loading providers…')
+    tick(600)
+    await userEvent.keyboard('{Escape}')
+    expect(launcher.get()).toBeNull()
+    await act(async () => {
+      pending.resolve({ flow_id: 'f1', provider: 'copilot', state: 'waiting', kind: 'device', user_code: 'AB-CD' })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(signInCancel).toHaveBeenCalledWith('f1')
+    expect(toasts.get()).toEqual([])
+  })
+
+  it('follows a flow it left saving after the start answered', async () => {
+    const pending = deferredSignIn()
+    const signInStart = vi.fn(() => pending.promise)
+    const signInCancel = vi.fn(async () => undefined)
+    const listed = new Promise<SignInTarget[]>(() => undefined)
+    const api = {
+      signInProviders: () => listed,
+      signInStart,
+      signInCancel,
+    } as unknown as InteractionApi
+    const copilot = targetOf('copilot')
+    const { launcher, store, toasts } = setupLauncher(api, (store, opened) => {
+      opened.open('copilot', startFlow(api, store, copilot))
+    })
+    await screen.findByText('Loading providers…')
+    tick(600)
+    await userEvent.keyboard('{Escape}')
+    expect(launcher.get()).toBeNull()
+    await act(async () => {
+      pending.resolve({
+        flow_id: 'f1',
+        provider: 'copilot',
+        provider_name: 'GitHub Copilot',
+        state: 'saving',
+      })
+    })
+    await vi.waitFor(() => expect(store.get().signIn).toMatchObject({ flow_id: 'f1', state: 'saving' }))
+    act(() =>
+      store.applyFrame({
+        seq: 1,
+        type: 'signin',
+        payload: { flow_id: 'f1', provider: 'copilot', provider_name: 'GitHub Copilot', state: 'done' },
+      }),
+    )
+    await vi.waitFor(() => expect(toasts.get()).toHaveLength(1))
+    expect(toasts.get()).toMatchObject([{ tone: 'info', text: signedInText('GitHub Copilot') }])
+    expect(signInCancel).not.toHaveBeenCalled()
   })
 })

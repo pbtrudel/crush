@@ -23,6 +23,7 @@ import { swallowButtonKey, withinReflex } from '../reflex'
 import { watchSignIn } from './completion'
 import { hostOf, webHref } from './links'
 import styles from './SignInDialog.module.css'
+import { abandonStart, isStartAbandoned } from './start'
 
 // FlowStart is a flow request in flight. generation is the signInGeneration
 // read when the request left (Ruling M9): a signin frame that landed since
@@ -69,7 +70,11 @@ export function waitingFlow(flow: SignInState | null, target: SignInTarget): Sig
 // Ruling M9 requires, and captures the generation its answer belongs to.
 // The refusal is observed by the view; this catch only keeps a request
 // whose view never mounted from becoming an unhandled rejection.
-export function startFlow(api: InteractionApi, store: Store<AppState>, target: SignInTarget): FlowStart {
+export function startFlow(
+  api: Pick<InteractionApi, 'signInStart'>,
+  store: Pick<Store<AppState>, 'get'>,
+  target: SignInTarget,
+): FlowStart {
   const generation = store.get().signInGeneration
   const answer = api.signInStart(target.id)
   void answer.catch(() => undefined)
@@ -109,9 +114,11 @@ export default function OAuthFlow({
   const flow = useStore(store, (state) => state.signIn)
   // flowId is the flow this view owns: one already waiting when the view
   // opened, one it picks up later, or the one its request answered. It is
-  // never moved to another flow's id.
-  const [flowId, setFlowId] = useState<string | null>(
-    () => waitingFlow(store.get().signIn, target)?.flow_id ?? null,
+  // never moved to another flow's id. A request the opener's click already
+  // began wins over a flow that merely waits (Ruling M21): that flow is
+  // what the store names when the answer lands.
+  const [flowId, setFlowId] = useState<string | null>(() =>
+    start === null ? (waitingFlow(store.get().signIn, target)?.flow_id ?? null) : null,
   )
   const [pending, setPending] = useState<FlowStart | null>(start)
   const [startFailure, setStartFailure] = useState<string | null>(null)
@@ -138,10 +145,10 @@ export default function OAuthFlow({
   // takes the store over, that state is what the view still reports: an
   // ended sign-in, never "Starting…" forever.
   const lastOwn = useRef<SignInState | null>(null)
-  // abandoned is the request whose view closed before its answer landed:
-  // its answer cancels the flow it created. The intent comes from the close
-  // path, never a cleanup (Ruling M9).
-  const abandoned = useRef<FlowStart | null>(null)
+  // answered is the request whose answer this view has handled. A close
+  // after it landed settles the flow it created through the flow id, not
+  // through the request again.
+  const answered = useRef<FlowStart | null>(null)
 
   const matched = flow !== null && flowId !== null && flow.flow_id === flowId ? flow : null
   const replaced = flowId !== null && matched === null
@@ -173,8 +180,8 @@ export default function OAuthFlow({
   // The request made by the click that opened the view is observed here,
   // never sent here (Ruling M9). Its answer is applied even after the view
   // is gone, because the flow it names is really running; only the view's
-  // own state is dropped. A request the close path abandoned cancels the
-  // flow its answer names.
+  // own state is dropped. A request the close or switch path abandoned is
+  // settled by that path (start.ts), never adopted here.
   useEffect(() => {
     if (pending === null) {
       return
@@ -182,18 +189,20 @@ export default function OAuthFlow({
     let live = true
     pending.answer.then(
       (answer) => {
-        store.applySignIn(answer, pending.generation)
-        const dropped = abandoned.current === pending
-        if (dropped) {
-          abandoned.current = null
-          void api.signInCancel(answer.flow_id).catch((cause: unknown) => toasts.push('error', errorText(cause)))
+        // StrictMode's second effect observes the same answer again, and
+        // it is the live one: applying the answer twice writes the same
+        // state, while the marker tells the close path it landed.
+        answered.current = pending
+        if (isStartAbandoned(pending)) {
+          return
         }
-        if (live && !dropped) {
+        store.applySignIn(answer, pending.generation)
+        if (live) {
           setFlowId(answer.flow_id)
         }
       },
       (cause: unknown) => {
-        if (live) {
+        if (live && !isStartAbandoned(pending)) {
           setStartFailure(errorText(cause))
         }
       },
@@ -201,7 +210,7 @@ export default function OAuthFlow({
     return () => {
       live = false
     }
-  }, [api, pending, store, toasts])
+  }, [pending, store])
 
   // A flow that reached done finishes the dialog once, from the store's
   // current state for the flow this view owns.
@@ -252,10 +261,11 @@ export default function OAuthFlow({
   // stop is the close intent the dialog lifts through stopRef: it cancels
   // only the flow this view owns and still shows waiting, and it notes a
   // flow the gateway is already saving so its done still speaks. A request
-  // still in flight is abandoned, and its answer cancels what it created.
+  // still in flight is abandoned, and its answer settles what it created
+  // (start.ts).
   const stop = () => {
-    if (pending !== null) {
-      abandoned.current = pending
+    if (pending !== null && answered.current !== pending) {
+      abandonStart(api, store, toasts, pending)
     }
     if (flowId === null) {
       return

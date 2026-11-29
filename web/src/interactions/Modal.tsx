@@ -57,7 +57,9 @@ export default function Modal({ labelledBy, describedBy, busy = false, onEscape,
 
   useLayoutEffect(() => {
     const node = dialog.current
-    if (node === null) {
+    // A dialog that opens under another one is inert: the sign-in under a
+    // secure prompt must not take the focus from the dialog on top.
+    if (node === null || node.closest('[inert]') !== null) {
       return
     }
     if (opening.current === null) {

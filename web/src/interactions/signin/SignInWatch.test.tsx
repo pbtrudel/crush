@@ -5,9 +5,8 @@ import type { SignInState } from '../../api/wire'
 import { memoryStorage } from '../../app/storage'
 import { ToastContext, createToasts } from '../../app/toasts'
 import { createAppStore } from '../../store/app'
-import { resetSignInCompletion, watchSignIn } from './completion'
+import { resetSignInCompletion, signedInText, watchSignIn } from './completion'
 import SignInWatch from './SignInWatch'
-import { signedInText } from './SignInDialog'
 
 const saving: SignInState = {
   flow_id: 'f1',

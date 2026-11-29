@@ -3,6 +3,13 @@
 // the dialog is gone by then, so its `signin` frame is the only witness.
 // The sets are per page, like the launcher: one tab has one dialog.
 
+// signedInText is what the tab says when a sign-in finishes, whoever
+// watched it end: the dialog, the watcher or the start an opener
+// abandoned.
+export function signedInText(name: string): string {
+  return `Signed in to ${name}.`
+}
+
 const watched = new Set<string>()
 const announced = new Set<string>()
 

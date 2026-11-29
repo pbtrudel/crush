@@ -3,8 +3,7 @@ import { useEffect } from 'react'
 import { useToasts } from '../../app/toasts'
 import type { AppState, AppStore } from '../../store/app'
 import { useStore, type Store } from '../../store/store'
-import { announceSignIn, isWatchedSignIn, unwatchSignIn } from './completion'
-import { signedInText } from './SignInDialog'
+import { announceSignIn, isWatchedSignIn, signedInText, unwatchSignIn } from './completion'
 
 // SignInWatch announces a sign-in the dialog left saving when it closed:
 // the flow finishes after the dialog is gone, and the frame is the only

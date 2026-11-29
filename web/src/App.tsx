@@ -10,6 +10,7 @@ import Unreachable from './app/Unreachable'
 import { useGateway } from './app/useGateway'
 import ConversationContainer from './conversation/ConversationContainer'
 import { createInteractionApi } from './interactions/api'
+import { forwardInteractionNotices } from './interactions/notices'
 import SecurePromptDialog from './interactions/SecurePromptDialog'
 import SignInDialog from './interactions/signin/SignInDialog'
 import SignInWatch from './interactions/signin/SignInWatch'
@@ -65,6 +66,12 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
   const interactions = useMemo(() => createInteractionApi(client), [client])
   const [launcher] = useState(createSignInLauncher)
   const signInRequest = useSyncExternalStore(launcher.subscribe, launcher.get)
+  // The store and the launcher live as long as the tab, so StrictMode's
+  // second subscribe replaces the first: one notice, one toast.
+  useEffect(
+    () => forwardInteractionNotices(store, toasts, launcher, interactions),
+    [store, toasts, launcher, interactions],
+  )
   const securePrompt = useStore(store, secureDialogPrompt)
   const modal = securePrompt !== null || signInRequest !== null
   // React 18 does not know the inert attribute, so it goes through as an
@@ -86,7 +93,16 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
       <SignInWatch store={store} />
       {signInRequest !== null ? (
         <div {...signInInert}>
-          <SignInDialog api={interactions} store={store} launcher={launcher} request={signInRequest} />
+          {/* A re-open is a new request: keying on its id starts every
+              form over, so a toast action that re-targets the dialog never
+              leaves a key check stuck at "Checking…" (Task 12 carry). */}
+          <SignInDialog
+            key={signInRequest.id}
+            api={interactions}
+            store={store}
+            launcher={launcher}
+            request={signInRequest}
+          />
         </div>
       ) : null}
       {securePrompt !== null ? (

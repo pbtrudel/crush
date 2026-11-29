@@ -7,6 +7,7 @@ import type { ApiClient } from './api/http'
 import type { StreamClient } from './api/stream'
 import type { SecurePrompt, SessionRow } from './api/wire'
 import { useGateway, type Gateway } from './app/useGateway'
+import { resetKnownProviders } from './interactions/signin/providers'
 import { createAppStore } from './store/app'
 import { memoryStorage } from './app/storage'
 import { setMediaQueryMatches } from './test/mediaQueries'
@@ -232,6 +233,8 @@ describe('sign-in', () => {
   beforeEach(() => {
     clock = 0
     vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    // The provider list a dialog read outlives it, per page.
+    resetKnownProviders()
   })
   afterEach(() => {
     vi.restoreAllMocks()
@@ -396,5 +399,146 @@ describe('sign-in', () => {
       expect(screen.queryByRole('dialog', { name: 'Sign in to a provider' })).toBeNull(),
     )
     await vi.waitFor(() => expect(document.activeElement).toBe(trigger))
+  })
+
+  // Task 12: the re-authentication toast starts the flow in its own click
+  // (Ruling M21) once the dialog has read the provider list, and the dialog
+  // opens on that flow rather than on its Start button.
+  it('opens the sign-in on the provider a toast names and starts its flow', async () => {
+    const store = readyStore()
+    const get = vi.fn(async (path: string) =>
+      path === '/api/auth/providers'
+        ? {
+            providers: [
+              { id: 'anthropic', name: 'Anthropic', configured: true, methods: ['api_key'], oauth_kind: '' },
+              { id: 'copilot', name: 'GitHub Copilot', configured: false, methods: ['oauth'], oauth_kind: 'device' },
+            ],
+          }
+        : path === '/api/providers'
+          ? { choices: [] }
+          : {},
+    )
+    const send = vi.fn(async (_method: string, path: string) => {
+      if (path === '/api/auth/provider/oauth/start') {
+        return {
+          flow_id: 'f1',
+          provider: 'copilot',
+          provider_name: 'GitHub Copilot',
+          state: 'waiting',
+          kind: 'device',
+          user_code: 'AB-CD',
+          verification_url: 'https://github.com/login/device',
+        }
+      }
+      return {}
+    })
+    vi.mocked(useGateway).mockReturnValue(
+      gateway({ store, client: { get, send } as unknown as ApiClient }),
+    )
+    render(<App />)
+    // Read the list once: the toast starts a flow only when it knows the
+    // provider's first offered method.
+    await openSignIn()
+    tick(600)
+    await userEvent.keyboard('{Escape}')
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    act(() => {
+      store.applyFrame({
+        seq: 1,
+        type: 'agent_event',
+        payload: { type: 'created', payload: { type: 're_authenticate', provider_id: 'copilot' } },
+      })
+    })
+    const notifications = screen.getByRole('region', { name: 'Notifications' })
+    expect(within(notifications).getByText('GitHub Copilot asked you to sign in again.')).toBeInTheDocument()
+    await userEvent.click(within(notifications).getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByText('AB-CD')).toBeInTheDocument()
+    expect(send).toHaveBeenCalledWith(
+      'POST',
+      '/api/auth/provider/oauth/start',
+      { provider: 'copilot' },
+      expect.anything(),
+    )
+    expect(screen.queryByRole('button', { name: 'Start the sign-in' })).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Sign in to GitHub Copilot' })).toBeInTheDocument()
+  })
+
+  // A sign-in the person already has open re-targets on the provider the
+  // toast names, and the toast's click leaves it on that provider's form.
+  it('re-targets a sign-in dialog that is already open', async () => {
+    const store = readyStore()
+    const get = vi.fn(async (path: string) =>
+      path === '/api/auth/providers'
+        ? {
+            providers: [
+              { id: 'anthropic', name: 'Anthropic', configured: true, methods: ['api_key'], oauth_kind: '' },
+              { id: 'openrouter', name: 'OpenRouter', configured: false, methods: ['api_key'], oauth_kind: '' },
+            ],
+          }
+        : path === '/api/providers'
+          ? { choices: [] }
+          : {},
+    )
+    vi.mocked(useGateway).mockReturnValue(
+      gateway({ store, client: { get, send: vi.fn() } as unknown as ApiClient }),
+    )
+    render(<App />)
+    await openSignIn()
+    expect(await screen.findByRole('button', { name: 'OpenRouter' })).toBeInTheDocument()
+    act(() => {
+      store.applyFrame({
+        seq: 1,
+        type: 'agent_event',
+        payload: { type: 'created', payload: { type: 're_authenticate', provider_id: 'anthropic' } },
+      })
+    })
+    const notifications = screen.getByRole('region', { name: 'Notifications' })
+    await userEvent.click(within(notifications).getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByRole('dialog', { name: 'Sign in to Anthropic' })).toBeInTheDocument()
+    expect(screen.getByLabelText('API key')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'OpenRouter' })).toBeNull()
+  })
+
+  // The toasts stay outside the inert shell, so their action runs while a
+  // dialog is open; a sign-in it opens goes under the secure prompt, which
+  // stays on top and keeps the focus.
+  it('opens the sign-in under a secure prompt when a toast action asks', async () => {
+    const store = readyStore()
+    const get = vi.fn(async (path: string) =>
+      path === '/api/auth/providers'
+        ? {
+            providers: [
+              { id: 'anthropic', name: 'Anthropic', configured: true, methods: ['api_key'], oauth_kind: '' },
+            ],
+          }
+        : path === '/api/providers'
+          ? { choices: [] }
+          : {},
+    )
+    vi.mocked(useGateway).mockReturnValue(
+      gateway({ store, client: { get, send: vi.fn() } as unknown as ApiClient }),
+    )
+    render(<App />)
+    act(() => {
+      store.applyFrame({ seq: 1, type: 'secure_prompt', payload: { prompts: [gpgPrompt] } })
+    })
+    act(() => {
+      store.applyFrame({
+        seq: 2,
+        type: 'agent_event',
+        payload: { type: 'created', payload: { type: 're_authenticate', provider_id: 'anthropic' } },
+      })
+    })
+    const notifications = screen.getByRole('region', { name: 'Notifications' })
+    // The list was never read: the toast names the provider by its id.
+    expect(within(notifications).getByText('anthropic asked you to sign in again.')).toBeInTheDocument()
+    await userEvent.click(within(notifications).getByRole('button', { name: 'Sign in' }))
+    const signIn = await screen.findByRole('dialog', { name: 'Sign in to Anthropic' })
+    const secure = screen.getByRole('dialog', { name: 'GPG passphrase' })
+    expect(signIn.closest('[inert]')).not.toBeNull()
+    expect(secure.closest('[inert]')).toBeNull()
+    // The secure prompt stays on top and keeps the keyboard: the toast
+    // that held the focus is gone, and the inert shell cannot take it.
+    expect(secure.contains(document.activeElement)).toBe(true)
   })
 })

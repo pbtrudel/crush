@@ -9,10 +9,12 @@ import type { InteractionApi, SignInTarget } from '../api'
 import Modal, { writesText } from '../Modal'
 import modal from '../Modal.module.css'
 import { swallowButtonKey, withinReflex } from '../reflex'
-import { announceSignIn } from './completion'
+import { announceSignIn, signedInText } from './completion'
 import KeyForm from './KeyForm'
 import OAuthFlow, { startFlow, waitingFlow, type FlowStart } from './OAuthFlow'
 import type { SignInLauncher, SignInRequest } from './launcher'
+import { firstOfferedMethod, offeredMethods, rememberProviders } from './providers'
+import { abandonStart } from './start'
 import styles from './SignInDialog.module.css'
 
 export interface SignInDialogProps {
@@ -31,10 +33,6 @@ export type SignInView =
   | { kind: 'key'; target: SignInTarget }
   | { kind: 'oauth'; target: SignInTarget; start: FlowStart | null }
 
-// offeredMethods are the methods this dialog can run: a key, and the
-// provider's own OAuth flow.
-export const offeredMethods: readonly string[] = ['oauth', 'api_key']
-
 // askedNote explains an open on a provider the gateway did not offer,
 // instead of leaving the person on a list they did not ask for.
 const askedNote = 'Crush cannot sign in to that provider here.'
@@ -44,14 +42,10 @@ function hasBoth(target: SignInTarget): boolean {
   return target.methods.includes('oauth') && target.methods.includes('api_key')
 }
 
-export function signedInText(name: string): string {
-  return `Signed in to ${name}.`
-}
-
 // viewFor opens a provider on its first offered method. The OAuth branch is
 // a request-less view: the caller adds the flow its click starts.
 function viewFor(target: SignInTarget, method?: string): SignInView {
-  const chosen = method ?? target.methods.find((entry) => offeredMethods.includes(entry))
+  const chosen = method ?? firstOfferedMethod(target)
   return chosen === 'oauth' ? { kind: 'oauth', target, start: null } : { kind: 'key', target }
 }
 
@@ -91,6 +85,7 @@ export default function SignInDialog({ api, store, launcher, request }: SignInDi
           return
         }
         const offered = list.filter((target) => target.methods.some((method) => offeredMethods.includes(method)))
+        rememberProviders(offered)
         setTargets(offered)
         setNote(null)
         // A flow that still waits, from a reload or another tab, is picked
@@ -103,32 +98,56 @@ export default function SignInDialog({ api, store, launcher, request }: SignInDi
           (request.provider === null || waiting.provider === request.provider)
             ? offered.find((target) => target.id === waiting.provider)
             : undefined
+        const asked = offered.find((target) => target.id === request.provider)
+        const askedView = asked === undefined ? null : viewFor(asked)
+        // A request the opener's click already began wins over a flow that
+        // merely waits (Ruling M21): that is the one the person asked for.
+        if (askedView !== null && askedView.kind === 'oauth' && request.start) {
+          setView({ ...askedView, start: request.start })
+          return
+        }
         if (resumed !== undefined) {
           setView({ kind: 'oauth', target: resumed, start: null })
           return
         }
-        const asked = offered.find((target) => target.id === request.provider)
-        if (asked !== undefined) {
-          // Opening on a provider is not a pick: without a start the OAuth
-          // view offers its own Start button, so no request leaves from an
-          // effect (Ruling M9). A request the opener's click already began
-          // (the re-authentication toast, Ruling M21) opens on that flow.
-          const askedView = viewFor(asked)
-          setView(askedView.kind === 'oauth' && request.start ? { ...askedView, start: request.start } : askedView)
+        if (askedView !== null) {
+          // A start the provider's offered method no longer shows has no
+          // view of its own; it must not wait invisibly.
+          abandonStart(api, store, toasts, request.start)
+          setView(askedView)
           return
         }
         if (request.provider !== null) {
           setNote(askedNote)
+          abandonStart(api, store, toasts, request.start)
         }
       },
       (cause: unknown) => {
         if (!controller.signal.aborted) {
           setFailure(errorText(cause))
+          abandonStart(api, store, toasts, request.start)
         }
       },
     )
     return () => controller.abort()
-  }, [api, request, store])
+  }, [api, request, store, toasts])
+
+  // A start the dialog never gave to a view is abandoned when the dialog
+  // goes (Ruling M21): its answer cancels the flow it created instead of
+  // leaving one waiting that nobody can see. A StrictMode remount, and a
+  // request the launcher still names, are not a close.
+  useEffect(() => {
+    return () => {
+      const start = request.start ?? null
+      if (start === null || launcher.get() === request) {
+        return
+      }
+      if (view.kind === 'oauth' && view.start === start) {
+        return
+      }
+      abandonStart(api, store, toasts, start)
+    }
+  }, [api, launcher, request, store, toasts, view])
 
   // A form the person opens takes the focus. One that opens on the provider
   // the launcher asked for keeps the Modal's choice when the opener writes

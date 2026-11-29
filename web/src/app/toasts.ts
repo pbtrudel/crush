@@ -6,16 +6,24 @@ import type { Store } from '../store/store'
 
 export type ToastTone = 'info' | 'error'
 
+// ToastAction is the one thing a toast can do besides go away: re-open a
+// sign-in, say. Running it dismisses the toast.
+export interface ToastAction {
+  label: string
+  run(): void
+}
+
 export interface Toast {
   id: number
   tone: ToastTone
   text: string
+  action?: ToastAction
 }
 
 export interface Toasts {
   get(): Toast[]
   subscribe(listener: () => void): () => void
-  push(tone: ToastTone, text: string): number
+  push(tone: ToastTone, text: string, action?: ToastAction): number
   dismiss(id: number): void
 }
 
@@ -58,19 +66,19 @@ export function createToasts(): Toasts {
         listeners.delete(listener)
       }
     },
-    push: (tone, text) => {
+    push: (tone, text, action) => {
       // A repeat of the newest toast is the same news: bump it, with the same
       // id and a fresh object so its clock starts over, instead of stacking a
-      // twin. An older twin is a different toast.
+      // twin. An older twin is a different toast. The newest action wins.
       const newest = items[items.length - 1]
       if (newest !== undefined && newest.tone === tone && newest.text === text) {
-        items = [...items.slice(0, -1), { id: newest.id, tone, text }]
+        items = [...items.slice(0, -1), { id: newest.id, tone, text, action }]
         emit()
         return newest.id
       }
       const id = next
       next += 1
-      items = fit([...items, { id, tone, text }])
+      items = fit([...items, { id, tone, text, action }])
       emit()
       return id
     },

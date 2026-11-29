@@ -1,0 +1,179 @@
+import { act, render } from '@testing-library/react'
+import { createElement, StrictMode, useEffect } from 'react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { memoryStorage } from '../app/storage'
+import { createToasts } from '../app/toasts'
+import type { Bootstrap } from '../api/wire'
+import { createAppStore } from '../store/app'
+import type { InteractionApi, SignInTarget } from './api'
+import { forwardInteractionNotices, reauthText } from './notices'
+import { rememberProviders, resetKnownProviders } from './signin/providers'
+
+const targets: SignInTarget[] = [
+  { id: 'anthropic', name: 'Anthropic', configured: true, methods: ['api_key'], oauth_kind: '' },
+  { id: 'openai', name: 'OpenAI', configured: false, methods: ['oauth', 'api_key'], oauth_kind: 'browser' },
+  { id: 'local', name: 'Local', configured: false, methods: ['api_key', 'oauth'], oauth_kind: 'device' },
+]
+const openai = targets[1]
+const local = targets[2]
+
+const bootstrap = {
+  version: 'test',
+  working_dir: '/repo',
+  current_session_id: '',
+  sessions: [],
+  model: {
+    id: 'm',
+    name: 'M',
+    provider: 'p',
+    context_window: 1,
+    agent_ready: true,
+    can_reason: false,
+    effort_levels: [],
+    reasoning_effort: '',
+    think: false,
+  },
+  agent_ready: true,
+  permission_mode: 'normal',
+  input_mode: 'code',
+  plan_ready_session_id: '',
+  lsp: {},
+  mcp: {},
+  agent_runs: [],
+  permissions: [],
+  questions: [],
+  secure_prompts: [],
+} as unknown as Bootstrap
+
+function api(): InteractionApi {
+  return {
+    signInStart: vi.fn(async () => ({ flow_id: 'f1', provider: 'openai', state: 'waiting', kind: 'browser' })),
+  } as unknown as InteractionApi
+}
+
+function reauth(store: ReturnType<typeof createAppStore>, provider: string): void {
+  store.applyFrame({
+    seq: 1,
+    type: 'agent_event',
+    payload: { type: 'created', payload: { type: 're_authenticate', provider_id: provider } },
+  })
+}
+
+beforeEach(() => {
+  resetKnownProviders()
+})
+
+describe('forwardInteractionNotices', () => {
+  it('turns a re-authentication into a toast that opens the sign-in', () => {
+    const store = createAppStore(memoryStorage())
+    const toasts = createToasts()
+    const signIn = { open: vi.fn() }
+    const stop = forwardInteractionNotices(store, toasts, signIn, api())
+    reauth(store, 'anthropic')
+    const [toast] = toasts.get()
+    expect(toast).toMatchObject({
+      tone: 'error',
+      text: reauthText('anthropic'),
+      action: { label: 'Sign in' },
+    })
+    toast.action?.run()
+    expect(signIn.open).toHaveBeenCalledWith('anthropic')
+    expect(store.get().notices).toEqual([])
+    stop()
+  })
+
+  // The gateway names a provider by its display name; the toast says it
+  // when the dialog has already read the list.
+  it('names the provider the gateway calls it', () => {
+    rememberProviders(targets)
+    const store = createAppStore(memoryStorage())
+    const toasts = createToasts()
+    const stop = forwardInteractionNotices(store, toasts, { open: vi.fn() }, api())
+    reauth(store, 'openai')
+    expect(toasts.get()).toMatchObject([{ tone: 'error', text: reauthText('OpenAI') }])
+    stop()
+  })
+
+  // Ruling M21: the flow starts in the toast's own click, so the dialog
+  // opens on it instead of on its Start button.
+  it('starts the flow from its own click for an OAuth provider', () => {
+    rememberProviders(targets)
+    const store = createAppStore(memoryStorage())
+    const toasts = createToasts()
+    const signIn = { open: vi.fn() }
+    const client = api()
+    const stop = forwardInteractionNotices(store, toasts, signIn, client)
+    reauth(store, 'openai')
+    toasts.get()[0].action?.run()
+    expect(client.signInStart).toHaveBeenCalledWith('openai')
+    expect(signIn.open).toHaveBeenCalledTimes(1)
+    const [provider, start] = signIn.open.mock.calls[0] as [string, { generation: number; answer: Promise<unknown> }]
+    expect(provider).toBe('openai')
+    expect(start.generation).toBe(store.get().signInGeneration)
+    expect(start.answer).toBeInstanceOf(Promise)
+    expect(openai.methods[0]).toBe('oauth')
+    stop()
+  })
+
+  // A provider whose first offered method is a key opens its form, where
+  // Save starts the check: no flow leaves from the toast.
+  it('starts no flow when the first offered method is a key', () => {
+    rememberProviders(targets)
+    const store = createAppStore(memoryStorage())
+    const toasts = createToasts()
+    const signIn = { open: vi.fn() }
+    const client = api()
+    const stop = forwardInteractionNotices(store, toasts, signIn, client)
+    reauth(store, 'local')
+    toasts.get()[0].action?.run()
+    expect(client.signInStart).not.toHaveBeenCalled()
+    expect(signIn.open).toHaveBeenCalledWith('local')
+    expect(local.methods).toEqual(['api_key', 'oauth'])
+    stop()
+  })
+
+  it('opens the provider without a flow while the list is unknown', () => {
+    const store = createAppStore(memoryStorage())
+    const toasts = createToasts()
+    const signIn = { open: vi.fn() }
+    const client = api()
+    const stop = forwardInteractionNotices(store, toasts, signIn, client)
+    reauth(store, 'openai')
+    toasts.get()[0].action?.run()
+    expect(client.signInStart).not.toHaveBeenCalled()
+    expect(signIn.open).toHaveBeenCalledWith('openai')
+    stop()
+  })
+
+  // StrictMode runs the shell's effect twice: the queue is what makes the
+  // two runs safe, so the notice is toasted once.
+  it('toasts a queued re-authentication once when the effect mounts twice', () => {
+    const store = createAppStore(memoryStorage())
+    const toasts = createToasts()
+    const signIn = { open: vi.fn() }
+    reauth(store, 'copilot')
+    function Notices() {
+      useEffect(() => forwardInteractionNotices(store, toasts, signIn, api()), [])
+      return null
+    }
+    act(() => {
+      render(createElement(StrictMode, null, createElement(Notices)))
+    })
+    expect(toasts.get()).toMatchObject([{ tone: 'error', text: reauthText('copilot') }])
+  })
+
+  // A bootstrap re-applied while the tab reconnects repeats no news: the
+  // notice was handed over once and the queue is empty.
+  it('says one re-authentication once when the bootstrap is applied again', () => {
+    const store = createAppStore(memoryStorage())
+    const toasts = createToasts()
+    const stop = forwardInteractionNotices(store, toasts, { open: vi.fn() }, api())
+    reauth(store, 'anthropic')
+    expect(toasts.get()).toHaveLength(1)
+    store.applyBootstrap(bootstrap)
+    expect(toasts.get()).toHaveLength(1)
+    expect(store.get().notices).toEqual([])
+    stop()
+  })
+})

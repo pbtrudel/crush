@@ -154,6 +154,55 @@ describe('Toaster', () => {
     expect(screen.queryByText('Note added')).toBeNull()
   })
 
+  it('runs a toast action and lets the toast go', async () => {
+    const toasts = createToasts()
+    const run = vi.fn()
+    render(<Toaster toasts={toasts} />)
+    act(() => {
+      toasts.push('error', 'anthropic asked you to sign in again.', { label: 'Sign in', run })
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('anthropic asked you to sign in again.')).toBeNull()
+  })
+
+  it('reaches a toast action from the keyboard', async () => {
+    const toasts = createToasts()
+    const run = vi.fn()
+    render(<Toaster toasts={toasts} />)
+    act(() => {
+      toasts.push('error', 'refused', { label: 'Sign in', run })
+    })
+    screen.getByRole('button', { name: 'Sign in' }).focus()
+    await userEvent.keyboard('{Enter}')
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('refused')).toBeNull()
+  })
+
+  // A bump is the same news with a fresh clock: the live region must not
+  // hear the text again, and a new action must not make it speak twice.
+  it('keeps the live region quiet when a bumped toast brings a new action', () => {
+    const toasts = createToasts()
+    const first = { label: 'Sign in', run: () => undefined }
+    const second = { label: 'Sign in', run: () => undefined }
+    render(<Toaster toasts={toasts} />)
+    act(() => {
+      toasts.push('error', 'anthropic asked you to sign in again.', first)
+    })
+    const alert = screen.getByRole('alert')
+    // The message is announced once, and the action's label is part of that
+    // one announcement rather than a second toast.
+    expect(alert.textContent).toBe('anthropic asked you to sign in again.Sign in')
+    const observer = new MutationObserver(() => undefined)
+    observer.observe(alert, { childList: true, characterData: true, subtree: true })
+    act(() => {
+      toasts.push('error', 'anthropic asked you to sign in again.', second)
+    })
+    expect(observer.takeRecords()).toEqual([])
+    observer.disconnect()
+    expect(toasts.get()[0].action).toBe(second)
+  })
+
   it('dismisses a toast from its button', async () => {
     const toasts = createToasts()
     render(<Toaster toasts={toasts} />)

@@ -7,10 +7,16 @@ export interface ToasterProps {
   toasts: Toasts
 }
 
-// focusMain moves focus to the shell's content region when a dismissed
-// toast had it: the dismiss button is about to unmount and focus would
-// otherwise fall to the body.
+// focusMain hands the focus a dismissed toast held back to the page: the
+// dialog on top when one stands, because the shell behind it is inert and
+// cannot take it, or the shell's content region otherwise.
 function focusMain(): void {
+  const dialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')]
+  const top = dialogs.filter((dialog) => dialog.closest('[inert]') === null).pop()
+  if (top !== undefined) {
+    top.focus()
+    return
+  }
   const region = document.querySelector('main')
   if (region instanceof HTMLElement) {
     region.focus()
@@ -102,6 +108,18 @@ function ToastItem({ toast, onDismiss }: ToastItemProps) {
   return (
     <div ref={item} className={toast.tone === 'error' ? styles.error : styles.toast}>
       <span className={styles.text}>{toast.text}</span>
+      {toast.action === undefined ? null : (
+        <button
+          type="button"
+          className={styles.action}
+          onClick={() => {
+            toast.action?.run()
+            onDismiss(toast.id)
+          }}
+        >
+          {toast.action.label}
+        </button>
+      )}
       <button type="button" className={styles.dismiss} aria-label="Dismiss" onClick={() => onDismiss(toast.id)} />
     </div>
   )
