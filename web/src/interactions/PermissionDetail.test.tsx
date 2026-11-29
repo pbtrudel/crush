@@ -47,7 +47,20 @@ describe('detailOf', () => {
       url: 'https://x.test',
       note: 'Find the docs',
     })
+    expect(detailOf(request('agentic_fetch', { prompt: 'Find the docs' }))).toEqual({
+      kind: 'url',
+      url: '',
+      note: 'Find the docs',
+    })
     expect(detailOf(request('mcp_fs_write', { path: 'x' }))).toEqual({ kind: 'generic', text: '{\n  "path": "x"\n}' })
+  })
+
+  it('pretty-prints the parameters an MCP tool sends as a JSON string', () => {
+    expect(detailOf(request('mcp_fs_write', '{"path":"x"}'))).toEqual({
+      kind: 'generic',
+      text: '{\n  "path": "x"\n}',
+    })
+    expect(detailOf(request('custom', 'not json'))).toEqual({ kind: 'generic', text: 'not json' })
   })
 
   it('falls back to the request path, and clips huge parameters', () => {
@@ -72,5 +85,11 @@ describe('PermissionDetail', () => {
     render(<PermissionDetail request={request('fetch', { url: 'javascript:alert(1)' })} />)
     expect(screen.getByText('javascript:alert(1)')).toBeInTheDocument()
     expect(screen.queryByRole('link')).toBeNull()
+  })
+
+  it('drops an empty address line', () => {
+    const { container } = render(<PermissionDetail request={request('agentic_fetch', { prompt: 'Find the docs' })} />)
+    expect(container.querySelectorAll('p')).toHaveLength(1)
+    expect(container.querySelector('p')).toHaveTextContent('Find the docs')
   })
 })

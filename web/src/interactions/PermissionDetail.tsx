@@ -29,7 +29,18 @@ function genericText(params: unknown): string {
   if (params === undefined || params === null) {
     return ''
   }
-  const text = typeof params === 'string' ? params : JSON.stringify(params, null, 2)
+  let text: string
+  if (typeof params === 'string') {
+    // An MCP tool sends its arguments as a JSON string (mcp-tools.go), so
+    // they are pretty-printed like any other tool's parameters.
+    try {
+      text = JSON.stringify(JSON.parse(params), null, 2)
+    } catch {
+      text = params
+    }
+  } else {
+    text = JSON.stringify(params, null, 2)
+  }
   return text.length > maxGenericChars ? `${text.slice(0, maxGenericChars)}…` : text
 }
 
@@ -102,7 +113,7 @@ export default function PermissionDetail({ request }: { request: PermissionReque
     case 'url':
       return (
         <>
-          <p className={styles.path}>{detail.url}</p>
+          {detail.url === '' ? null : <p className={styles.path}>{detail.url}</p>}
           {detail.note === '' ? null : <p className={styles.note}>{detail.note}</p>}
         </>
       )

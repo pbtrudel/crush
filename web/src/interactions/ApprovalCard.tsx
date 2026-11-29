@@ -24,9 +24,22 @@ export interface ApprovalCardProps {
 // as an IME commits, cannot answer for the person (Ruling M4).
 const reflexMs = 600
 
-// toolLabel names a tool the way the terminal does: underscores and dashes
-// become spaces and the first letter is capitalised.
+// titleCase capitalises every word of an MCP name, the way the terminal's
+// stringext.Capitalize does: underscores and dashes become spaces.
+function titleCase(name: string): string {
+  return name
+    .replace(/[_-]/g, ' ')
+    .replace(/(^|\s)(\p{Ll})/gu, (_whole, before: string, letter: string) => `${before}${letter.toUpperCase()}`)
+}
+
+// toolLabel names a tool the way the terminal does: an MCP tool as
+// "Server → Tool" (internal/ui/dialog/permissions.go renderToolName), any
+// other with underscores and dashes as spaces and a capital first letter.
 function toolLabel(name: string): string {
+  const mcp = /^mcp_([^_]+)_(.+)$/.exec(name)
+  if (mcp !== null) {
+    return `${titleCase(mcp[1])} → ${titleCase(mcp[2])}`
+  }
   const spaced = name.replace(/[_-]/g, ' ')
   return spaced.charAt(0).toUpperCase() + spaced.slice(1)
 }
@@ -56,6 +69,9 @@ export const ApprovalCard = forwardRef<HTMLElement, ApprovalCardProps>(function 
   const [busy, setBusy] = useState(false)
   const waiting = useRef(false)
   const mounted = useRef(true)
+  // activeId is the request the card shows now: an answer that settles after
+  // the card took another request must not clear that request's state.
+  const activeId = useRef(request.id)
   // started and lastPrintable are timestamps, compared on keydown: no timer
   // runs, so a second mount under StrictMode cannot leave one behind.
   const started = useRef(performance.now())
@@ -76,6 +92,7 @@ export const ApprovalCard = forwardRef<HTMLElement, ApprovalCardProps>(function 
   // frame that replaces the request object alone does not: the reset is
   // keyed on the id, never on object identity.
   useEffect(() => {
+    activeId.current = requestId
     started.current = performance.now()
     lastPrintable.current = Number.NEGATIVE_INFINITY
     waiting.current = false
@@ -84,14 +101,22 @@ export const ApprovalCard = forwardRef<HTMLElement, ApprovalCardProps>(function 
 
   const danger = request.danger !== ''
 
-  const answer = (action: GrantAction) => {
+  // answer settles one answer. A click on an approving button is refused
+  // for the card's first window, because the card takes the composer's place
+  // where Send and Stop sat; Deny is always available. The catch only clears
+  // the state of the request the answer was sent for.
+  const answer = (action: GrantAction, fromClick = false) => {
     if (waiting.current) {
       return
     }
+    if (fromClick && action !== 'deny' && performance.now() - started.current < reflexMs) {
+      return
+    }
+    const id = activeId.current
     waiting.current = true
     setBusy(true)
     onAnswer(action).catch(() => {
-      if (mounted.current) {
+      if (mounted.current && activeId.current === id) {
         waiting.current = false
         setBusy(false)
       }
@@ -100,6 +125,26 @@ export const ApprovalCard = forwardRef<HTMLElement, ApprovalCardProps>(function 
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const at = performance.now()
+    // A focused button answers its own Enter and Space, and Chromium fires a
+    // click per auto-repeat keydown. The card swallows that default action
+    // while a held key, an IME commit or the reflex window says the press was
+    // not meant for the button; otherwise the button acts.
+    if (
+      event.target instanceof Element &&
+      event.target.closest('button, a[href]') !== null &&
+      (event.key === 'Enter' || event.key === ' ')
+    ) {
+      if (
+        !event.defaultPrevented &&
+        (event.repeat ||
+          isComposingKey(event.nativeEvent) ||
+          compositionEnded.current ||
+          at - Math.max(started.current, lastPrintable.current) < reflexMs)
+      ) {
+        event.preventDefault()
+      }
+      return
+    }
     // A printable key restarts the window wherever it was typed on the card.
     if (printable(event)) {
       lastPrintable.current = at
@@ -108,9 +153,6 @@ export const ApprovalCard = forwardRef<HTMLElement, ApprovalCardProps>(function 
       return
     }
     if (event.key !== 'Enter' && event.key !== 'Escape') {
-      return
-    }
-    if (event.key === 'Enter' && event.target instanceof Element && event.target.closest('button, a[href]') !== null) {
       return
     }
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
@@ -172,7 +214,7 @@ export const ApprovalCard = forwardRef<HTMLElement, ApprovalCardProps>(function 
             type="button"
             className={clsx(styles.button, styles.approve)}
             aria-disabled={busy}
-            onClick={() => answer('allow_session')}
+            onClick={() => answer('allow_session', true)}
           >
             Allow for session
           </button>
@@ -180,7 +222,7 @@ export const ApprovalCard = forwardRef<HTMLElement, ApprovalCardProps>(function 
             type="button"
             className={clsx(styles.allow, styles.approve)}
             aria-disabled={busy}
-            onClick={() => answer('allow')}
+            onClick={() => answer('allow', true)}
           >
             Allow
           </button>
