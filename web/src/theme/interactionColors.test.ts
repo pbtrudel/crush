@@ -220,6 +220,20 @@ describe('dialog and notice colours', () => {
     expect(notices.darkLocal.get('notice-surface')).toBe('var(--dsw-alias-bg-layer-2)')
     expect(rgbOf(notices.darkLocal.get('notice-surface') ?? '', dark)).toEqual([44, 44, 46])
   })
+
+  // The AWS card spends the notice's own inks: the command, the link, the
+  // page's host and an address that is not a web page all read on the
+  // opaque surface, and none of them declares a colour of its own.
+  it('spends the pinned notice inks on the AWS card', () => {
+    const notices = themes(noticesCss)
+    expect([...notices.lightLocal.keys()]).toEqual(['notice-surface', 'notice-fg', 'notice-secondary-fg'])
+    expect([...notices.darkLocal.keys()]).toEqual(['notice-surface', 'notice-fg', 'notice-secondary-fg'])
+    expect(rule(noticesCss, '.command', 'color')).toBeNull()
+    expect(rule(noticesCss, '.link', 'color')).toBe('var(--notice-fg)')
+    expect(rule(noticesCss, '.button', 'color')).toBe('var(--notice-fg)')
+    expect(rule(noticesCss, '.host', 'color')).toBe('var(--notice-secondary-fg)')
+    expect(rule(noticesCss, '.address', 'color')).toBe('var(--notice-secondary-fg)')
+  })
 })
 
 describe('sign-in dialog colours', () => {

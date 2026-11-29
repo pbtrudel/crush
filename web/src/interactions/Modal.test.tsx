@@ -105,6 +105,37 @@ function PromptSwapHarness() {
   )
 }
 
+// A sign-in dialog that stands under a secure prompt. The toast button
+// outside both of them holds the focus when the prompt arrives, so it is
+// the prompt's opener; the sign-in is live again when the prompt closes.
+function StackedDialogsHarness() {
+  const [signIn, setSignIn] = useState(true)
+  const [prompt, setPrompt] = useState(false)
+  return (
+    <>
+      <button type="button" onClick={() => setPrompt(true)}>
+        Touch the key
+      </button>
+      {signIn ? (
+        <div {...(prompt ? { inert: '' } : {})}>
+          <Modal labelledBy="s" onEscape={() => setSignIn(false)}>
+            <h2 id="s">Sign in</h2>
+            <input aria-label="API key" data-autofocus="" />
+          </Modal>
+        </div>
+      ) : null}
+      {prompt ? (
+        <Modal labelledBy="p" onEscape={() => setPrompt(false)}>
+          <h2 id="p">Security key</h2>
+          <button type="button" onClick={() => setPrompt(false)}>
+            Close
+          </button>
+        </Modal>
+      ) : null}
+    </>
+  )
+}
+
 describe('Modal', () => {
   it('takes the focus, keeps Tab inside and gives the focus back', async () => {
     render(<Harness />)
@@ -217,6 +248,23 @@ describe('Modal', () => {
     await act(async () => undefined)
     expect(document.activeElement).toBe(field)
     expect(screen.getByRole('dialog', { name: 'Prompt b' })).toBeInTheDocument()
+  })
+
+  // The dialog under the prompt is live again when the prompt closes, and
+  // it is the one the keyboard belongs to: the toast button behind it must
+  // not take the focus back (Task 13 carry).
+  it('hands the focus to the dialog still standing, not to a toast behind it', async () => {
+    render(<StackedDialogsHarness />)
+    expect(document.activeElement).toBe(screen.getByLabelText('API key'))
+    // The toast region stays live outside the dialogs, so its button can be
+    // clicked while the sign-in stands; the prompt it opens makes the
+    // sign-in inert.
+    await userEvent.click(screen.getByRole('button', { name: 'Touch the key' }))
+    expect(screen.getByRole('dialog', { name: 'Security key' })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog', { name: 'Security key' })).toBeNull()
+    const signIn = screen.getByRole('dialog', { name: 'Sign in' })
+    await vi.waitFor(() => expect(document.activeElement).toBe(signIn))
   })
 
   it('reports a busy dialog', () => {

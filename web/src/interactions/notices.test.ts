@@ -7,7 +7,7 @@ import { createToasts } from '../app/toasts'
 import type { Bootstrap } from '../api/wire'
 import { createAppStore } from '../store/app'
 import type { InteractionApi, SignInTarget } from './api'
-import { forwardInteractionNotices, reauthText } from './notices'
+import { awsDoneText, awsFailedText, forwardInteractionNotices, reauthText } from './notices'
 import { rememberProviders, resetKnownProviders } from './signin/providers'
 
 const targets: SignInTarget[] = [
@@ -194,6 +194,29 @@ describe('forwardInteractionNotices', () => {
     store.applyBootstrap(bootstrap)
     expect(toasts.get()).toHaveLength(1)
     expect(store.get().notices).toEqual([])
+    stop()
+  })
+
+  // The refresh ends in a toast either way: done, or the failure text the
+  // command printed, kept to its start so the toast stays a sentence.
+  it('reports the end of an AWS SSO refresh', () => {
+    const store = createAppStore(memoryStorage())
+    const toasts = createToasts()
+    const stop = forwardInteractionNotices(store, toasts, { open: vi.fn() }, api())
+    const result = (error: string, seq: number) =>
+      store.applyFrame({
+        seq,
+        type: 'agent_event',
+        payload: { type: 'created', payload: { type: 'aws_sso_auth_result', error } },
+      })
+    result('', 1)
+    result('x'.repeat(400), 2)
+    expect(toasts.get()).toMatchObject([
+      { tone: 'info', text: awsDoneText },
+      { tone: 'error', text: awsFailedText('x'.repeat(400)) },
+    ])
+    expect(awsFailedText('x'.repeat(400)).length).toBeLessThan(340)
+    expect(awsFailedText('x'.repeat(400))).toContain('x'.repeat(300))
     stop()
   })
 })

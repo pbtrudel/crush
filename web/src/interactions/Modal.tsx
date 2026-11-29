@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 
 import { isComposingKey } from '../composer/editor/keymap'
-import { topDialog } from './focus'
+import { editor, topDialog } from './focus'
 import styles from './Modal.module.css'
 
 export interface ModalProps {
@@ -34,14 +34,6 @@ function connectedOpener(active: Element | null, dialog: Element): HTMLElement |
     return null
   }
   return dialog.contains(active) ? null : active
-}
-
-// editor is the composer's text box. It takes the focus when the opener
-// has gone by the time the dialog closes.
-function editor(): HTMLElement | null {
-  return document.querySelector<HTMLElement>(
-    '[data-composer] [contenteditable="true"], [data-composer] [role="textbox"]',
-  )
 }
 
 // Modal is the one dialog layer: the secure prompt and the sign-in dialog.
@@ -93,10 +85,12 @@ export default function Modal({ labelledBy, describedBy, busy = false, onEscape,
         if (next === null) {
           return
         }
-        if (next.closest('[inert]') !== null) {
-          // The dialog under this one is live now and is the one the
-          // keyboard belongs to; the shell behind it cannot take it.
-          topDialog()?.focus()
+        // A dialog that stands and does not hold the target is the one the
+        // keyboard belongs to: an opener outside it (a toast action, say)
+        // must not take the focus back while it is live (Task 13 carry).
+        const top = topDialog()
+        if (top !== null && !top.contains(next)) {
+          top.focus()
           return
         }
         next.focus()

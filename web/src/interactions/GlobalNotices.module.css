@@ -1,6 +1,6 @@
 /* Notices sit in the conversation column for every session: a security
- * key waiting for a touch and (Task 13) an AWS SSO refresh. The surface
- * is opaque; the inks are pinned by theme/interactionColors.test.ts. */
+ * key waiting for a touch and an AWS SSO refresh. The surface is opaque;
+ * the inks are pinned by theme/interactionColors.test.ts. */
 .notices {
   --notice-surface: var(--dsw-alias-bg-layer-1);
   --notice-fg: var(--dsw-alias-label-primary);
@@ -35,4 +35,54 @@
   margin: 0;
   color: var(--notice-secondary-fg);
   overflow-wrap: anywhere;
+}
+
+/* The refresh command is a line of shell text to read, not to run: it
+ * wraps inside the card instead of widening it. */
+.command {
+  font-family: var(--ds-font-family-code);
+  overflow-wrap: anywhere;
+}
+
+/* A sign-in address that is not a web page stays plain text. */
+.address {
+  color: var(--notice-secondary-fg);
+  overflow-wrap: anywhere;
+}
+
+.page {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.link {
+  color: var(--notice-fg);
+}
+
+.host {
+  color: var(--notice-secondary-fg);
+  font-size: 12px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--notice-fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
 }
