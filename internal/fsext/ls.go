@@ -165,7 +165,9 @@ func pathToComponents(path string) []string {
 }
 
 // getDirPatterns returns the parsed patterns for a specific directory's
-// .gitignore and .crushignore files. Results are cached.
+// .gitignore and .crushignore files. Results are cached. A file that is a
+// symlink, a FIFO or a device is skipped, and one that grew without end
+// contributes at most its first mebibyte; readIgnoreFile decides that.
 func (dl *directoryLister) getDirPatterns(dir string) []gitignore.Pattern {
 	return dl.dirPatterns.GetOrSet(dir, func() []gitignore.Pattern {
 		var allPatterns []gitignore.Pattern
@@ -178,7 +180,7 @@ func (dl *directoryLister) getDirPatterns(dir string) []gitignore.Pattern {
 
 		for _, ignoreFile := range []string{".gitignore", ".crushignore"} {
 			ignPath := filepath.Join(dir, ignoreFile)
-			if content, err := os.ReadFile(ignPath); err == nil {
+			if content := readIgnoreFile(ignPath); len(content) > 0 {
 				lines := strings.Split(string(content), "\n")
 				allPatterns = append(allPatterns, parsePatterns(lines, domain)...)
 			}
