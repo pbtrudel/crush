@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { bootstrapSchema, type Bootstrap, type ParsedFrame } from '../api/wire'
+import { bootstrapSchema, parseFrame, type Bootstrap, type ParsedFrame } from '../api/wire'
 import { memoryStorage } from '../app/storage'
 import {
   backgroundErrorCodes,
@@ -12,9 +12,15 @@ import {
   maxKnownChildren,
   maxNotices,
   maxSubscriptions,
+  ownerSession,
+  permissionCount,
+  permissionFor,
+  questionFor,
   reduceBootstrap,
   reduceFrame,
   reduceOlderPage,
+  secureDialogPrompt,
+  touchPrompt,
   visibleMessages,
   visibleSessionError,
   wantedSubscriptions,
@@ -49,6 +55,9 @@ const bootstrap: Bootstrap = {
   lsp: {},
   mcp: {},
   agent_runs: [],
+  permissions: [],
+  questions: [],
+  secure_prompts: [],
 } as Bootstrap
 
 function frame(type: string, payload: unknown, seq = 1, sessionId?: string): ParsedFrame {
@@ -676,7 +685,9 @@ describe('web_error frames', () => {
   it('keeps a global error as a notice whichever session is selected', () => {
     const start = reduceBootstrap(createAppStore(memoryStorage()).get(), bootstrap)
     const next = reduceFrame(start, frame('web_error', { session_id: '', code: 'gateway', error: 'the gateway is busy' }, 7))
-    expect(next.notices.map((notice) => notice.error.error)).toEqual(['the gateway is busy'])
+    expect(next.notices.map((notice) => (notice.kind === 'error' ? notice.error.error : notice.kind))).toEqual([
+      'the gateway is busy',
+    ])
     // It belongs to the whole tab, so it is never the slot a session row's
     // error comes from.
     expect(next.error).toBeNull()
@@ -717,7 +728,9 @@ describe('web_error frames', () => {
     store.applyBootstrap(bootstrap)
     store.applyFrame(frame('web_error', { session_id: '', code: 'gateway', error: 'the gateway is busy' }, 7))
     store.selectSession('s2')
-    expect(store.get().notices.map((notice) => notice.error.error)).toEqual(['the gateway is busy'])
+    expect(store.get().notices.map((notice) => (notice.kind === 'error' ? notice.error.error : notice.kind))).toEqual([
+      'the gateway is busy',
+    ])
   })
 
   it('drops a per-session error when a bootstrap moves the selection', () => {
@@ -1354,5 +1367,235 @@ describe('error notices', () => {
     })
     expect(store.takeNotices('error')).toEqual([])
     expect(calls).toBe(0)
+  })
+})
+
+describe('interactions', () => {
+  const rows = [
+    { id: 's1', parent_session_id: '', title: 'Parser refactor', message_count: 2, updated_at: 20, status: 'idle' as const },
+    { id: 's2', parent_session_id: '', title: 'Tests', message_count: 0, updated_at: 10, status: 'idle' as const },
+  ]
+  const permission = (id: string, sessionId: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    session_id: sessionId,
+    tool_call_id: `tc-${id}`,
+    tool_name: 'bash',
+    description: '',
+    action: 'execute',
+    path: '',
+    danger: '',
+    root_session_id: sessionId,
+    ...extra,
+  })
+  const batch = (id: string, sessionId: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    session_id: sessionId,
+    tool_call_id: `tc-${id}`,
+    questions: [{ id: 'q1', type: 'free_text', label: '', question: 'Which?', description: '', choices: [] }],
+    confirm_title: '',
+    confirm_description: '',
+    root_session_id: sessionId,
+    ...extra,
+  })
+  const created = (type: string, payload: unknown, seq = 1) => frame(type, { type: 'created', payload }, seq)
+  function seeded() {
+    const store = createAppStore(memoryStorage())
+    store.set({ sessions: rows, selectedSessionId: 's1' })
+    return store
+  }
+
+  it('restores the open requests from a bootstrap, so a reload keeps the card', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap({
+      ...bootstrap,
+      permissions: [permission('p1', 's1')],
+      questions: [batch('b1', 's2')],
+      secure_prompts: [{ source: 'pinentry', id: 'g1', kind: 'passphrase', title: 'GPG passphrase', message: 'Unlock', details: [], retry: '' }],
+      signin: { flow_id: 'f1', state: 'waiting', kind: 'device', user_code: 'AB-CD' },
+      aws_sso: { command: 'aws sso login', url: '' },
+    } as Bootstrap)
+    const state = store.get()
+    expect(permissionFor(state, 's1')?.id).toBe('p1')
+    expect(questionFor(state, 's2')?.id).toBe('b1')
+    expect(secureDialogPrompt(state)?.id).toBe('g1')
+    expect(state.signIn?.user_code).toBe('AB-CD')
+    expect(state.awsSso).toEqual({ command: 'aws sso login', url: '' })
+  })
+
+  it('reads a bootstrap without the fields as nothing open', () => {
+    const store = createAppStore(memoryStorage())
+    const bare = { ...bootstrap } as Record<string, unknown>
+    delete bare.permissions
+    delete bare.questions
+    delete bare.secure_prompts
+    store.applyBootstrap(bare as unknown as Bootstrap)
+    expect(store.get()).toMatchObject({ permissions: [], questions: [], securePrompts: [], signIn: null, awsSso: null })
+  })
+
+  it('closes a request answered elsewhere', () => {
+    const store = seeded()
+    store.applyFrame(created('permission_request', permission('p1', 's1')))
+    store.applyFrame(created('permission_request', permission('p2', 's1'), 2))
+    expect(permissionCount(store.get(), 's1')).toBe(2)
+    store.applyFrame(frame('permission_notification', { type: 'updated', payload: { session_id: 's1', tool_call_id: 'tc-p1', granted: true } }, 3))
+    expect(permissionFor(store.get(), 's1')?.id).toBe('p2')
+    store.applyFrame(frame('permission_notification', { type: 'updated', payload: { session_id: 's1', tool_call_id: '' } }, 4))
+    expect(permissionCount(store.get(), 's1')).toBe(1)
+  })
+
+  it('closes a question batch answered elsewhere, and keeps one request per id', () => {
+    const store = seeded()
+    store.applyFrame(created('question_batch_request', batch('b1', 's1')))
+    store.applyFrame(created('question_batch_request', batch('b1', 's1'), 2))
+    expect(store.get().questions).toHaveLength(1)
+    store.applyFrame(frame('question_batch_notification', { type: 'updated', payload: { batch_id: 'b1', session_id: 's1' } }, 3))
+    expect(questionFor(store.get(), 's1')).toBeNull()
+  })
+
+  // A subagent keeps working after its parent's turn ends, so only the run
+  // of the exact session that asked closes its requests; the top-level
+  // session is for display alone (Ruling M1).
+  it('closes what a finished run asked, its subagents excepted', () => {
+    const store = seeded()
+    store.applyFrame(created('permission_request', permission('p1', 's1')))
+    store.applyFrame(created('permission_request', permission('p2', 'm$$c', { root_session_id: 's1' }), 2))
+    store.applyFrame(created('question_batch_request', batch('b2', 's2'), 3))
+    store.applyFrame(frame('run_complete', { type: 'created', payload: { session_id: 's1', message_id: 'a1' } }, 4, 's1'))
+    expect(store.get().permissions.map((entry) => entry.id)).toEqual(['p2'])
+    expect(questionFor(store.get(), 's2')?.id).toBe('b2')
+    store.applyFrame(frame('run_complete', { type: 'created', payload: { session_id: 'm$$c', message_id: 'a2' } }, 5))
+    expect(store.get().permissions).toEqual([])
+  })
+
+  it("shows a subagent's request on its parent, and nowhere else", () => {
+    const store = seeded()
+    store.applyFrame(created('permission_request', permission('p2', 'm$$c', { root_session_id: 's1' })))
+    expect(ownerSession(store.get().permissions[0])).toBe('s1')
+    expect(permissionFor(store.get(), 's1')?.id).toBe('p2')
+    expect(permissionFor(store.get(), 's2')).toBeNull()
+  })
+
+  it('shows a request whose session no row lists wherever the person is', () => {
+    const store = seeded()
+    store.applyFrame(created('permission_request', permission('p9', 'title-s1', { root_session_id: '' })))
+    expect(permissionFor(store.get(), 's2')?.id).toBe('p9')
+    expect(permissionFor(store.get(), null)?.id).toBe('p9')
+  })
+
+  it('drops a request the tab answered, once', () => {
+    const store = seeded()
+    store.applyFrame(created('permission_request', permission('p1', 's1')))
+    store.applyFrame(created('question_batch_request', batch('b1', 's1'), 2))
+    store.resolvePermission('p1')
+    store.resolveQuestion('b1')
+    expect(store.get()).toMatchObject({ permissions: [], questions: [] })
+    let calls = 0
+    store.subscribe(() => {
+      calls += 1
+    })
+    store.resolvePermission('p1')
+    expect(calls).toBe(0)
+  })
+
+  it('keeps the whole open set of secure prompts, touches apart', () => {
+    const store = seeded()
+    const touch = { source: 'ssh', id: 't1', kind: 'touch', title: 'Security key', message: 'Touch it', details: [], retry: '' }
+    const pass = { source: 'ssh', id: 'p1', kind: 'password', title: 'SSH', message: 'Password', details: [], retry: '' }
+    store.applyFrame(frame('secure_prompt', { prompts: [touch, pass] }))
+    expect(secureDialogPrompt(store.get())?.id).toBe('p1')
+    expect(touchPrompt(store.get())?.id).toBe('t1')
+    store.resolveSecurePrompt('ssh', 'p1')
+    expect(secureDialogPrompt(store.get())).toBeNull()
+    store.applyFrame(frame('secure_prompt', { prompts: [] }, 2))
+    expect(touchPrompt(store.get())).toBeNull()
+  })
+
+  it('never lets an older sign-in answer undo a newer frame', () => {
+    const store = seeded()
+    store.applyFrame(frame('signin', { flow_id: 'f1', state: 'done', provider_name: 'GitHub Copilot' }))
+    store.applySignIn({ flow_id: 'f1', state: 'waiting', user_code: 'AB-CD' })
+    expect(store.get().signIn?.state).toBe('done')
+    store.applySignIn({ flow_id: 'f2', state: 'waiting', user_code: 'EF-GH' })
+    expect(store.get().signIn?.flow_id).toBe('f2')
+  })
+
+  // A route answer captured its generation when the request began (Ruling
+  // M9); a frame that landed meanwhile is newer, whoever it names.
+  it('drops a sign-in answer a frame overtook', () => {
+    const store = seeded()
+    const started = store.get().signInGeneration
+    store.applyFrame(frame('signin', { flow_id: 'f2', state: 'waiting', user_code: 'EF-GH' }))
+    store.applySignIn({ flow_id: 'f1', state: 'waiting', user_code: 'AB-CD' }, started)
+    expect(store.get().signIn?.flow_id).toBe('f2')
+  })
+
+  it('bumps the sign-in generation for every frame and every bootstrap', () => {
+    const store = createAppStore(memoryStorage())
+    expect(store.get().signInGeneration).toBe(0)
+    store.applyBootstrap(bootstrap)
+    const afterBootstrap = store.get().signInGeneration
+    expect(afterBootstrap).toBe(1)
+    store.applyFrame(frame('signin', { flow_id: 'f1', state: 'waiting' }))
+    expect(store.get().signInGeneration).toBe(afterBootstrap + 1)
+    store.applyFrame(frame('signin', { flow_id: 'f2', state: 'waiting' }, 2))
+    expect(store.get().signInGeneration).toBe(afterBootstrap + 2)
+  })
+
+  it('follows an AWS SSO refresh and announces its end', () => {
+    const store = seeded()
+    const event = (payload: Record<string, unknown>, seq: number) =>
+      frame('agent_event', { type: 'created', payload: { type: 'aws_sso_auth', ...payload } }, seq)
+    store.applyFrame(event({ aws_sso_command: 'aws sso login --profile dev' }, 1))
+    store.applyFrame(event({ aws_sso_url: 'https://device.sso.example/?code=AB' }, 2))
+    expect(store.get().awsSso).toEqual({ command: 'aws sso login --profile dev', url: 'https://device.sso.example/?code=AB' })
+    store.applyFrame(frame('agent_event', { type: 'created', payload: { type: 'aws_sso_auth_result', error: '' } }, 3))
+    expect(store.get().awsSso).toBeNull()
+    expect(store.takeNotices('aws_sso_result')).toEqual([{ kind: 'aws_sso_result', error: '' }])
+  })
+
+  it('turns a re-authentication event into a notice', () => {
+    const store = seeded()
+    store.applyFrame(frame('agent_event', { type: 'created', payload: { type: 're_authenticate', provider_id: 'anthropic' } }))
+    expect(store.takeNotices('reauth')).toEqual([{ kind: 'reauth', provider: 'anthropic' }])
+  })
+
+  it('keeps a re-authentication notice across a bootstrap', () => {
+    const store = seeded()
+    store.applyFrame(frame('agent_event', { type: 'created', payload: { type: 're_authenticate', provider_id: 'anthropic' } }))
+    store.applyBootstrap(bootstrap)
+    expect(store.takeNotices('reauth')).toEqual([{ kind: 'reauth', provider: 'anthropic' }])
+  })
+
+  // A secret goes out in a request body and comes back nowhere, so the
+  // shapes the store keeps describe the prompt and the flow alone.
+  it('stores no secret from a secure prompt or a sign-in frame', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyFrame(
+      parseFrame(
+        JSON.stringify({
+          seq: 1,
+          type: 'secure_prompt',
+          payload: {
+            prompts: [{ source: 'pinentry', id: 'g1', kind: 'passphrase', title: 'GPG passphrase', message: 'Unlock', details: [], retry: '' }],
+          },
+        }),
+      ),
+    )
+    store.applyFrame(
+      parseFrame(
+        JSON.stringify({
+          seq: 2,
+          type: 'signin',
+          payload: { flow_id: 'f1', state: 'waiting', kind: 'device', user_code: 'AB-CD', verification_url: 'https://example.test' },
+        }),
+      ),
+    )
+    const state = store.get()
+    expect(Object.keys(state.securePrompts[0]).sort()).toEqual(['details', 'id', 'kind', 'message', 'retry', 'source', 'title'])
+    expect(Object.keys(state.signIn ?? {}).sort()).toEqual(['flow_id', 'kind', 'state', 'user_code', 'verification_url'])
+    for (const key of ['secret', 'passphrase', 'pin', 'api_key', 'code', 'token', 'password']) {
+      expect(state.securePrompts[0]).not.toHaveProperty(key)
+      expect(state.signIn).not.toHaveProperty(key)
+    }
   })
 })

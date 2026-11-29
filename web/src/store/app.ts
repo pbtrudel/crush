@@ -1,15 +1,22 @@
 import type {
+  AgentEvent,
   AgentRun,
+  AwsSso,
   Bootstrap,
   MessageEvent,
   ModelInfo,
   ParsedFrame,
+  PermissionNotification,
+  PermissionRequest,
+  QuestionBatch,
+  SecurePrompt,
   SessionEvent,
   SessionQueue,
   SessionRow,
   SessionSnapshot,
   SessionStatus,
   SessionStatusPayload,
+  SignInState,
   WebError,
   WireMessage,
 } from '../api/wire'
@@ -61,6 +68,11 @@ export interface AppState {
   // its answer if one of those writes landed meanwhile. A route answer is
   // the change itself, so applyModel never bumps it.
   modelGeneration: number
+  // signInGeneration counts the sign-in writes the gateway pushed: every
+  // signin frame and every bootstrap. A sign-in route captures it when its
+  // request starts and drops its answer if a frame landed meanwhile, which
+  // a fast flow can beat the answer to the tab with (Ruling M9).
+  signInGeneration: number
   // watchedChildren are the subagent sessions an open tool row follows.
   // They are subscribed after the live sessions and never get a row.
   watchedChildren: string[]
@@ -105,6 +117,16 @@ export interface AppState {
   // planReadySessionId is the session whose ready plan waits for a handoff,
   // or '' when none does.
   planReadySessionId: string
+  // permissions and questions are the requests waiting for the person, in
+  // arrival order, for every session: the frames are global.
+  permissions: PermissionRequest[]
+  questions: QuestionBatch[]
+  // securePrompts is the open GPG and SSH set, as the gateway last sent it.
+  securePrompts: SecurePrompt[]
+  // signIn is the gateway's one sign-in flow, current or last.
+  signIn: SignInState | null
+  // awsSso is a running AWS SSO refresh.
+  awsSso: AwsSso | null
 }
 
 export const emptySessionData: SessionData = {
@@ -127,8 +149,12 @@ export const unknownSessionCode = 'unknown_session'
 // content waiting for the toaster. A global error and a background
 // session's error are notices, so they never take the slot the session on
 // screen's inline row reads. A watched subagent's error does stay in that
-// slot, where its parent's agent row shows it.
-export type Notice = { kind: 'error'; error: WebError }
+// slot, where its parent's agent row shows it. A re-authentication request
+// and an AWS SSO result are one-off news and join the same queue.
+export type Notice =
+  | { kind: 'error'; error: WebError }
+  | { kind: 'reauth'; provider: string }
+  | { kind: 'aws_sso_result'; error: string }
 
 // maxNotices bounds the queue: a burst keeps its newest entries.
 export const maxNotices = 16
@@ -186,6 +212,7 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
     sessionData: {},
     generation: 0,
     modelGeneration: 0,
+    signInGeneration: 0,
     watchedChildren: [],
     knownChildren: [],
     refusedChildren: [],
@@ -198,6 +225,11 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
     permissionMode: 'normal',
     inputMode: 'code',
     planReadySessionId: '',
+    permissions: [],
+    questions: [],
+    securePrompts: [],
+    signIn: null,
+    awsSso: null,
   })
   // persistSeen writes lastSeen through after an action. Only a new reference
   // is durable: markSeen and pruneSeen hand back their input when they
@@ -237,6 +269,41 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
       store.set({ notices: all.filter((notice) => notice.kind !== kind) })
       return taken
     },
+    // The resolve actions drop a request the tab answered at once, without
+    // waiting for the notification; the frame that follows changes
+    // nothing.
+    resolvePermission: (id: string) =>
+      store.set((state) => {
+        const permissions = state.permissions.filter((entry) => entry.id !== id)
+        return permissions.length === state.permissions.length ? {} : { permissions }
+      }),
+    resolveQuestion: (batchId: string) =>
+      store.set((state) => {
+        const questions = state.questions.filter((entry) => entry.id !== batchId)
+        return questions.length === state.questions.length ? {} : { questions }
+      }),
+    resolveSecurePrompt: (source: string, id: string) =>
+      store.set((state) => {
+        const securePrompts = state.securePrompts.filter((entry) => entry.source !== source || entry.id !== id)
+        return securePrompts.length === state.securePrompts.length ? {} : { securePrompts }
+      }),
+    // applySignIn writes a sign-in route's answer. generation is the
+    // signInGeneration the caller read when its request began: a frame
+    // that landed since then is newer, whoever it names, so the answer is
+    // dropped (Ruling M9). Without one, only a frame for the same flow
+    // that already moved past waiting wins, because a fast flow can beat
+    // its own start answer to the tab.
+    applySignIn: (signIn: SignInState, generation: number = store.get().signInGeneration) =>
+      store.set((state) => {
+        if (generation !== state.signInGeneration) {
+          return {}
+        }
+        const current = state.signIn
+        if (current !== null && current.flow_id === signIn.flow_id && current.state !== 'waiting') {
+          return {}
+        }
+        return { signIn }
+      }),
     selectSession: (sessionID: string) => {
       const before = store.get().lastSeen
       store.set((state) => ({
@@ -343,6 +410,10 @@ export interface AppStore {
   forgetSession(sessionID: string): void
   dismissError(): void
   takeNotices<K extends Notice['kind']>(kind: K): Extract<Notice, { kind: K }>[]
+  resolvePermission(id: string): void
+  resolveQuestion(batchId: string): void
+  resolveSecurePrompt(source: string, id: string): void
+  applySignIn(signIn: SignInState, generation?: number): void
   beginOlderPage(sessionID: string): OlderPageTicket | null
   applyOlderPage(ticket: OlderPageTicket, page: MessagesPage): void
   failOlderPage(ticket: OlderPageTicket, error: string): void
@@ -384,6 +455,8 @@ export function reduceBootstrap(state: AppState, payload: Bootstrap): AppState {
     // A bootstrap re-reads the model from the gateway, so a select or
     // reasoning answer captured before it describes the old one.
     modelGeneration: state.modelGeneration + 1,
+    // So does the sign-in, and an answer captured before it is stale.
+    signInGeneration: state.signInGeneration + 1,
     ...(known ?? {}),
     sessionData: resetPages(state.sessionData, generation),
     // The session a bootstrap opens was on screen before it was selected, so
@@ -397,6 +470,14 @@ export function reduceBootstrap(state: AppState, payload: Bootstrap): AppState {
     permissionMode: payload.permission_mode,
     inputMode: payload.input_mode,
     planReadySessionId: payload.plan_ready_session_id,
+    // The interactions the gateway still holds, so a reload keeps the card
+    // it would otherwise have missed. A test fixture may cast a bootstrap
+    // without these, so each falls back to nothing open.
+    permissions: payload.permissions ?? [],
+    questions: payload.questions ?? [],
+    securePrompts: payload.secure_prompts ?? [],
+    signIn: payload.signin ?? null,
+    awsSso: payload.aws_sso ?? null,
   }
 }
 
@@ -612,6 +693,69 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
       const queue = frame.payload as SessionQueue
       return { ...state, ...patchSession(state, queue.session_id, { queued: queue.queued }) }
     }
+    case 'permission_request': {
+      const request = (frame.payload as { payload: PermissionRequest }).payload
+      return { ...state, permissions: upsertById(state.permissions, request) }
+    }
+    case 'permission_notification': {
+      // The service answers by tool call; an empty one would match every
+      // request that lacks one, as the gateway's own pending store knows.
+      const note = (frame.payload as { payload: PermissionNotification }).payload
+      if (note.tool_call_id === '') {
+        return state
+      }
+      const permissions = state.permissions.filter((entry) => entry.tool_call_id !== note.tool_call_id)
+      return permissions.length === state.permissions.length ? state : { ...state, permissions }
+    }
+    case 'question_batch_request': {
+      const batch = (frame.payload as { payload: QuestionBatch }).payload
+      return { ...state, questions: upsertById(state.questions, batch) }
+    }
+    case 'question_batch_notification': {
+      const batchId = (frame.payload as { payload: { batch_id: string } }).payload.batch_id
+      const questions = state.questions.filter((entry) => entry.id !== batchId)
+      return questions.length === state.questions.length ? state : { ...state, questions }
+    }
+    case 'run_complete': {
+      // The run that asked is over, so nothing it asked can be answered.
+      // The match is on the asking session alone: a subagent keeps working
+      // after its parent's turn ends, so the top-level session only decides
+      // where its request shows (Ruling M1).
+      const sessionId = (frame.payload as { payload: { session_id: string } }).payload.session_id
+      const permissions = state.permissions.filter((entry) => entry.session_id !== sessionId)
+      const questions = state.questions.filter((entry) => entry.session_id !== sessionId)
+      if (permissions.length === state.permissions.length && questions.length === state.questions.length) {
+        return state
+      }
+      return { ...state, permissions, questions }
+    }
+    case 'secure_prompt': {
+      // The gateway sends the whole open set each time, so a prompt it no
+      // longer lists is answered or gone.
+      return { ...state, securePrompts: (frame.payload as { prompts: SecurePrompt[] }).prompts }
+    }
+    case 'signin': {
+      // Every frame counts as a write, even a repeated one, so an answer
+      // its request started before can tell it was overtaken (Ruling M9).
+      return { ...state, signIn: frame.payload as SignInState, signInGeneration: state.signInGeneration + 1 }
+    }
+    case 'agent_event': {
+      const event = (frame.payload as { payload: AgentEvent }).payload
+      if (event.type === 'aws_sso_auth') {
+        return { ...state, awsSso: followAwsSso(state.awsSso, event) }
+      }
+      if (event.type === 'aws_sso_auth_result') {
+        return {
+          ...state,
+          awsSso: null,
+          notices: pushNotice(state.notices, { kind: 'aws_sso_result', error: event.error ?? '' }),
+        }
+      }
+      if (event.type === 're_authenticate' && (event.provider_id ?? '') !== '') {
+        return { ...state, notices: pushNotice(state.notices, { kind: 'reauth', provider: event.provider_id }) }
+      }
+      return state
+    }
     default: {
       return state
     }
@@ -629,6 +773,68 @@ function upsertMessage(messages: WireMessage[], next: WireMessage): WireMessage[
   const copy = messages.slice()
   copy[index] = next
   return copy
+}
+
+// upsertById replaces an entry with the same id in place, or appends it.
+function upsertById<T extends { id: string }>(entries: T[], next: T): T[] {
+  const index = entries.findIndex((entry) => entry.id === next.id)
+  if (index < 0) {
+    return [...entries, next]
+  }
+  const copy = entries.slice()
+  copy[index] = next
+  return copy
+}
+
+// followAwsSso folds one aws_sso_auth event into the refresh, the way the
+// gateway's pending store does: a command starts or replaces it, a URL
+// fills it in, and an event with neither changes nothing.
+function followAwsSso(current: AwsSso | null, event: AgentEvent): AwsSso | null {
+  const command = event.aws_sso_command ?? ''
+  const url = event.aws_sso_url ?? ''
+  if (command === '' && url === '') {
+    return current
+  }
+  return {
+    command: command !== '' ? command : (current?.command ?? ''),
+    url: url !== '' ? url : (current?.url ?? ''),
+  }
+}
+
+// ownerSession is the session a request shows on: the top-level session
+// the gateway resolved, or the one that asked when it sent none.
+export function ownerSession(entry: { session_id: string; root_session_id?: string }): string {
+  return entry.root_session_id || entry.session_id
+}
+
+// shownIn reports whether a request belongs on the view of sessionId. A
+// request whose session no row lists (a title session, a failed list)
+// shows wherever the person is: otherwise nobody could answer it.
+function shownIn(state: AppState, entry: { session_id: string; root_session_id?: string }, sessionId: string | null) {
+  const owner = ownerSession(entry)
+  return owner === sessionId || !state.sessions.some((row) => row.id === owner)
+}
+
+export function permissionFor(state: AppState, sessionId: string | null): PermissionRequest | null {
+  return state.permissions.find((entry) => shownIn(state, entry, sessionId)) ?? null
+}
+
+export function permissionCount(state: AppState, sessionId: string | null): number {
+  return state.permissions.filter((entry) => shownIn(state, entry, sessionId)).length
+}
+
+export function questionFor(state: AppState, sessionId: string | null): QuestionBatch | null {
+  return state.questions.find((entry) => shownIn(state, entry, sessionId)) ?? null
+}
+
+// A touch is answered by the key itself, so it is a notice, never a
+// dialog the person could be stuck in.
+export function secureDialogPrompt(state: AppState): SecurePrompt | null {
+  return state.securePrompts.find((entry) => entry.kind !== 'touch') ?? null
+}
+
+export function touchPrompt(state: AppState): SecurePrompt | null {
+  return state.securePrompts.find((entry) => entry.kind === 'touch') ?? null
 }
 
 function patchSession(state: AppState, sessionID: string, patch: Partial<SessionData>): Partial<AppState> {

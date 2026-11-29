@@ -80,10 +80,10 @@ export interface PromptPayload {
 export const composerRequestMs = 60_000
 export const askRequestMs = 300_000
 
-// runTimeoutText is what a timed-out run says. A command, an MCP prompt or
-// a prompt may have started even though its answer never arrived, so the
-// person is asked to look before sending again. The other routes keep the
-// client's own sentence, since their timeout means nothing ran.
+// runTimeoutText is what a timed-out run says. A command or an MCP prompt
+// may have started even though its answer never arrived, so the person is
+// asked to look before sending again. The other routes keep the client's
+// own sentence, since their timeout means nothing ran.
 export const runTimeoutText = 'Crush did not answer in time. Check the conversation before trying again.'
 
 const quick = { timeoutMs: composerRequestMs }
@@ -139,11 +139,8 @@ export function createComposerApi(client: ApiClient): ComposerApi {
       // A 2xx means the gateway accepted the prompt, so the answer is a
       // report and not a condition: one the schema cannot read still
       // resolves accepted, with no skipped mentions named. The prompt has
-      // no deadline of its own (Ruling M2); the run text is still carried
-      // so a timeout reaching it later would say what it means.
-      const answer = await client.sendForm<unknown>(session(sessionId, 'prompt'), form, {
-        timeoutMessage: runTimeoutText,
-      })
+      // no deadline of its own (Ruling M2).
+      const answer = await client.sendForm<unknown>(session(sessionId, 'prompt'), form)
       const parsed = promptResponseSchema.safeParse(answer)
       return parsed.success ? parsed.data : { accepted: true, skipped: [] }
     },
