@@ -158,6 +158,17 @@ describe('composer toolbar colours', () => {
     const rule = /\.card\.dropping\s*\{([^}]*)\}/.exec(sheetText)
     expect(rule?.[1]).toContain('border-color: var(--drop-border)')
   })
+
+  // Shell mode draws its own border with the same specificity, so the drop
+  // rule stands after it as well: a file dragged over a ! draft shows the
+  // drop cue, not the shell edge.
+  it('lets the drop state outrank shell mode', () => {
+    const sheetText = composerCss.replace(/\/\*[\s\S]*?\*\//g, '')
+    const shell = sheetText.indexOf('.card.shell')
+    const dropping = sheetText.indexOf('.card.dropping')
+    expect(shell).toBeGreaterThanOrEqual(0)
+    expect(dropping).toBeGreaterThan(shell)
+  })
 })
 
 describe('trigger menu colours', () => {

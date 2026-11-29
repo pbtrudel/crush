@@ -77,20 +77,21 @@
   border-color: var(--dsw-alias-state-business-primary);
 }
 
-/* A file dragged over the composer: the state is the class alone, so no
- * inline style ever reaches the card. The compound selector outranks the
- * focused card's brand border, so the pinned drop colour shows while the
- * editor has the focus the drop is about to leave. */
-.card.dropping {
-  border-style: dashed;
-  border-color: var(--drop-border);
-}
-
 /* A ! draft is a shell command: the card says so with its border. The
  * compound selector stands after the focused card's, so shell mode's edge
  * shows while the editor holds the focus it was typed in. */
 .card.shell {
   border-color: var(--shell-border);
+}
+
+/* A file dragged over the composer: the state is the class alone, so no
+ * inline style ever reaches the card. The compound selector outranks the
+ * focused card's brand border, and it stands after the shell rule, so the
+ * pinned drop colour shows while the editor has the focus the drop is
+ * about to leave, even over a ! draft. */
+.card.dropping {
+  border-style: dashed;
+  border-color: var(--drop-border);
 }
 
 .shellBadge {

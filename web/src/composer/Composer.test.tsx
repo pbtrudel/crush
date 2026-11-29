@@ -1662,6 +1662,13 @@ describe('Composer', () => {
     fireEvent.dragEnter(form, drag)
     fireEvent.dragEnd(form, drag)
     expect(card).not.toHaveClass(styles.dropping)
+    // A ! draft draws the shell edge, and a drag over it adds the drop
+    // state: the sheet puts the drop rule last, so its colour wins.
+    typeText(box(), '!ls')
+    expect(card).toHaveClass(styles.shell)
+    fireEvent.dragEnter(form, drag)
+    expect(card).toHaveClass(styles.dropping)
+    expect(card).toHaveClass(styles.shell)
   })
 
   it('refuses a dropped folder and attaches the files beside it', () => {
