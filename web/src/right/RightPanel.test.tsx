@@ -203,6 +203,32 @@ describe('RightPanel', () => {
     )
   })
 
+  // Ruling R19: a body that opens the tab now in its pane hands the focus
+  // to it, so the keyboard never falls to the body.
+  it('hands the focus to the tab a body opens in the pane that held it', async () => {
+    renderPanel(openTab(initialLayout(), 'files', ''))
+    await userEvent.click(screen.getByRole('tab', { name: 'Files' }))
+    const opener = screen.getByRole('button', { name: 'Open a.md' })
+    opener.focus()
+    await userEvent.click(opener)
+    expect(screen.getByRole('tab', { name: 'a.md' })).toHaveAttribute('aria-selected', 'true')
+    expect(document.activeElement, 'the opened tab takes the focus').toBe(
+      screen.getByRole('tab', { name: 'a.md' }),
+    )
+  })
+
+  it('leaves the focus in the tree when the tab opens in the other pane', async () => {
+    renderPanel(splitPane(openTab(initialLayout(), 'files', '')))
+    await userEvent.click(screen.getByRole('tab', { name: 'Files' }))
+    const opener = screen.getByRole('button', { name: 'Open a.md' })
+    opener.focus()
+    await userEvent.click(opener)
+    expect(screen.getByRole('tablist', { name: 'Right pane tabs' })).toContainElement(
+      screen.getByRole('tab', { name: 'a.md' }),
+    )
+    expect(document.activeElement, 'the tree keeps the keyboard').toBe(opener)
+  })
+
   it('retargets a tab in place', async () => {
     const { layouts } = renderPanel(openTab(initialLayout(), 'review', ''))
     await userEvent.click(screen.getByRole('button', { name: 'Retarget' }))

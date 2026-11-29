@@ -20,8 +20,8 @@ const answers: Record<string, DirListing> = {
   internal: { path: 'internal', entries: [{ name: 'parser.go', type: 'file', size: 15, ignored: false }], truncated: false },
 }
 
-function renderTab(strict = false) {
-  const listDirectory = vi.fn(async (path: string) => answers[path])
+function renderTab(strict = false, files: Record<string, DirListing> = answers) {
+  const listDirectory = vi.fn(async (path: string) => files[path])
   const services = rightServices(fakeRightApi({ listDirectory }))
   const open = vi.fn()
   const tab = (
@@ -88,6 +88,53 @@ describe('FilesTab', () => {
     expect(await screen.findByRole('treeitem', { name: /^README\.md/ })).toBeInTheDocument()
     expect(screen.getAllByRole('treeitem')).toHaveLength(2)
     expect(listDirectory).toHaveBeenCalledTimes(1)
+  })
+
+  // Ruling R18: a refused name offers nothing to a directory either.
+  it('does not open a refused directory', async () => {
+    const { listDirectory } = renderTab(false, {
+      '': {
+        path: '',
+        entries: [
+          { name: 'C:links', type: 'directory', size: 0, ignored: false },
+          { name: 'README.md', type: 'file', size: 9, ignored: false },
+        ],
+        truncated: false,
+      },
+    })
+    const row = await screen.findByRole('treeitem', { name: /^C:links/ })
+    expect(row).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.click(row)
+    expect(listDirectory.mock.calls.map(([path]) => path)).toEqual([''])
+  })
+
+  it('reads a directory again when it is reopened after a refresh', async () => {
+    const files: Record<string, DirListing> = {
+      '': {
+        path: '',
+        entries: [{ name: 'internal', type: 'directory', size: 0, ignored: false }],
+        truncated: false,
+      },
+      internal: {
+        path: 'internal',
+        entries: [{ name: 'old.go', type: 'file', size: 1, ignored: false }],
+        truncated: false,
+      },
+    }
+    renderTab(false, files)
+    await userEvent.click(await screen.findByRole('treeitem', { name: /^internal/ }))
+    await screen.findByRole('treeitem', { name: /^old\.go/ })
+    await userEvent.click(screen.getByRole('treeitem', { name: /^internal/ }))
+    expect(screen.queryByRole('treeitem', { name: /^old\.go/ })).toBeNull()
+    files.internal = {
+      path: 'internal',
+      entries: [{ name: 'new.go', type: 'file', size: 1, ignored: false }],
+      truncated: false,
+    }
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh the file tree' }))
+    await userEvent.click(screen.getByRole('treeitem', { name: /^internal/ }))
+    expect(await screen.findByRole('treeitem', { name: /^new\.go/ })).toBeInTheDocument()
+    expect(screen.queryByRole('treeitem', { name: /^old\.go/ })).toBeNull()
   })
 
   it('words a refused level and offers to try again', async () => {

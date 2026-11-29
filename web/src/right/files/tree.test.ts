@@ -89,6 +89,131 @@ describe('createFileTree', () => {
     await tree.refresh()
     expect(listDirectory.mock.calls.map(([path]) => path)).toEqual(['', '', ''])
   })
+
+  it('reads a level again when a refresh lands while it is being read', async () => {
+    let release: (value: DirListing) => void = () => undefined
+    const listDirectory = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<DirListing>((resolve) => {
+            release = resolve
+          }),
+      )
+      .mockImplementation(async (path: string) => listing(path, ['later.go']))
+    const tree = createFileTree({ listDirectory })
+    const opening = tree.load('')
+    const first = tree.refresh()
+    const second = tree.refresh()
+    expect(listDirectory, 'one more read is scheduled, not one per caller').toHaveBeenCalledTimes(1)
+    release(listing('', ['first.go']))
+    await Promise.all([opening, first, second])
+    expect(listDirectory).toHaveBeenCalledTimes(2)
+    const level = tree.get().levels['']
+    expect(level.state === 'ready' ? level.entries.map((entry) => entry.name) : []).toEqual(['later.go'])
+  })
+
+  // A directory closed while its siblings were refreshed must be read again
+  // when it reopens: its entries may have changed, and it was off screen.
+  it('reads a closed directory again when it reopens after a refresh', async () => {
+    const answers: Record<string, string[]> = { '': ['docs'], docs: ['old.go'] }
+    const listDirectory = vi.fn(async (path: string) => listing(path, answers[path] ?? []))
+    const tree = createFileTree({ listDirectory })
+    tree.toggle('docs')
+    await vi.waitFor(() => expect(tree.get().levels.docs?.state).toBe('ready'))
+    tree.toggle('docs')
+    answers.docs = ['new.go']
+    await tree.refresh()
+    expect(listDirectory.mock.calls.map(([path]) => path), 'the refresh reads the root only').toEqual([
+      'docs',
+      '',
+    ])
+    let release: (value: DirListing) => void = () => undefined
+    listDirectory.mockImplementationOnce(
+      () =>
+        new Promise<DirListing>((resolve) => {
+          release = resolve
+        }),
+    )
+    tree.toggle('docs')
+    const level = tree.get().levels.docs
+    expect(level.state === 'ready' ? level.entries.map((entry) => entry.name) : [], 'the old entries stay').toEqual([
+      'old.go',
+    ])
+    release(listing('docs', ['new.go']))
+    await vi.waitFor(() => {
+      const now = tree.get().levels.docs
+      expect(now.state === 'ready' ? now.entries.map((entry) => entry.name) : []).toEqual(['new.go'])
+    })
+    expect(listDirectory).toHaveBeenCalledTimes(3)
+  })
+
+  it('reads only the levels on screen when it refreshes', async () => {
+    const answers: Record<string, string[]> = { '': ['a'], a: ['b'], 'a/b': [] }
+    const listDirectory = vi.fn(async (path: string) => listing(path, answers[path] ?? []))
+    const tree = createFileTree({ listDirectory })
+    tree.toggle('a')
+    tree.toggle('a/b')
+    await vi.waitFor(() => expect(tree.get().levels['a/b']?.state).toBe('ready'))
+    tree.toggle('a')
+    expect(tree.get().expanded, 'a/b stays open under its closed parent').toEqual(['a/b'])
+    listDirectory.mockClear()
+    await tree.refresh()
+    expect(listDirectory.mock.calls.map(([path]) => path)).toEqual([''])
+  })
+
+  it('forgets a level whose directory the root no longer lists', async () => {
+    const answers: Record<string, string[]> = { '': ['docs', 'keep'], docs: ['a.go'] }
+    const listDirectory = vi.fn(async (path: string) => listing(path, answers[path] ?? []))
+    const tree = createFileTree({ listDirectory })
+    tree.toggle('docs')
+    await vi.waitFor(() => expect(tree.get().levels.docs?.state).toBe('ready'))
+    tree.toggle('docs')
+    answers[''] = ['keep']
+    await tree.refresh()
+    expect(tree.get().levels.docs).toBeUndefined()
+    expect(tree.get().expanded).toEqual([])
+  })
+
+  it('forgets the levels under a directory that answered gone', async () => {
+    const answers: Record<string, string[] | Error> = { '': ['docs'], docs: ['sub'], 'docs/sub': ['a.go'] }
+    const listDirectory = vi.fn(async (path: string) => {
+      const answer = answers[path]
+      if (answer instanceof Error) {
+        throw answer
+      }
+      return listing(path, answer ?? [])
+    })
+    const tree = createFileTree({ listDirectory })
+    tree.toggle('docs')
+    await vi.waitFor(() => expect(tree.get().expanded).toEqual(['docs']))
+    tree.toggle('docs/sub')
+    await vi.waitFor(() => expect(tree.get().levels['docs/sub']?.state).toBe('ready'))
+    tree.toggle('docs')
+    answers.docs = new HttpError(404, 'not_found', 'server text')
+    await tree.load('docs')
+    expect(tree.get().levels.docs).toEqual({ state: 'error', message: 'This folder no longer exists.' })
+    expect(tree.get().levels['docs/sub']).toBeUndefined()
+  })
+
+  it('drops a level that answers after its parent has gone', async () => {
+    let release: (value: DirListing) => void = () => undefined
+    const listDirectory = vi.fn((path: string) => {
+      if (path === 'docs') {
+        return Promise.reject(new HttpError(404, 'not_found', 'server text'))
+      }
+      return new Promise<DirListing>((resolve) => {
+        release = resolve
+      })
+    })
+    const tree = createFileTree({ listDirectory })
+    const child = tree.load('docs/sub')
+    await tree.load('docs')
+    expect(tree.get().levels.docs?.state).toBe('error')
+    release(listing('docs/sub', ['a.go']))
+    await child
+    expect(tree.get().levels['docs/sub']).toBeUndefined()
+  })
 })
 
 describe('listProblem', () => {

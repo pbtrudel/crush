@@ -1,5 +1,5 @@
 import { clsx } from 'clsx'
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react'
 
 import { isComposingKey } from '../../composer/editor/keymap'
 import { parentPath } from '../paths'
@@ -35,9 +35,24 @@ const levels = [
   styles.level15,
 ]
 
-// inertKinds never act: notes, and entries that cannot be opened. A file
-// whose name the gateway refuses is inert too (R13).
+// noteKinds are the rows a level draws in place of entries. A note
+// belongs to the directory it names, not to that directory's parent.
+const noteKinds = new Set<RowKind>(['loading', 'error', 'empty', 'truncated'])
+
+// inertKinds never act: a note for a level still loading, empty or cut,
+// and an entry that cannot be opened.
 const inertKinds = new Set<RowKind>(['loading', 'empty', 'truncated', 'other'])
+
+// refused reports a file or directory whose name the gateway refuses
+// (R13): it is drawn, but it can neither be previewed nor opened.
+function refused(row: TreeRow): boolean {
+  return (row.kind === 'file' || row.kind === 'directory') && nameRefused(row.path)
+}
+
+// inert reports a row that never acts.
+function inert(row: TreeRow): boolean {
+  return inertKinds.has(row.kind) || refused(row)
+}
 
 // parentRow is the nearest row above at one level up.
 function parentRow(rows: TreeRow[], at: number): TreeRow | undefined {
@@ -58,9 +73,11 @@ export default function FileTree({ rows, label, selectedPath, onToggle, onOpen, 
   // else the first row.
   const [current, setCurrent] = useState<string | null>(null)
   const nodes = useRef(new Map<string, HTMLDivElement>())
-  // held is the row that last took the focus, with where it sat, so a row
-  // that is gone can hand the keyboard to its directory or its neighbour.
-  const held = useRef<{ key: string; path: string; at: number } | null>(null)
+  const tree = useRef<HTMLDivElement>(null)
+  // held is the row that last took the focus, with the directory it belongs
+  // to and where it sat, so a row that is gone can hand the keyboard to
+  // that directory or to its neighbour.
+  const held = useRef<{ key: string; dir: string; at: number } | null>(null)
   const found = rows.findIndex((row) => row.key === current)
   const stop = found === -1 ? 0 : found
 
@@ -76,9 +93,8 @@ export default function FileTree({ rows, label, selectedPath, onToggle, onOpen, 
     if (!dropped) {
       return
     }
-    const dir = parentPath(was.path)
     const next =
-      rows.find((row) => row.kind === 'directory' && row.path === dir) ??
+      rows.find((row) => row.kind === 'directory' && row.path === was.dir) ??
       rows[Math.min(was.at, rows.length - 1)] ??
       rows[0]
     if (next === undefined) {
@@ -97,13 +113,30 @@ export default function FileTree({ rows, label, selectedPath, onToggle, onOpen, 
   }
 
   const act = (row: TreeRow) => {
+    if (inert(row)) {
+      return
+    }
     if (row.kind === 'directory') {
       onToggle(row.path)
-    } else if (row.kind === 'file' && !nameRefused(row.path)) {
+    } else if (row.kind === 'file') {
       onOpen(row.path)
     } else if (row.kind === 'error') {
       onRetry(row.path)
     }
+  }
+
+  // A row that loses the focus while it stays in the tree forgets it: the
+  // person has gone elsewhere, and a much later refresh must not pull the
+  // keyboard back. A row that is removed still fires focusout while it is
+  // connected (Chromium), so the check waits a microtask: only a row still
+  // in the page is a real departure.
+  const onFocusOut = (event: FocusEvent<HTMLDivElement>) => {
+    const row = event.target as Node
+    queueMicrotask(() => {
+      if (row.isConnected && !tree.current?.contains(document.activeElement)) {
+        held.current = null
+      }
+    })
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>, row: TreeRow, at: number) => {
@@ -126,14 +159,14 @@ export default function FileTree({ rows, label, selectedPath, onToggle, onOpen, 
         reach(rows[rows.length - 1])
         break
       case 'ArrowRight':
-        if (row.kind === 'directory' && !row.expanded) {
+        if (row.kind === 'directory' && !inert(row) && !row.expanded) {
           onToggle(row.path)
-        } else if (row.kind === 'directory' && rows[at + 1]?.level === row.level + 1) {
+        } else if (row.kind === 'directory' && row.expanded && rows[at + 1]?.level === row.level + 1) {
           reach(rows[at + 1])
         }
         break
       case 'ArrowLeft':
-        if (row.kind === 'directory' && row.expanded) {
+        if (row.kind === 'directory' && row.expanded && !inert(row)) {
           onToggle(row.path)
         } else {
           reach(parentRow(rows, at))
@@ -150,10 +183,10 @@ export default function FileTree({ rows, label, selectedPath, onToggle, onOpen, 
   }
 
   return (
-    <div role="tree" aria-label={label} className={styles.tree}>
+    <div ref={tree} role="tree" aria-label={label} className={styles.tree} onBlur={onFocusOut}>
       {rows.map((row, at) => {
         const directory = row.kind === 'directory'
-        const inert = inertKinds.has(row.kind) || (row.kind === 'file' && nameRefused(row.path))
+        const quiet = inert(row)
         const selected = row.kind === 'file' && row.path === selectedPath
         return (
           <div
@@ -171,19 +204,23 @@ export default function FileTree({ rows, label, selectedPath, onToggle, onOpen, 
             aria-setsize={row.setSize}
             aria-posinset={row.position}
             aria-expanded={directory ? row.expanded : undefined}
-            aria-disabled={inert ? true : undefined}
+            aria-disabled={quiet ? true : undefined}
             aria-current={selected ? 'true' : undefined}
             data-kind={row.kind}
             className={clsx(
               styles.row,
               levels[Math.min(row.level, levels.length - 1)],
               row.ignored && styles.hidden,
-              inert && styles.other,
+              quiet && styles.other,
               row.kind === 'error' && styles.error,
               selected && styles.current,
             )}
             onFocus={() => {
-              held.current = { key: row.key, path: row.path, at }
+              held.current = {
+                key: row.key,
+                dir: noteKinds.has(row.kind) ? row.path : parentPath(row.path),
+                at,
+              }
             }}
             onClick={() => {
               setCurrent(row.key)

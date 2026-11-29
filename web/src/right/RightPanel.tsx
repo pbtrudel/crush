@@ -34,6 +34,13 @@ import styles from './Dock.module.css'
 // rightPanelMarker is the budget check's marker for this lazy chunk.
 export const rightPanelMarker = 'crush-lazy:right-panel'
 
+// focusedPane is the pane that holds the keyboard, or null when nothing in
+// the dock does.
+function focusedPane(): number | null {
+  const pane = document.activeElement?.closest('[data-pane]')
+  return pane instanceof HTMLElement ? Number(pane.dataset.pane) : null
+}
+
 interface BodyBoundaryState {
   failed: boolean
 }
@@ -186,6 +193,20 @@ export default function RightPanel({
 
   const available = (Object.keys(bodies) as TabKind[]).filter((kind) => kind !== 'preview')
 
+  // openIn opens a tab from a body in pane `from`: in the other pane when
+  // there are two, beside it otherwise. Ruling R19: when the tab lands in
+  // the pane that held the focus, it takes the focus, so opening a preview
+  // from the tree never drops the keyboard to the body.
+  const openIn = (from: number, kind: TabKind, target: string) => {
+    const current = layouts.layoutFor(sessionId)
+    const pane = current.panes.length === 2 ? 1 - from : from
+    const held = focusedPane()
+    const next = apply((layout) => openTab(layout, kind, target, { pane }))
+    if (held === pane) {
+      focusTab.current = next.panes[pane]?.active ?? null
+    }
+  }
+
   const body = (tab: TabRecord, paneIndex: number) => {
     if (tab.kind === 'guide') {
       return (
@@ -208,11 +229,7 @@ export default function RightPanel({
         tab={tab}
         sessionId={sessionId}
         services={services}
-        open={(kind, target) =>
-          apply((current) =>
-            openTab(current, kind, target, { pane: current.panes.length === 2 ? 1 - paneIndex : paneIndex }),
-          )
-        }
+        open={(kind, target) => openIn(paneIndex, kind, target)}
         retarget={(target) => apply((current) => retargetTab(current, tab.id, target))}
       />
     )

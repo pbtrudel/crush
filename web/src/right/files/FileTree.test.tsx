@@ -30,6 +30,7 @@ const refused: Record<string, Level> = {
       { name: 'internal', type: 'directory', size: 0, ignored: false },
       { name: 'notes\\draft.md', type: 'file', size: 3, ignored: false },
       { name: 'C:notes.txt', type: 'file', size: 3, ignored: false },
+      { name: 'C:links', type: 'directory', size: 0, ignored: false },
       { name: 'README.md', type: 'file', size: 9, ignored: false },
     ],
     truncated: false,
@@ -160,6 +161,18 @@ describe('FileTree', () => {
     expect(onOpen).toHaveBeenCalledWith('internal/D:notes.txt')
   })
 
+  // Ruling R18: a directory the gateway refuses is never opened either.
+  it('never opens a refused directory', async () => {
+    const { onToggle } = renderTree([], refused)
+    const dir = item('C:links')
+    expect(dir).toHaveAttribute('aria-disabled', 'true')
+    expect(dir).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.keyDown(dir, { key: 'ArrowRight' })
+    fireEvent.keyDown(dir, { key: 'Enter' })
+    await userEvent.click(dir)
+    expect(onToggle).not.toHaveBeenCalled()
+  })
+
   // A directory that closes while its child holds the focus must not drop
   // the keyboard to the body: its row takes the focus.
   it('keeps the focus on the directory row when its child goes away', () => {
@@ -170,6 +183,37 @@ describe('FileTree', () => {
     expect(screen.queryByRole('treeitem', { name: /^parser\.go/ })).toBeNull()
     expect(document.activeElement, 'the directory row takes the focus').toBe(item('internal'))
     expect(item('internal').tabIndex).toBe(0)
+  })
+
+  // A note belongs to its own directory: when the note goes away, the
+  // focus goes there, not to the note's parent.
+  it('hands the focus to a note’s own directory when the note goes away', () => {
+    const own = handlers()
+    const { rerender } = render(tree(levels, ['internal', 'docs'], own))
+    item('This folder no longer exists.').focus()
+    const read: Record<string, Level> = {
+      ...levels,
+      docs: {
+        state: 'ready',
+        entries: [{ name: 'guide.md', type: 'file', size: 1, ignored: false }],
+        truncated: false,
+      },
+    }
+    rerender(tree(read, ['internal', 'docs'], own))
+    expect(screen.queryByRole('treeitem', { name: /^This folder/ })).toBeNull()
+    expect(document.activeElement, 'the note’s directory takes the focus').toBe(item('docs'))
+  })
+
+  // Once the focus has left the tree, a later refresh must not pull it back.
+  it('forgets the focused row once the focus has left the tree', async () => {
+    const own = handlers()
+    const { rerender } = render(tree(levels, ['internal', 'docs'], own))
+    item('parser.go').focus()
+    item('parser.go').blur()
+    await Promise.resolve()
+    expect(document.activeElement).toBe(document.body)
+    rerender(tree(levels, ['docs'], own))
+    expect(document.activeElement, 'the focus stays where the person put it').toBe(document.body)
   })
 
   // A refresh that removes the focused row hands the focus to the nearest
