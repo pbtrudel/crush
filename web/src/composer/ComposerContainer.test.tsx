@@ -12,6 +12,7 @@ import { ToastContext, createToasts, forwardGlobalErrors } from '../app/toasts'
 import { createAppStore } from '../store/app'
 import { useStore } from '../store/store'
 import ComposerContainer from './ComposerContainer'
+import { composerRequestMs, runTimeoutText } from './api'
 import { emptyDraft, textDraft } from './draft'
 import { extrasMarker } from './editor/extras'
 import { readDraft } from './editor/editor'
@@ -2358,5 +2359,80 @@ describe('ComposerContainer', () => {
     expect(screen.getByRole('button', { name: 'Model: Model Two' })).toBeInTheDocument()
     expect(calls.map((call) => call.path)).toEqual(['/api/providers', '/api/models/select'])
     expect(JSON.parse(String(calls[1].body))).toEqual({ type: 'main', provider: 'p', model: 'm2' })
+  })
+
+  it('frees a command whose run never answers, saying to check the conversation', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const { client, store, toasts, calls } = gated(
+        { 'GET /api/commands': new Response(JSON.stringify({ commands: [fixCommand] }), { status: 200 }) },
+        ['POST /api/commands/run'],
+      )
+      render(
+        <ToastContext.Provider value={toasts}>
+          <ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />
+        </ToastContext.Provider>,
+      )
+      await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+      typeText(box(), '/fix')
+      const list = await screen.findByRole('listbox', { name: 'Commands' })
+      await within(list).findAllByRole('option')
+      pressKey(box(), 'Enter')
+      const file = await screen.findByRole('textbox', { name: 'File (required)' })
+      fireEvent.change(file, { target: { value: 'parser.go' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Run' }))
+      await waitFor(() => expect(calls.filter((call) => call.path === '/api/commands/run')).toHaveLength(1))
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(composerRequestMs)
+      })
+      // One answer, one toast: the deadline fired once and the request
+      // settled once.
+      await waitFor(() =>
+        expect(toasts.get()).toMatchObject([{ tone: 'error', text: runTimeoutText }]),
+      )
+      // The guard is free: the form came back with what was typed, and its
+      // Run starts a second run rather than waiting on the first.
+      const again = await screen.findByRole('textbox', { name: 'File (required)' })
+      expect(again).toHaveValue('parser.go')
+      fireEvent.click(screen.getByRole('button', { name: 'Run' }))
+      await waitFor(() => expect(calls.filter((call) => call.path === '/api/commands/run')).toHaveLength(2))
+      expect(toasts.get()).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('frees the session when a prompt cannot be reached, and sends it again', async () => {
+    const calls: string[] = []
+    let attempts = 0
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input)
+      calls.push(path)
+      if (path.endsWith('/prompt')) {
+        attempts += 1
+        if (attempts === 1) {
+          throw new TypeError('Failed to fetch')
+        }
+      }
+      return new Response(JSON.stringify({ accepted: true }), { status: 202 })
+    })
+    const client = new ApiClient({ storage: memoryStorage({ 'crush.token': 't' }), fetchImpl })
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrap)
+    const toasts = createToasts()
+    render(
+      <ToastContext.Provider value={toasts}>
+        <ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />
+      </ToastContext.Provider>,
+    )
+    typeText(box(), 'Port the parser')
+    pressKey(box(), 'Enter')
+    await waitFor(() =>
+      expect(toasts.get()).toMatchObject([{ tone: 'error', text: 'Crush could not be reached. Try again.' }]),
+    )
+    // The draft stayed, and the guard is free: the next Enter sends again.
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(calls.filter((path) => path.endsWith('/prompt'))).toHaveLength(2))
   })
 })

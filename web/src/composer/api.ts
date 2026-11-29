@@ -72,6 +72,23 @@ export interface PromptPayload {
   mentions: string[]
 }
 
+// composerRequestMs bounds a composer request that answers at once: it
+// starts work and returns. askRequestMs is longer because the side
+// question waits for a model answer. A prompt has no client deadline: it
+// uploads up to 31 MiB and the tab keeps the session's guard until the
+// route answers.
+export const composerRequestMs = 60_000
+export const askRequestMs = 300_000
+
+// runTimeoutText is what a timed-out run says. A command, an MCP prompt or
+// a prompt may have started even though its answer never arrived, so the
+// person is asked to look before sending again. The other routes keep the
+// client's own sentence, since their timeout means nothing ran.
+export const runTimeoutText = 'Crush did not answer in time. Check the conversation before trying again.'
+
+const quick = { timeoutMs: composerRequestMs }
+const quickRun = { timeoutMs: composerRequestMs, timeoutMessage: runTimeoutText }
+
 export interface ComposerApi {
   createSession(): Promise<string>
   sendPrompt(sessionId: string, payload: PromptPayload): Promise<PromptResponse>
@@ -121,35 +138,44 @@ export function createComposerApi(client: ApiClient): ComposerApi {
       }
       // A 2xx means the gateway accepted the prompt, so the answer is a
       // report and not a condition: one the schema cannot read still
-      // resolves accepted, with no skipped mentions named.
-      const answer = await client.sendForm<unknown>(session(sessionId, 'prompt'), form)
+      // resolves accepted, with no skipped mentions named. The prompt has
+      // no deadline of its own (Ruling M2); the run text is still carried
+      // so a timeout reaching it later would say what it means.
+      const answer = await client.sendForm<unknown>(session(sessionId, 'prompt'), form, {
+        timeoutMessage: runTimeoutText,
+      })
       const parsed = promptResponseSchema.safeParse(answer)
       return parsed.success ? parsed.data : { accepted: true, skipped: [] }
     },
     cancel: async (sessionId) => {
-      await client.send('POST', session(sessionId, 'cancel'))
+      await client.send('POST', session(sessionId, 'cancel'), undefined, quick)
     },
     clearQueue: async (sessionId) => {
-      await client.send('DELETE', session(sessionId, 'queue'))
+      await client.send('DELETE', session(sessionId, 'queue'), undefined, quick)
     },
     listCommands: async (signal) =>
       z
         .object({ commands: z.array(commandSchema) })
         .parse(await client.get('/api/commands', { signal })).commands,
     runCommand: async (sessionId, id, args) => {
-      await client.send('POST', '/api/commands/run', { session_id: sessionId, id, args })
+      await client.send('POST', '/api/commands/run', { session_id: sessionId, id, args }, quickRun)
     },
     listMcpPrompts: async (signal) =>
       z
         .object({ prompts: z.array(mcpPromptSchema) })
         .parse(await client.get('/api/mcp/prompts', { signal })).prompts,
     runMcpPrompt: async (sessionId, prompt, args) => {
-      await client.send('POST', '/api/mcp/prompts/run', {
-        session_id: sessionId,
-        client_id: prompt.client_id,
-        prompt_id: prompt.prompt_id,
-        args,
-      })
+      await client.send(
+        'POST',
+        '/api/mcp/prompts/run',
+        {
+          session_id: sessionId,
+          client_id: prompt.client_id,
+          prompt_id: prompt.prompt_id,
+          args,
+        },
+        quickRun,
+      )
     },
     listSkills: async (signal) =>
       z
@@ -158,7 +184,7 @@ export function createComposerApi(client: ApiClient): ComposerApi {
     attachSkill: async (name) =>
       z
         .object({ attachment: skillAttachmentSchema })
-        .parse(await client.send('POST', `/api/skills/${encodeURIComponent(name)}/attach`)).attachment,
+        .parse(await client.send('POST', `/api/skills/${encodeURIComponent(name)}/attach`, undefined, quick)).attachment,
     completeFiles: async (query, signal) =>
       z
         .object({ files: z.array(z.string()) })
@@ -166,29 +192,35 @@ export function createComposerApi(client: ApiClient): ComposerApi {
     providers: async (signal) =>
       z.object({ choices: z.array(modelChoiceSchema) }).parse(await client.get('/api/providers', { signal })).choices,
     selectModel: async (provider, model) =>
-      modelInfoSchema.parse(await client.send('POST', '/api/models/select', { type: 'main', provider, model })),
-    setReasoning: async (change) => modelInfoSchema.parse(await client.send('POST', '/api/models/reasoning', change)),
+      modelInfoSchema.parse(await client.send('POST', '/api/models/select', { type: 'main', provider, model }, quick)),
+    setReasoning: async (change) =>
+      modelInfoSchema.parse(await client.send('POST', '/api/models/reasoning', change, quick)),
     setPermissionMode: async (mode) => {
-      await client.send('POST', '/api/permissions/mode', { mode })
+      await client.send('POST', '/api/permissions/mode', { mode }, quick)
     },
     setInputMode: async (mode) => {
-      await client.send('POST', '/api/input-mode', { mode })
+      await client.send('POST', '/api/input-mode', { mode }, quick)
     },
     handoffPlan: async (sessionId, action) => {
-      await client.send('POST', '/api/plan/handoff', { session_id: sessionId, action })
+      await client.send('POST', '/api/plan/handoff', { session_id: sessionId, action }, quick)
     },
     summarize: async (sessionId) => {
-      await client.send('POST', session(sessionId, 'summarize'))
+      await client.send('POST', session(sessionId, 'summarize'), undefined, quick)
     },
     exportSession: async (sessionId) =>
-      z.object({ path: z.string() }).parse(await client.send('POST', session(sessionId, 'export'))).path,
+      z
+        .object({ path: z.string() })
+        .parse(await client.send('POST', session(sessionId, 'export'), undefined, quick)).path,
     automation: async (sessionId, name, args) =>
-      z.object({ reply: z.string() }).parse(await client.send('POST', session(sessionId, 'automation'), { name, args }))
-        .reply,
+      z
+        .object({ reply: z.string() })
+        .parse(await client.send('POST', session(sessionId, 'automation'), { name, args }, quick)).reply,
     addNote: async (sessionId, text) => {
-      await client.send('POST', session(sessionId, 'notes'), { text })
+      await client.send('POST', session(sessionId, 'notes'), { text }, quick)
     },
     ask: async (sessionId, question) =>
-      z.object({ answer: z.string() }).parse(await client.send('POST', session(sessionId, 'ask'), { question })).answer,
+      z
+        .object({ answer: z.string() })
+        .parse(await client.send('POST', session(sessionId, 'ask'), { question }, { timeoutMs: askRequestMs })).answer,
   }
 }

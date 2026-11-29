@@ -124,8 +124,10 @@ export const emptySessionData: SessionData = {
 export const unknownSessionCode = 'unknown_session'
 
 // Notice is something the tab announces once and forgets: a toast's
-// content waiting for the toaster. Errors that are not the session on
-// screen's are notices, so they never take the slot its inline row reads.
+// content waiting for the toaster. A global error and a background
+// session's error are notices, so they never take the slot the session on
+// screen's inline row reads. A watched subagent's error does stay in that
+// slot, where its parent's agent row shows it.
 export type Notice = { kind: 'error'; error: WebError }
 
 // maxNotices bounds the queue: a burst keeps its newest entries.
@@ -923,12 +925,10 @@ export function connectionNotice(state: AppState): ConnectionNotice {
 
 // errorForSelection drops an error that names a session the tab is no longer
 // on, so a stale message neither shows up later nor comes back when the
-// selection returns. An error with an empty session_id is global and stays.
+// selection returns. A global error never reaches the slot: reduceFrame
+// turns it into a notice, so only a named session's error can survive here.
 function errorForSelection(error: WebError | null, selectedSessionId: string | null): WebError | null {
-  if (error === null || error.session_id === '') {
-    return error
-  }
-  return error.session_id === selectedSessionId ? error : null
+  return error !== null && error.session_id === selectedSessionId ? error : null
 }
 
 // visibleSessionError is the error of the session on screen, and only that:
