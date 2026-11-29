@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { clampRightWidth, defaultRightWidth, rightMaxWidth, rightMinWidth } from './rightWidth'
+import {
+  clampRightWidth,
+  defaultRightWidth,
+  rightMaxWidth,
+  rightMinWidth,
+  rightSideMinWidth,
+} from './rightWidth'
 
 describe('clampRightWidth', () => {
   it('keeps a drag inside its bounds and whole pixels', () => {
@@ -46,5 +52,14 @@ describe('defaultRightWidth', () => {
     expect(defaultRightWidth(768, 280)).toBe(86)
     // A rail leaves 442 px, so the 45% share binds first.
     expect(defaultRightWidth(900, 56)).toBe(405)
+  })
+})
+
+describe('rightSideMinWidth', () => {
+  it('names the narrowest window that holds the columns', () => {
+    // The sidebar, the conversation's 400 px, the panel's 320 px and the
+    // two 1 px rules (Ruling R15).
+    expect(rightSideMinWidth(280)).toBe(1002)
+    expect(rightSideMinWidth(56)).toBe(778)
   })
 })

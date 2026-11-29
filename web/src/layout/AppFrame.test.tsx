@@ -659,6 +659,108 @@ describe('the right column', () => {
     }
   })
 
+  // Ruling R15: a window too narrow for the columns lays the panel over the
+  // conversation, below the drawer breakpoint or above it.
+  it('lays the panel over a window too narrow for the columns', () => {
+    const innerWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 768 })
+    try {
+      const { container } = render(
+        <AppFrame sidebar={<p>sidebar</p>} right={<p>panel</p>}>
+          <p>conversation</p>
+        </AppFrame>,
+      )
+      // 768 px cannot hold 280 + 400 + 320 and the two rules.
+      expect(container.querySelector('main')?.hasAttribute('inert')).toBe(true)
+      expect(screen.getByRole('complementary', { name: 'Side panel' }).dataset.overlay).toBe('true')
+      expect(screen.getByTestId('app-frame').dataset.rightOverlay).toBe('true')
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: innerWidth })
+    }
+  })
+
+  it('keeps the columns while the window can hold them', () => {
+    const innerWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1100 })
+    try {
+      const { container } = render(
+        <AppFrame sidebar={<p>sidebar</p>} right={<p>panel</p>}>
+          <p>conversation</p>
+        </AppFrame>,
+      )
+      // 1100 px holds 280 + 400 + 320 and the two rules with room spare.
+      expect(screen.getByRole('complementary', { name: 'Side panel' }).dataset.overlay).toBe('false')
+      expect(container.querySelector('main')?.hasAttribute('inert')).toBe(false)
+      const separator = screen.getByRole('separator', { name: 'Resize side panel' })
+      expect(Number(separator.getAttribute('aria-valuenow'))).toBeGreaterThanOrEqual(rightMinWidth)
+      expect(separator.getAttribute('aria-valuemax')).toBe(String(rightMaxWidth(1100, 280)))
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: innerWidth })
+    }
+  })
+
+  it('switches back to the columns when the sidebar collapses at a borderline width', async () => {
+    const user = userEvent.setup()
+    const innerWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 940 })
+    try {
+      const { container } = render(
+        <AppFrame sidebar={<p>sidebar</p>} right={<p>panel</p>}>
+          <p>conversation</p>
+        </AppFrame>,
+      )
+      // 940 px holds the rail's 56 + 400 + 320 and the rules, not the 280.
+      expect(screen.getByRole('complementary', { name: 'Side panel' }).dataset.overlay).toBe('true')
+      expect(container.querySelector('main')?.hasAttribute('inert')).toBe(true)
+
+      await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+      expect(screen.getByRole('complementary', { name: 'Side panel' }).dataset.overlay).toBe('false')
+      expect(container.querySelector('main')?.hasAttribute('inert')).toBe(false)
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: innerWidth })
+    }
+  })
+
+  it('keeps the focus and closes the conversation when the panel becomes an overlay', () => {
+    const innerWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1100 })
+    try {
+      const { container } = render(
+        <AppFrame sidebar={<p>sidebar</p>} right={<button type="button">Files</button>}>
+          <p>conversation</p>
+        </AppFrame>,
+      )
+      const files = screen.getByRole('button', { name: 'Files' })
+      files.focus()
+
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 768 })
+      fireEvent(window, new Event('resize'))
+      expect(screen.getByRole('complementary', { name: 'Side panel' }).dataset.overlay).toBe('true')
+      expect(container.querySelector('main')?.hasAttribute('inert')).toBe(true)
+      expect(document.activeElement, 'the panel keeps the focus it had').toBe(files)
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: innerWidth })
+    }
+  })
+
+  it('takes the focus into the panel when the conversation goes under it', () => {
+    const innerWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1100 })
+    try {
+      render(
+        <AppFrame sidebar={<p>sidebar</p>} right={<button type="button">Files</button>}>
+          <p>conversation</p>
+        </AppFrame>,
+      )
+      screen.getByRole('main').focus()
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 768 })
+      fireEvent(window, new Event('resize'))
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Files' }))
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: innerWidth })
+    }
+  })
+
   it('re-clamps the side panel when the sidebar opens beside it', async () => {
     const user = userEvent.setup()
     const innerWidth = window.innerWidth

@@ -229,16 +229,34 @@
   .resizer {
     display: none;
   }
+}
 
-  /* The panel lays over the conversation, under the banner and under the
-   * drawer, which stays the topmost layer. */
-  .right {
-    position: fixed;
-    inset: var(--crush-layout-banner-height) 0 0 0;
-    z-index: 9;
+/* Ruling R15: whenever the panel lays over the conversation — below the
+ * drawer breakpoint, or a window too narrow for the sidebar, the 400px
+ * conversation, the 320px panel and the two rules — it leaves the grid
+ * and hangs under the banner, under the drawer, which stays the topmost
+ * layer. */
+.frame[data-right-overlay='true'] .right {
+  position: fixed;
+  inset: var(--crush-layout-banner-height) 0 0 0;
+  z-index: 9;
+}
+
+.frame[data-right-overlay='true'] .rightResizer {
+  display: none;
+}
+
+/* Above the drawer breakpoint the sidebar keeps its column; only the
+ * panel's track and resizer go. */
+@media (min-width: 768px) {
+  .frame[data-right-overlay='true']:has(> .right) {
+    grid-template-columns:
+      var(--crush-sidebar-width, var(--crush-layout-sidebar-default))
+      1px
+      minmax(var(--crush-layout-center-min), 1fr);
   }
 
-  .rightResizer {
-    display: none;
+  .frame[data-collapsed='true'][data-right-overlay='true']:has(> .right) {
+    grid-template-columns: var(--crush-layout-sidebar-rail) 0 minmax(0, 1fr);
   }
 }

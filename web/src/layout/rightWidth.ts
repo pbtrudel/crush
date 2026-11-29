@@ -18,6 +18,14 @@ export function rightMaxWidth(viewport: number, leftWidth: number): number {
   )
 }
 
+// rightSideMinWidth is the narrowest window that holds the columns: the
+// sidebar at its current width, the conversation's 400 px, the panel's
+// 320 px and the two 1 px rules. A narrower window lays the panel over the
+// conversation instead (Ruling R15).
+export function rightSideMinWidth(leftWidth: number): number {
+  return leftWidth + centerMinWidth + rightMinWidth + 2
+}
+
 export function clampRightWidth(px: number, viewport: number, leftWidth: number): number {
   return Math.round(Math.max(rightMinWidth, Math.min(rightMaxWidth(viewport, leftWidth), px)))
 }

@@ -22,7 +22,13 @@ import {
   type ThemePreference,
 } from '../theme/theme'
 import styles from './AppFrame.module.css'
-import { clampRightWidth, defaultRightWidth, rightMaxWidth, rightMinWidth } from './rightWidth'
+import {
+  clampRightWidth,
+  defaultRightWidth,
+  rightMaxWidth,
+  rightMinWidth,
+  rightSideMinWidth,
+} from './rightWidth'
 import { clampSidebarWidth, sidebarDefaultWidth, sidebarRailWidth } from './sidebarWidth'
 
 export interface AppFrameProps {
@@ -313,10 +319,14 @@ export default function AppFrame({
   }, [drawerOpen, narrow])
 
   const drawerModal = narrow && drawerOpen
-  // Below the breakpoint the side panel lays over the conversation, which
-  // goes inert behind it the way it does behind the drawer.
+  // Ruling R15: the panel takes a column only while the window holds the
+  // sidebar (its width, or the rail), the conversation's 400 px, the
+  // panel's 320 px and the two rules; otherwise it lays over the
+  // conversation the way it does below the drawer breakpoint, and the
+  // conversation goes inert behind it.
   const hasRight = right !== undefined && right !== null
-  const rightOverlay = narrow && hasRight
+  const fitsSideBySide = viewport >= rightSideMinWidth(leftWidth)
+  const rightOverlay = hasRight && (narrow || !fitsSideBySide)
   // The focus move waits for the render that drops inert: a browser will not
   // focus an inert element, and the conversation is inert while the drawer is
   // modal.
@@ -416,24 +426,28 @@ export default function AppFrame({
   }, [drawerModal, onRightDismiss, rightOverlay])
 
   // The bounds follow the window: a resize records the viewport, and the
-  // render clamps the chosen width against it.
+  // render clamps the chosen width against it and decides whether the
+  // panel takes a column (Ruling R15). A panel that appears after a resize
+  // reads the window it opens in.
   useEffect(() => {
     if (!hasRight) {
       return
     }
+    setViewport(window.innerWidth)
     const onResize = () => setViewport(window.innerWidth)
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [hasRight])
 
   // Opening the overlay takes the focus: the conversation behind it is
-  // inert, so a focus left there would go nowhere.
+  // inert, so a focus left there would go nowhere. A panel that already
+  // holds the focus keeps it, where it was.
   useEffect(() => {
     if (!rightOverlay) {
       return
     }
     const element = aside.current
-    if (element === null) {
+    if (element === null || element.contains(document.activeElement)) {
       return
     }
     const first = element.querySelector<HTMLElement>(focusableSelector)
@@ -505,6 +519,7 @@ export default function AppFrame({
           data-testid="app-frame"
           data-collapsed={collapsed ? 'true' : 'false'}
           data-drawer={drawerOpen ? 'true' : 'false'}
+          data-right-overlay={rightOverlay ? 'true' : 'false'}
         >
           <div
             ref={panel}
