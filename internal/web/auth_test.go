@@ -288,6 +288,7 @@ func TestEveryRouteRequiresTheToken(t *testing.T) {
 		"POST /api/pinentry/cancel",
 		"POST /api/ssh/answer",
 		"POST /api/ssh/cancel",
+		"GET /api/workspace/files",
 	} {
 		require.Contains(t, g.apiRoutes, want)
 	}
