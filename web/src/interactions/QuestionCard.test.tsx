@@ -102,6 +102,7 @@ describe('QuestionCard', () => {
   it('takes a typed answer instead of a choice', async () => {
     const onSubmit = vi.fn(async () => undefined)
     render(<Harness batch={flavor} onSubmit={onSubmit} />)
+    tick(600)
     await userEvent.type(screen.getByRole('textbox', { name: 'Another answer' }), 'Amber{Enter}')
     expect(onSubmit).toHaveBeenCalledWith([{ question_id: 'flavor', fill_in_text: 'Amber' }])
   })
@@ -119,6 +120,10 @@ describe('QuestionCard', () => {
     expect(screen.getByRole('heading', { name: 'Send the answers?' })).toBeInTheDocument()
     expect(screen.getByText('The agent starts the port with them.')).toBeInTheDocument()
     expect(screen.getByText('lexer, parser')).toBeInTheDocument()
+    expect(screen.getByText('Review')).toBeInTheDocument()
+    expect(screen.queryByText('2 / 2')).toBeNull()
+    // The review holds its Submit for its own window.
+    tick(600)
     await userEvent.click(screen.getByRole('button', { name: 'Submit' }))
     expect(onSubmit).toHaveBeenCalledWith([
       { question_id: 'parts', selected_ids: ['lexer', 'parser'] },
@@ -133,6 +138,7 @@ describe('QuestionCard', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Skip' }))
     await userEvent.click(screen.getByRole('button', { name: 'Skip' }))
     expect(screen.getAllByText('Skipped')).toHaveLength(2)
+    tick(600)
     await userEvent.click(screen.getByRole('button', { name: 'Submit' }))
     expect(onSubmit).toHaveBeenCalledWith([{ question_id: 'parts' }, { question_id: 'why' }])
   })
@@ -257,6 +263,7 @@ describe('QuestionCard', () => {
     it('ignores an Enter that commits a composition', async () => {
       const onSubmit = vi.fn(async () => undefined)
       render(<Harness batch={flavor} onSubmit={onSubmit} />)
+      tick(600)
       const field = screen.getByRole('textbox', { name: 'Another answer' })
       await userEvent.type(field, 'Amber')
       fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
@@ -267,6 +274,31 @@ describe('QuestionCard', () => {
       tick(10)
       fireEvent.keyDown(field, { key: 'Enter' })
       expect(onSubmit).toHaveBeenCalledWith([{ question_id: 'flavor', fill_in_text: 'Amber' }])
+    })
+
+    // Ruling M17: a field Enter honours the mount window and the repeat
+    // guard, but not the printable-key restart, so typing then Enter works.
+    it('holds a field Enter until 600 ms after the card appears', async () => {
+      const onSubmit = vi.fn(async () => undefined)
+      render(<Harness batch={flavor} onSubmit={onSubmit} />)
+      const field = screen.getByRole('textbox', { name: 'Another answer' })
+      await userEvent.type(field, 'Amber')
+      fireEvent.keyDown(field, { key: 'Enter' })
+      tick(599)
+      fireEvent.keyDown(field, { key: 'Enter' })
+      expect(onSubmit).not.toHaveBeenCalled()
+      tick(1)
+      fireEvent.keyDown(field, { key: 'Enter' })
+      expect(onSubmit).toHaveBeenCalledWith([{ question_id: 'flavor', fill_in_text: 'Amber' }])
+    })
+
+    it('does not advance on a held Enter in a field', async () => {
+      render(<Harness batch={survey} />)
+      tick(600)
+      await userEvent.click(screen.getByRole('checkbox', { name: 'lexer' }))
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Another answer' }), { key: 'Enter', repeat: true })
+      expect(screen.getByText('1 / 2')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Which packages?' })).toBeInTheDocument()
     })
 
     it('swallows a button Enter and Space inside the window', async () => {
@@ -306,6 +338,27 @@ describe('QuestionCard', () => {
       tick(600)
       fireEvent.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByRole('heading', { name: 'Send the answers?' })).toBeInTheDocument()
+    })
+
+    // A second click of a double click on the last page's Next lands where
+    // Submit now is; the review's own window must hold that click too.
+    it('restarts the click window when the confirm step appears', async () => {
+      const onSubmit = vi.fn(async () => undefined)
+      render(<Harness batch={survey} onSubmit={onSubmit} />)
+      tick(600)
+      await userEvent.click(screen.getByRole('checkbox', { name: 'lexer' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Next' }))
+      await userEvent.type(screen.getByRole('textbox', { name: 'Your answer' }), 'Soon')
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+      expect(screen.getByRole('heading', { name: 'Send the answers?' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+      expect(onSubmit).not.toHaveBeenCalled()
+      tick(599)
+      fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+      expect(onSubmit).not.toHaveBeenCalled()
+      tick(1)
+      fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+      expect(onSubmit).toHaveBeenCalledTimes(1)
     })
 
     it('takes a Skip at once', async () => {
@@ -370,6 +423,14 @@ describe('QuestionCard', () => {
       expect(screen.getByRole('textbox', { name: 'Your answer' })).toHaveFocus()
     })
 
+    it('prefers the checked choice when a page comes back', async () => {
+      render(<Harness batch={survey} />)
+      await userEvent.click(screen.getByRole('checkbox', { name: 'parser' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Next' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Back' }))
+      expect(screen.getByRole('checkbox', { name: 'parser' })).toHaveFocus()
+    })
+
     it('moves focus to Submit on the confirm step', async () => {
       render(<Harness batch={survey} />)
       await userEvent.click(screen.getByRole('button', { name: 'Skip' }))
@@ -387,9 +448,11 @@ describe('QuestionCard', () => {
     it('labels the typed answer and announces the pager as text alone', async () => {
       const { container } = render(<Harness batch={survey} />)
       expect(screen.getByText('1 / 2')).toBeInTheDocument()
+      expect(screen.getByText('Question 1 of 2')).toBeInTheDocument()
       await userEvent.click(screen.getByRole('button', { name: 'Skip' }))
       expect(screen.getByRole('textbox', { name: 'Your answer' })).toBeInTheDocument()
       expect(screen.getByText('2 / 2')).toBeInTheDocument()
+      expect(screen.getByText('Question 2 of 2')).toBeInTheDocument()
       expect(container.querySelector('[aria-live]')).toBeNull()
     })
 

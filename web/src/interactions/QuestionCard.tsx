@@ -47,6 +47,10 @@ export const QuestionCard = forwardRef<HTMLElement, QuestionCardProps>(function 
   const started = useRef(performance.now())
   const lastPrintable = useRef(Number.NEGATIVE_INFINITY)
   const lastCompositionEnd = useRef(Number.NEGATIVE_INFINITY)
+  // pageShownAt is when the page on screen appeared. A click on the review's
+  // Submit is refused for a window from it, so the second click of a double
+  // click on the last page's Next cannot send through the review.
+  const pageShownAt = useRef(performance.now())
   // shownIndex is the page the focus effect last saw, so a page turn moves
   // the focus and the first appearance does not take it from the dock.
   const shownIndex = useRef<number | null>(null)
@@ -67,20 +71,25 @@ export const QuestionCard = forwardRef<HTMLElement, QuestionCardProps>(function 
     started.current = performance.now()
     lastPrintable.current = Number.NEGATIVE_INFINITY
     lastCompositionEnd.current = Number.NEGATIVE_INFINITY
+    pageShownAt.current = performance.now()
     waiting.current = false
     setBusy(false)
   }, [batchId])
 
-  // A page turn puts the focus on the first control of the new page, so a
-  // keyboard user continues where the question starts. The card itself keeps
-  // the focus when it first appears: the dock focuses it.
+  // A page turn moves the focus to the page's checked choice or its first
+  // field, so a keyboard user continues where the question starts, and
+  // restarts the review's click window. The card itself keeps the focus when
+  // it first appears: the dock focuses it.
   useLayoutEffect(() => {
     const previous = shownIndex.current
     shownIndex.current = progress.index
     if (previous === null || previous === progress.index) {
       return
     }
-    const field = bodyRef.current?.querySelector<HTMLElement>('textarea, input')
+    pageShownAt.current = performance.now()
+    const body = bodyRef.current
+    const field =
+      body?.querySelector<HTMLElement>('input:checked') ?? body?.querySelector<HTMLElement>('textarea, input')
     ;(field ?? primaryRef.current)?.focus()
   }, [batchId, progress.index])
 
@@ -148,12 +157,17 @@ export const QuestionCard = forwardRef<HTMLElement, QuestionCardProps>(function 
 
   // A click on the button that sends the batch is refused for the card's
   // first window, because the card takes the composer's place where Send
-  // sat (Ruling M16). Dismiss, Skip and Back act at once.
+  // sat (Ruling M16), and the review's Submit for a window from when the
+  // review appeared. Dismiss, Skip and Back act at once.
   const onPrimary = () => {
     if (busy) {
       return
     }
-    if ((confirming || last) && performance.now() - started.current < reflexMs) {
+    const at = performance.now()
+    if ((confirming || last) && at - started.current < reflexMs) {
+      return
+    }
+    if (confirming && at - pageShownAt.current < reflexMs) {
       return
     }
     if (confirming) {
@@ -164,8 +178,10 @@ export const QuestionCard = forwardRef<HTMLElement, QuestionCardProps>(function 
   }
 
   // Enter in a text field is the person's own next gesture and takes the
-  // typed answer with it; only an IME commit is refused (Ruling M7). A
-  // Safari commit arrives as an Enter after compositionend.
+  // typed answer with it; the printable-key restart does not apply to it,
+  // but the mount window and a held key do (Ruling M17), and an IME commit
+  // is never an answer (Ruling M7). A Safari commit arrives as an Enter
+  // after compositionend.
   const onFieldKey = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || event.shiftKey) {
       return
@@ -175,6 +191,9 @@ export const QuestionCard = forwardRef<HTMLElement, QuestionCardProps>(function 
       return
     }
     event.preventDefault()
+    if (event.repeat || at - started.current < reflexMs) {
+      return
+    }
     onNext()
   }
 
@@ -256,7 +275,18 @@ export const QuestionCard = forwardRef<HTMLElement, QuestionCardProps>(function 
         <div className={styles.footer}>
           {count > 1 ? (
             <span className={styles.progress}>
-              {Math.min(progress.index + 1, count)} / {count}
+              {confirming ? (
+                'Review'
+              ) : (
+                <>
+                  <span aria-hidden="true">
+                    {progress.index + 1} / {count}
+                  </span>
+                  <span className={styles.visuallyHidden}>
+                    Question {progress.index + 1} of {count}
+                  </span>
+                </>
+              )}
             </span>
           ) : null}
           <div className={styles.actions}>
@@ -327,7 +357,7 @@ function QuestionFields({ item, draft, name, onWrite, onFieldKey }: QuestionFiel
   if (item.type === 'yes_no') {
     return (
       <fieldset className={styles.options}>
-        <legend className={styles.legend}>{item.question}</legend>
+        <legend className={styles.visuallyHidden}>{item.question}</legend>
         {[true, false].map((value) => (
           <label key={String(value)} className={styles.option}>
             <input type="radio" name={name} checked={draft.yes === value} onChange={() => onWrite({ yes: value })} />
@@ -341,7 +371,7 @@ function QuestionFields({ item, draft, name, onWrite, onFieldKey }: QuestionFiel
   return (
     <>
       <fieldset className={styles.options}>
-        <legend className={styles.legend}>{item.question}</legend>
+        <legend className={styles.visuallyHidden}>{item.question}</legend>
         {item.choices.map((choice) => {
           const descriptionId = `${descriptionPrefix}-${choice.id}`
           const checked = draft.selected.includes(choice.id) && (multi || draft.text.trim() === '')
