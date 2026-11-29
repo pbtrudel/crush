@@ -47,7 +47,13 @@ const refused: Record<string, Level> = {
 }
 
 function handlers() {
-  return { onFocusServed: vi.fn(), onToggle: vi.fn(), onOpen: vi.fn(), onRetry: vi.fn() }
+  return {
+    canServeFocus: () => true,
+    onFocusRequestSettled: vi.fn(),
+    onToggle: vi.fn(),
+    onOpen: vi.fn(),
+    onRetry: vi.fn(),
+  }
 }
 
 function tree(shown: Record<string, Level>, expanded: string[], own = handlers()) {
@@ -332,7 +338,7 @@ describe('FileTree', () => {
   })
 
   it('moves the focus to a requested row once it is drawn', () => {
-    const props = { onFocusServed: vi.fn(), onToggle: vi.fn(), onOpen: vi.fn(), onRetry: vi.fn() }
+    const props = handlers()
     const request = { path: 'internal/parser.go', id: 1 }
     const { rerender } = render(
       <FileTree
@@ -344,7 +350,7 @@ describe('FileTree', () => {
       />,
     )
     expect(document.activeElement).toBe(document.body)
-    expect(props.onFocusServed).not.toHaveBeenCalled()
+    expect(props.onFocusRequestSettled).not.toHaveBeenCalled()
     rerender(
       <FileTree
         rows={visibleRows({ levels, expanded: ['internal'] })}
@@ -355,7 +361,7 @@ describe('FileTree', () => {
       />,
     )
     expect(document.activeElement).toBe(item('parser.go'))
-    expect(props.onFocusServed, 'the owner is told the request is spent').toHaveBeenCalledTimes(1)
+    expect(props.onFocusRequestSettled, 'the owner is told the request is spent').toHaveBeenCalledTimes(1)
     // The owner clears the request: nothing pulls the focus back later.
     item('README.md').focus()
     rerender(
@@ -368,5 +374,22 @@ describe('FileTree', () => {
       />,
     )
     expect(document.activeElement, 'a spent request never moves the focus').toBe(item('README.md'))
+  })
+
+  // Ruling R20: a request never takes the keyboard from somewhere the person
+  // put it; it is dropped instead of served.
+  it('drops a requested row the keyboard has left', () => {
+    const props = { ...handlers(), canServeFocus: () => false }
+    render(
+      <FileTree
+        rows={visibleRows({ levels, expanded: ['internal'] })}
+        label="Workspace files"
+        selectedPath={null}
+        focusRequest={{ path: 'internal/parser.go', id: 1 }}
+        {...props}
+      />,
+    )
+    expect(document.activeElement).toBe(document.body)
+    expect(props.onFocusRequestSettled, 'the request is spent, not served').toHaveBeenCalledTimes(1)
   })
 })

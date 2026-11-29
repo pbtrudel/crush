@@ -55,6 +55,8 @@ export default function FilesTab({ sessionId, services, open }: TabBodyProps) {
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState<SearchState>({ state: 'idle' })
   const [focusRequest, setFocusRequest] = useState<{ path: string; id: number } | null>(null)
+  const page = useRef<HTMLDivElement>(null)
+  const field = useRef<HTMLInputElement>(null)
   const seen = useRef(revision)
 
   useEffect(() => {
@@ -115,15 +117,37 @@ export default function FilesTab({ sessionId, services, open }: TabBodyProps) {
     [search, searching, state],
   )
 
+  // Results mode belongs to the search field: a reveal's request never
+  // survives it, so the keyboard a person moved to the field stays there
+  // (Ruling R20).
+  useEffect(() => {
+    if (searching) {
+      setFocusRequest(null)
+    }
+  }, [searching])
+
   const openFile = (path: string) => {
     setOpened(path)
     open('preview', path)
   }
 
-  // serveFocus spends a reveal's focus request: the tree that served it
-  // says so, because the search field unmounts and mounts it again, and a
-  // fresh mount would otherwise serve the old request once more.
-  const serveFocus = useCallback(() => setFocusRequest(null), [])
+  // settleFocus spends a reveal's focus request: the tree that served or
+  // dropped it says so, because the search field unmounts and mounts it
+  // again, and a fresh mount would otherwise serve the old request.
+  const settleFocus = useCallback(() => setFocusRequest(null), [])
+  // canServeFocus says where a reveal may take the keyboard from: the body,
+  // or anywhere in this tab but the search field. A person who has moved on
+  // keeps the focus where they put it (Ruling R20).
+  const canServeFocus = useCallback(() => {
+    const active = document.activeElement
+    if (active === null || active === document.body) {
+      return true
+    }
+    if (active === field.current) {
+      return false
+    }
+    return page.current?.contains(active) ?? false
+  }, [])
   const requests = useRef(0)
   // dropRequest drops the request id, unless a newer one has replaced it.
   const dropRequest = (id: number) =>
@@ -173,7 +197,7 @@ export default function FilesTab({ sessionId, services, open }: TabBodyProps) {
   const answered = search.state === 'done' && search.result.matches.length > 0
 
   return (
-    <div className={styles.page}>
+    <div className={styles.page} ref={page}>
       <div className={styles.header}>
         <span className={styles.path} title={workingDir}>
           {baseName(workingDir) || workingDir}
@@ -190,6 +214,7 @@ export default function FilesTab({ sessionId, services, open }: TabBodyProps) {
       </div>
       <div className={styles.searchBar}>
         <input
+          ref={field}
           type="search"
           className={styles.searchInput}
           aria-label="Search files"
@@ -197,7 +222,12 @@ export default function FilesTab({ sessionId, services, open }: TabBodyProps) {
           autoComplete="off"
           spellCheck={false}
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            // A new query takes the keyboard with it: the reveal it
+            // interrupts must not pull the focus to its folder (R20).
+            setQuery(event.target.value)
+            setFocusRequest(null)
+          }}
           onKeyDown={onFieldKey}
         />
       </div>
@@ -211,7 +241,8 @@ export default function FilesTab({ sessionId, services, open }: TabBodyProps) {
             query={searching ? trimmed : ''}
             results={searching}
             focusRequest={focusRequest}
-            onFocusServed={serveFocus}
+            canServeFocus={canServeFocus}
+            onFocusRequestSettled={settleFocus}
             onToggle={searching ? revealFolder : tree.toggle}
             onOpen={openFile}
             onRetry={(path) => void tree.load(path)}

@@ -18,10 +18,14 @@ export interface FileTreeProps {
   // stray arrow never reveals a folder and clears the search (Ruling R20).
   results?: boolean
   // focusRequest asks for the row of path to take the focus as soon as it
-  // is drawn. onFocusServed reports that it was served, so the owner can
-  // spend the request: a tree that mounts again must not serve it twice.
+  // is drawn. canServeFocus says whether the keyboard is still where the
+  // request may take it (the body, or the page the tree stands in, but
+  // never the search field). onFocusRequestSettled reports that the request
+  // is spent, served or dropped, so a tree that mounts again never serves
+  // it twice (Ruling R20).
   focusRequest?: { path: string; id: number } | null
-  onFocusServed(): void
+  canServeFocus(): boolean
+  onFocusRequestSettled(): void
   onToggle(path: string): void
   onOpen(path: string): void
   onRetry(path: string): void
@@ -113,7 +117,8 @@ export default function FileTree({
   query = '',
   results = false,
   focusRequest = null,
-  onFocusServed,
+  canServeFocus,
+  onFocusRequestSettled,
   onToggle,
   onOpen,
   onRetry,
@@ -131,10 +136,13 @@ export default function FileTree({
   const stop = found === -1 ? 0 : found
 
   // A requested row takes the focus as soon as it is drawn: a reveal that
-  // opened folders reads them, so the row may arrive a render later. The
-  // owner is told the request is spent, because this tree is unmounted and
-  // mounted again by the search field, and a fresh mount would serve the
-  // same request a second time.
+  // opened folders reads them, so the row may arrive a render later. A
+  // request never takes the keyboard from a person who has moved on: when
+  // the row is drawn and the keyboard is somewhere it may not be taken
+  // from, the request is spent without a move (Ruling R20). The owner hears
+  // that either way, because this tree is unmounted and mounted again by
+  // the search field, and a fresh mount would serve the same request once
+  // more.
   useEffect(() => {
     if (focusRequest === null) {
       return
@@ -144,10 +152,14 @@ export default function FileTree({
     if (row === undefined || node === undefined) {
       return
     }
+    if (!canServeFocus()) {
+      onFocusRequestSettled()
+      return
+    }
     setCurrent(row.key)
     node.focus()
-    onFocusServed()
-  }, [focusRequest, onFocusServed, rows])
+    onFocusRequestSettled()
+  }, [canServeFocus, focusRequest, onFocusRequestSettled, rows])
 
   useEffect(() => {
     const was = held.current

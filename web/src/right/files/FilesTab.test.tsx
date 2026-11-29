@@ -56,6 +56,47 @@ function searchField() {
   return screen.getByRole('searchbox', { name: 'Search files' })
 }
 
+// renderLateRoot renders the tab with its root listing held until the
+// returned release is called, so a reveal can be in flight when the person
+// does something else.
+function renderLateRoot(searchFiles = vi.fn(emptySearch)) {
+  let release: (value: DirListing) => void = () => undefined
+  let rootReads = 0
+  const files: Record<string, DirListing> = {
+    '': { path: '', entries: [{ name: 'internal', type: 'directory', size: 0, ignored: false }], truncated: false },
+    internal: {
+      path: 'internal',
+      entries: [{ name: 'parser.go', type: 'file', size: 1, ignored: false }],
+      truncated: false,
+    },
+  }
+  const listDirectory = vi.fn((path: string) => {
+    if (path === '') {
+      rootReads += 1
+      if (rootReads === 1) {
+        return new Promise<DirListing>((resolve) => {
+          release = resolve
+        })
+      }
+    }
+    const answer = files[path]
+    return answer === undefined
+      ? Promise.reject(new HttpError(404, 'not_found', 'server text'))
+      : Promise.resolve(answer)
+  })
+  const services = rightServices(fakeRightApi({ listDirectory, searchFiles }))
+  render(
+    <FilesTab
+      tab={{ id: 't1', kind: 'files', target: '' }}
+      sessionId="s1"
+      services={services}
+      open={vi.fn()}
+      retarget={vi.fn()}
+    />,
+  )
+  return { field: searchField(), releaseRoot: (value: DirListing) => release(value), files }
+}
+
 describe('FilesTab', () => {
   it('names the working directory and lists its root', async () => {
     renderTab()
@@ -283,52 +324,25 @@ describe('FilesTab', () => {
     expect(document.activeElement, 'the field keeps the focus').toBe(field)
   })
 
-  // A reveal whose row arrives with a later answer is served once, and the
-  // spent request never moves the focus again.
+  // A reveal whose row arrives with a later answer is served once, when the
+  // person is still on the page and not in the search field, and the spent
+  // request never moves the focus again.
   it('focuses a revealed row once a later answer names it', async () => {
-    let releaseRoot: (value: DirListing) => void = () => undefined
-    let rootReads = 0
-    const files: Record<string, DirListing> = {
-      '': { path: '', entries: [{ name: 'internal', type: 'directory', size: 0, ignored: false }], truncated: false },
-      internal: { path: 'internal', entries: [], truncated: false },
-    }
-    const listDirectory = vi.fn((path: string) => {
-      if (path === '') {
-        rootReads += 1
-        if (rootReads === 1) {
-          return new Promise<DirListing>((resolve) => {
-            releaseRoot = resolve
-          })
-        }
-      }
-      const answer = files[path]
-      return answer === undefined
-        ? Promise.reject(new HttpError(404, 'not_found', 'server text'))
-        : Promise.resolve(answer)
-    })
     const searchFiles = vi.fn(async (query: string) => ({
       query,
       matches: [{ path: 'internal', type: 'directory' as const }],
       truncated: false,
     }))
-    const services = rightServices(fakeRightApi({ listDirectory, searchFiles }))
-    render(
-      <FilesTab
-        tab={{ id: 't1', kind: 'files', target: '' }}
-        sessionId="s1"
-        services={services}
-        open={vi.fn()}
-        retarget={vi.fn()}
-      />,
-    )
-    const field = searchField()
+    const { files, field, releaseRoot } = renderLateRoot(searchFiles)
     await userEvent.type(field, 'inter')
     await userEvent.click(await screen.findByRole('treeitem', { name: /^internal/ }))
     // Nothing is drawn for the folder yet: the root is still read. The
-    // person goes back to the field while the reveal waits.
+    // person stays on the page but leaves the tree, so the request may land.
     expect(screen.queryByRole('treeitem', { name: /^internal/ })).toBeNull()
-    await userEvent.click(field)
-    await vi.waitFor(() => expect(document.activeElement).toBe(field))
+    act(() => {
+      ;(document.activeElement as HTMLElement | null)?.blur()
+    })
+    await Promise.resolve()
     releaseRoot(files[''])
     await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: /^internal/ })))
     // The request is spent: the field's own round trip keeps the focus.
@@ -339,6 +353,51 @@ describe('FilesTab', () => {
     })
     expect(await screen.findByRole('treeitem', { name: /^internal/ })).toBeInTheDocument()
     expect(document.activeElement, 'the spent request never moves the focus back').toBe(field)
+  })
+
+  // Ruling R20, probe A: an answer that lands after the person left the tab
+  // keeps its hands off the keyboard.
+  it('leaves the focus outside the tab alone when the answer lands', async () => {
+    const searchFiles = vi.fn(async (query: string) => ({
+      query,
+      matches: [{ path: 'internal', type: 'directory' as const }],
+      truncated: false,
+    }))
+    const { files, field, releaseRoot } = renderLateRoot(searchFiles)
+    await userEvent.type(field, 'inter')
+    await userEvent.click(await screen.findByRole('treeitem', { name: /^internal/ }))
+    const elsewhere = document.createElement('button')
+    elsewhere.textContent = 'elsewhere'
+    document.body.append(elsewhere)
+    elsewhere.focus()
+    releaseRoot(files[''])
+    expect(await screen.findByRole('treeitem', { name: /^internal/ })).toBeInTheDocument()
+    await act(async () => undefined)
+    expect(document.activeElement, 'the focus stays where the person put it').toBe(elsewhere)
+    elsewhere.remove()
+  })
+
+  // Ruling R20, probe D: a query typed while the reveal is in flight takes
+  // the keyboard with it, so clearing the field does not hand the focus to
+  // the result row.
+  it('drops a reveal once a new query starts', async () => {
+    const searchFiles = vi.fn(async (query: string) => ({
+      query,
+      matches: query === 'inter' ? [{ path: 'internal', type: 'directory' as const }] : [],
+      truncated: false,
+    }))
+    const { files, field, releaseRoot } = renderLateRoot(searchFiles)
+    await userEvent.type(field, 'inter')
+    await userEvent.click(await screen.findByRole('treeitem', { name: /^internal/ }))
+    await userEvent.click(field)
+    await userEvent.type(field, 'x')
+    expect(await screen.findByText('No matches')).toBeInTheDocument()
+    releaseRoot(files[''])
+    act(() => {
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(await screen.findByRole('treeitem', { name: /^internal/ })).toBeInTheDocument()
+    expect(document.activeElement, 'the field keeps the focus').toBe(field)
   })
 
   // A folder the fresh listing no longer names never draws a row, so the
