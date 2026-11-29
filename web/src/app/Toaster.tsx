@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent } from 'react'
 
+import { topDialog } from '../interactions/focus'
 import { toastLifetime, type Toast, type Toasts } from './toasts'
 import styles from './Toaster.module.css'
 
@@ -11,9 +12,8 @@ export interface ToasterProps {
 // dialog on top when one stands, because the shell behind it is inert and
 // cannot take it, or the shell's content region otherwise.
 function focusMain(): void {
-  const dialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')]
-  const top = dialogs.filter((dialog) => dialog.closest('[inert]') === null).pop()
-  if (top !== undefined) {
+  const top = topDialog()
+  if (top !== null) {
     top.focus()
     return
   }
@@ -109,6 +109,8 @@ function ToastItem({ toast, onDismiss }: ToastItemProps) {
     <div ref={item} className={toast.tone === 'error' ? styles.error : styles.toast}>
       <span className={styles.text}>{toast.text}</span>
       {toast.action === undefined ? null : (
+        // While a modal stands, its Tab trap keeps the keyboard inside it:
+        // the action is mouse-reachable only (Ruling M22).
         <button
           type="button"
           className={styles.action}

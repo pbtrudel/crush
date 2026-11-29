@@ -541,4 +541,55 @@ describe('sign-in', () => {
     // that held the focus is gone, and the inert shell cannot take it.
     expect(secure.contains(document.activeElement)).toBe(true)
   })
+
+  // A sign-in mounted under a secure prompt records its own opener even
+  // while it is inert (fix round). When the prompt closes, the sign-in is
+  // live and takes the hand-back the prompt owed the focus; closing the
+  // sign-in returns the focus to the composer, never to an inert node.
+  it('hands the focus to the sign-in when the prompt over it closes', async () => {
+    const store = readyStore()
+    store.set({ sessions: [sessionRow()], selectedSessionId: 's1' })
+    const get = vi.fn(async (path: string) =>
+      path === '/api/auth/providers'
+        ? {
+            providers: [
+              { id: 'anthropic', name: 'Anthropic', configured: true, methods: ['api_key'], oauth_kind: '' },
+            ],
+          }
+        : path === '/api/providers'
+          ? { choices: [] }
+          : {},
+    )
+    const send = vi.fn(async () => ({}))
+    vi.mocked(useGateway).mockReturnValue(
+      gateway({ store, client: { get, send } as unknown as ApiClient }),
+    )
+    render(<App />)
+    act(() => {
+      store.applyFrame({ seq: 1, type: 'secure_prompt', payload: { prompts: [gpgPrompt] } })
+    })
+    act(() => {
+      store.applyFrame({
+        seq: 2,
+        type: 'agent_event',
+        payload: { type: 'created', payload: { type: 're_authenticate', provider_id: 'anthropic' } },
+      })
+    })
+    const notifications = screen.getByRole('region', { name: 'Notifications' })
+    await userEvent.click(within(notifications).getByRole('button', { name: 'Sign in' }))
+    const signIn = await screen.findByRole('dialog', { name: 'Sign in to Anthropic' })
+    expect(signIn.closest('[inert]')).not.toBeNull()
+    // The prompt closes; the sign-in that stood under it becomes the live
+    // dialog and takes the focus.
+    tick(600)
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'GPG passphrase' })).toBeNull())
+    await vi.waitFor(() => expect(signIn.contains(document.activeElement)).toBe(true))
+    // Escape closes the sign-in once its own window has passed, and the
+    // focus returns to the composer, which the shell has again.
+    tick(600)
+    await userEvent.keyboard('{Escape}')
+    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'Sign in to Anthropic' })).toBeNull())
+    await vi.waitFor(() => expect(document.activeElement?.closest('[data-composer]')).not.toBeNull())
+  })
 })

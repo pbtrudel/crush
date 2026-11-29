@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 
 import { isComposingKey } from '../composer/editor/keymap'
+import { topDialog } from './focus'
 import styles from './Modal.module.css'
 
 export interface ModalProps {
@@ -57,9 +58,7 @@ export default function Modal({ labelledBy, describedBy, busy = false, onEscape,
 
   useLayoutEffect(() => {
     const node = dialog.current
-    // A dialog that opens under another one is inert: the sign-in under a
-    // secure prompt must not take the focus from the dialog on top.
-    if (node === null || node.closest('[inert]') !== null) {
+    if (node === null) {
       return
     }
     if (opening.current === null) {
@@ -67,7 +66,12 @@ export default function Modal({ labelledBy, describedBy, busy = false, onEscape,
       const target = writesText(active) ? node : (node.querySelector<HTMLElement>('[data-autofocus]') ?? node)
       opening.current = { opener: connectedOpener(active, node), target }
     }
-    opening.current.target.focus()
+    // A dialog that opens under another one is inert: it must not take the
+    // focus from the dialog on top, but it still records where the focus
+    // came from, so its close can hand it back once it is live.
+    if (node.closest('[inert]') === null) {
+      opening.current.target.focus()
+    }
     return () => {
       const back = opening.current?.opener ?? null
       // The shell may still be inert while this runs; the focus moves once
@@ -86,7 +90,16 @@ export default function Modal({ labelledBy, describedBy, busy = false, onEscape,
           return
         }
         const next = back !== null && back.isConnected ? back : editor()
-        next?.focus()
+        if (next === null) {
+          return
+        }
+        if (next.closest('[inert]') !== null) {
+          // The dialog under this one is live now and is the one the
+          // keyboard belongs to; the shell behind it cannot take it.
+          topDialog()?.focus()
+          return
+        }
+        next.focus()
       })
     }
   }, [])

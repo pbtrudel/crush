@@ -133,6 +133,26 @@ describe('forwardInteractionNotices', () => {
     stop()
   })
 
+  // Ruling M22: a click never replaces a flow that is already waiting for
+  // the provider; the dialog resumes it instead.
+  it('resumes a waiting flow instead of starting another', () => {
+    rememberProviders(targets)
+    const store = createAppStore(memoryStorage())
+    store.set({
+      signIn: { flow_id: 'f7', provider: 'openai', state: 'waiting', kind: 'browser' },
+    })
+    const toasts = createToasts()
+    const signIn = { open: vi.fn() }
+    const client = api()
+    const stop = forwardInteractionNotices(store, toasts, signIn, client)
+    reauth(store, 'openai')
+    toasts.get()[0].action?.run()
+    expect(client.signInStart).not.toHaveBeenCalled()
+    expect(signIn.open).toHaveBeenCalledWith('openai')
+    expect(signIn.open.mock.calls[0]).toHaveLength(1)
+    stop()
+  })
+
   it('opens the provider without a flow while the list is unknown', () => {
     const store = createAppStore(memoryStorage())
     const toasts = createToasts()
