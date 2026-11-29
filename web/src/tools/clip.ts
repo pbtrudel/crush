@@ -6,6 +6,13 @@
 // line, and JSON escapes its newlines, so an argument can arrive as one too.
 export const maxOutputChars = 20000
 
+// lineAlignWindow is how far past a cut a line start is looked for before a
+// tail is kept. A command can print one line longer than the whole window,
+// so an unbounded search would scan the held output or, its newline at the
+// far end, empty it; the window bounds both. The live run's held output and
+// the terminal's tail clip share it, so neither shows a different tail.
+export const lineAlignWindow = 4 * 1024
+
 // splitLines counts a document's lines without letting a final newline add
 // an empty one: a result of exactly maxLines lines and a newline is whole.
 export function splitLines(text: string): string[] {

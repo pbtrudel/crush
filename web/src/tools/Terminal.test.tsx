@@ -62,6 +62,18 @@ describe('Terminal follow mode', () => {
     expect(rule).toContain('max-height: min(480px, 40vh);')
   })
 
+  // A command can print one line longer than the whole window, with its only
+  // newline past the cut's alignment window: aligning to it unconditionally
+  // would leave the pre empty. The search stops within 4 KiB of the cut (the
+  // same window the live run's held output uses), so the line's tail stays.
+  it('keeps the tail of one long line instead of aligning to its far newline', () => {
+    const line = 'a'.repeat(20000)
+    const view = render(<Terminal output={`${line}\n\n`} follow />)
+    const output = outputOf(view.container)
+    expect(output.textContent).not.toBe('')
+    expect(output.textContent).toBe(line.slice(1))
+  })
+
   // The view follows the stream while the person stays at its end.
   it('keeps the view at the bottom while the person stays there', () => {
     const view = render(<Terminal output="first\nsecond" follow />)

@@ -3,7 +3,7 @@ import { useLayoutEffect, useMemo, useRef } from 'react'
 
 import { isAtEnd } from '../conversation/scroll'
 import { parseAnsi } from './ansi'
-import { clipChars, maxOutputChars, thousands } from './clip'
+import { clipChars, lineAlignWindow, maxOutputChars, thousands } from './clip'
 import { useReveal } from './reveal'
 import styles from './Terminal.module.css'
 
@@ -85,9 +85,11 @@ function clipLines(text: string, maxLines: number): Clipped {
 // costs a scan of that window and a parse of the visible tail alone: the
 // whole output is never handed to the escapes.
 //
-// A character cut that lands inside a line starts at the next line instead:
-// half a line reads as a glitch, and half an escape sequence reads as its
-// own bytes.
+// A character cut that lands inside a line starts at the next line instead,
+// when that line begins within lineAlignWindow of the cut: half a line reads
+// as a glitch, and half an escape sequence reads as its own bytes. A line
+// longer than the window is kept from the raw cut: its only newline is too
+// far to align to, and aligning there would empty the pre.
 function clipTail(text: string, maxLines: number): Clipped {
   const total = countLines(text)
   let start = 0
@@ -112,7 +114,7 @@ function clipTail(text: string, maxLines: number): Clipped {
       cut += 1
     }
     const newline = visible.indexOf('\n', cut)
-    if (newline >= 0) {
+    if (newline >= 0 && newline - cut <= lineAlignWindow) {
       cut = newline + 1
     }
     visible = visible.slice(cut)
