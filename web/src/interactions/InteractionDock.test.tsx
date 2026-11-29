@@ -321,6 +321,48 @@ describe('InteractionDock', () => {
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
   })
 
+  it('hands the focus back to the editor when the Stop held it', async () => {
+    const { store } = setup()
+    act(() => {
+      store.applyFrame(statusFrame('s1', 'running'))
+      store.applyFrame(permissionFrame('p1', 's1'))
+    })
+    const stop = screen.getByRole('button', { name: 'Stop' })
+    stop.focus()
+    expect(document.activeElement).toBe(stop)
+    act(() => store.resolvePermission('p1'))
+    expect(approvalRegion()).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(editor()))
+  })
+
+  it('gives the next card the focus the Stop held, without a toast', () => {
+    const { store, push } = setup()
+    act(() => {
+      store.applyFrame(statusFrame('s1', 'running'))
+      store.applyFrame(permissionFrame('p1', 's1'))
+      store.applyFrame(permissionFrame('p2', 's1'))
+    })
+    screen.getByRole('button', { name: 'Stop' }).focus()
+    act(() => store.resolvePermission('p1'))
+    const second = approvalRegion()
+    expect(second).toHaveAttribute('data-approval', 'p2')
+    expect(document.activeElement).toBe(second)
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('moves the focus of a leaving Stop to the card that stays', () => {
+    const { store } = setup()
+    act(() => {
+      store.applyFrame(statusFrame('s1', 'running'))
+      store.applyFrame(permissionFrame('p1', 's1'))
+    })
+    const card = approvalRegion()
+    screen.getByRole('button', { name: 'Stop' }).focus()
+    act(() => store.applyFrame(statusFrame('s1', 'idle')))
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+    expect(document.activeElement).toBe(card)
+  })
+
   it('says a card arrived once when it mounts with one under StrictMode', () => {
     const store = createAppStore(memoryStorage())
     store.applyBootstrap(bootstrap)
@@ -349,15 +391,32 @@ describe('InteractionDock', () => {
     expect(push).toHaveBeenCalledWith('info', approvalArrivalText)
   })
 
-  it('says a card arrived once per request across a switch, under StrictMode', () => {
-    const { store, push } = setup({ strict: true })
+  it('says nothing when the person opens a session that already has a card', () => {
+    const { store, push } = setup()
     const elsewhere = screen.getByRole('button', { name: 'Elsewhere' })
     elsewhere.focus()
-    act(() => store.applyFrame(permissionFrame('p1', 's1')))
-    expect(push).toHaveBeenCalledTimes(1)
+    act(() => store.applyFrame(permissionFrame('p2', 's2')))
+    expect(push).not.toHaveBeenCalled()
     act(() => store.selectSession('s2'))
-    act(() => store.selectSession('s1'))
+    expect(approvalRegion()).toHaveAttribute('data-approval', 'p2')
+    // The card was already waiting: opening its session is navigation, not
+    // an arrival, so nothing is announced and the focus stays where it was.
+    expect(push).not.toHaveBeenCalled()
     expect(document.activeElement).toBe(elsewhere)
-    expect(push).toHaveBeenCalledTimes(1)
+  })
+
+  it('says a card arrived once per request', () => {
+    const { store, push } = setup()
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' })
+    elsewhere.focus()
+    act(() => store.applyFrame(questionFrame('b1', 's1')))
+    expect(push).toHaveBeenNthCalledWith(1, 'info', questionArrivalText)
+    act(() => store.applyFrame(permissionFrame('p1', 's1')))
+    expect(push).toHaveBeenNthCalledWith(2, 'info', approvalArrivalText)
+    act(() => store.resolvePermission('p1'))
+    // The question is in front again, in the same session: it was announced
+    // when it arrived, so it is not announced twice.
+    expect(screen.getByRole('region', { name: 'Which theme?' })).toBeInTheDocument()
+    expect(push).toHaveBeenCalledTimes(2)
   })
 })

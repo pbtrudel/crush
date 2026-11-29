@@ -23,6 +23,7 @@ import { createRecallSelector, lastUserPrompt } from './recall'
 import SideAnswer from './SideAnswer'
 import { maxPromptMentions, mentionSource, skippedMentionsText } from './sources/mentions'
 import { commandSource, mcpPromptSource, skillSource } from './sources/slash'
+import { stopTurn } from './stop'
 import type { ActionId, ComposerPick, PickEditor } from './triggers/types'
 
 export interface ComposerContainerProps {
@@ -582,11 +583,7 @@ export default function ComposerContainer({
     [api, dispatch, ensureOpenSession, markRun, onRun, openedAfterSuccess, pending, sessionId, settle, store, toasts],
   )
 
-  const onStop = useCallback(() => {
-    if (sessionId !== null) {
-      api.cancel(sessionId).catch((cause: unknown) => toasts.push('error', errorText(cause)))
-    }
-  }, [api, sessionId, toasts])
+  const onStop = useCallback(() => stopTurn(client, sessionId, toasts), [client, sessionId, toasts])
 
   const onClearQueue = useCallback(() => {
     if (sessionId !== null) {

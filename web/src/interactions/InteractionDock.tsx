@@ -38,11 +38,11 @@ function takesFocus(previousHadFocus: boolean): boolean {
   )
 }
 
-// FocusLifetime reports, as a card leaves, whether the focus was inside it
-// at that moment (Ruling M6). A deleted component's layout effect cleanup
-// runs before React detaches its node, so containment is read from the DOM
-// while the focus is still there. A removed node's blur is no help: Chrome
-// moves the focus to the body without firing one.
+// FocusLifetime reports, when it unmounts, whether the focus was inside its
+// node at that moment (Ruling M6). A deleted component's layout effect
+// cleanup runs before React detaches its node, so containment is read from
+// the DOM while the focus is still there. A removed node's blur is no help:
+// Chrome moves the focus to the body without firing one.
 function FocusLifetime({
   node,
   onLeave,
@@ -84,10 +84,20 @@ export default function InteractionDock({
   // or writes a draft.
   const [progress] = useState(() => new Map<string, QuestionProgress>())
   const [, redraw] = useState(0)
+  // dock is the focus the dock owns. A card leaving hands the focus back
+  // only when the focus was still somewhere in here, so the Stop the dock
+  // carries counts too, not the card alone (Ruling M6).
+  const dock = useRef<HTMLDivElement>(null)
+  // card is the section a new card focuses, and the one a leaving Stop
+  // hands its focus to.
   const card = useRef<HTMLElement>(null)
+  const stop = useRef<HTMLButtonElement>(null)
   // heldFocus is the last card's answer, reported by FocusLifetime as it
-  // leaves: whether that card had the focus when it went.
+  // leaves: whether the focus was still somewhere in the dock when it went.
   const heldFocus = useRef(false)
+  // previousSession tells an arrival from opening a session that already
+  // held a card: only an arrival is announced.
+  const previousSession = useRef(sessionId)
   // announced is the request ids the dock has already toasted, so a card is
   // announced once, however many times its effect runs (StrictMode's
   // double mount included).
@@ -99,10 +109,21 @@ export default function InteractionDock({
     heldFocus.current = held
   }, [])
 
+  // A Stop that leaves under the focus hands it to the card that stays:
+  // the button unmounts on its own when the turn settles, and the card it
+  // stood beside cannot take the key otherwise.
+  const stopLeft = useCallback((held: boolean) => {
+    if (held) {
+      card.current?.focus()
+    }
+  }, [])
+
   // The focus decision belongs to the card that just appeared, and the
   // hand-back to the one that just left. Only a new card runs it; a frame
   // that replaces the request object alone keeps the focus where it is.
   useLayoutEffect(() => {
+    const navigated = previousSession.current !== sessionId
+    previousSession.current = sessionId
     if (key === null) {
       if (heldFocus.current) {
         heldFocus.current = false
@@ -116,11 +137,17 @@ export default function InteractionDock({
       card.current?.focus()
       return
     }
+    // A card that was already waiting in the session the person opened was
+    // not an arrival: only a card that appears in the session already on
+    // screen is announced.
+    if (navigated) {
+      return
+    }
     if (!announced.current.has(key)) {
       announced.current.add(key)
       toasts.push('info', key.startsWith('p:') ? approvalArrivalText : questionArrivalText)
     }
-  }, [key, onCardClosed, toasts])
+  }, [key, sessionId, onCardClosed, toasts])
 
   // A batch that left the store, answered here or elsewhere, takes its
   // answers with it.
@@ -132,13 +159,19 @@ export default function InteractionDock({
     }
   }, [progress, questions])
 
+  // The Stop stands only while a card does; without one the composer is
+  // back and carries its own. The turn says whether there is anything to
+  // stop.
+  const stopShown = onStop !== undefined && key !== null && isTurnActive(status)
+
   // Each card is keyed by its request id, so the next request always mounts
   // its own card instead of inheriting the focus and the state of the one
-  // that was answered.
+  // that was answered. The focus lifetime is the dock root, not the card
+  // section: the Stop inside it is the dock's focus too.
   return (
-    <div className={styles.dock} data-interactions="">
+    <div ref={dock} className={styles.dock} data-interactions="">
       {permission !== null ? (
-        <FocusLifetime key={`p:${permission.id}`} node={card} onLeave={leave}>
+        <FocusLifetime key={`p:${permission.id}`} node={dock} onLeave={leave}>
           <ApprovalCard
             ref={card}
             request={permission}
@@ -149,7 +182,7 @@ export default function InteractionDock({
           />
         </FocusLifetime>
       ) : question !== null ? (
-        <FocusLifetime key={`q:${question.id}`} node={card} onLeave={leave}>
+        <FocusLifetime key={`q:${question.id}`} node={dock} onLeave={leave}>
           <QuestionCard
             ref={card}
             batch={question}
@@ -164,13 +197,17 @@ export default function InteractionDock({
         </FocusLifetime>
       ) : null}
       {/* The Stop looks like the composer's own, whose ink the composer
-          colour test pins; the composer that offered it is concealed. */}
-      {onStop !== undefined && key !== null && isTurnActive(status) ? (
-        <div className={styles.actions}>
-          <button type="button" className={composerStyles.stop} onClick={onStop}>
-            Stop
-          </button>
-        </div>
+          colour test pins; the composer that offered it is concealed. It
+          carries its own focus lifetime, so the focus it holds when it
+          leaves goes to the card that stays. */}
+      {stopShown ? (
+        <FocusLifetime node={stop} onLeave={stopLeft}>
+          <div className={styles.actions}>
+            <button ref={stop} type="button" className={composerStyles.stop} onClick={() => onStop?.()}>
+              Stop
+            </button>
+          </div>
+        </FocusLifetime>
       ) : null}
     </div>
   )

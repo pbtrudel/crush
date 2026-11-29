@@ -120,6 +120,13 @@ function session(sessionId: string, rest: string): string {
   return `/api/sessions/${encodeURIComponent(sessionId)}/${rest}`
 }
 
+// cancelSession asks the gateway to stop the session's turn. It stands
+// apart from the composer's API so the dock's Stop reaches the one route
+// without a second composer API object.
+export function cancelSession(client: ApiClient, sessionId: string): Promise<void> {
+  return client.send('POST', session(sessionId, 'cancel'), undefined, quick)
+}
+
 // createComposerApi wraps every route the composer drives. Each answer is
 // validated at this boundary, so a contract break throws here instead of
 // rendering nothing.
@@ -144,9 +151,7 @@ export function createComposerApi(client: ApiClient): ComposerApi {
       const parsed = promptResponseSchema.safeParse(answer)
       return parsed.success ? parsed.data : { accepted: true, skipped: [] }
     },
-    cancel: async (sessionId) => {
-      await client.send('POST', session(sessionId, 'cancel'), undefined, quick)
-    },
+    cancel: (sessionId) => cancelSession(client, sessionId),
     clearQueue: async (sessionId) => {
       await client.send('DELETE', session(sessionId, 'queue'), undefined, quick)
     },

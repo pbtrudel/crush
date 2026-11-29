@@ -8,6 +8,7 @@ import { createComposerApi } from '../composer/api'
 import ComposerContainer from '../composer/ComposerContainer'
 import { createPending, type Pending } from '../composer/pending'
 import { lastUserPrompt } from '../composer/recall'
+import { stopTurn } from '../composer/stop'
 import { createInteractionApi } from '../interactions/api'
 import InteractionDock from '../interactions/InteractionDock'
 import { createResolver } from '../interactions/resolve'
@@ -180,14 +181,8 @@ export default function ConversationContainer({ client, store, storage }: Conver
   // held the focus, so the editor that was hidden under it takes it again.
   const giveEditorFocus = useCallback(() => setEditorFocus((tick) => tick + 1), [])
   // stopRun is the dock's Stop: the composer that carried the turn's own is
-  // concealed with the card.
-  const composerApi = useMemo(() => createComposerApi(client), [client])
-  const stopRun = useCallback(() => {
-    if (sessionId === null) {
-      return
-    }
-    composerApi.cancel(sessionId).catch((cause: unknown) => toasts.push('error', errorText(cause)))
-  }, [composerApi, sessionId, toasts])
+  // concealed with the card, and both use the one helper.
+  const stopRun = useCallback(() => stopTurn(client, sessionId, toasts), [client, sessionId, toasts])
   return (
     <div className={styles.column}>
       <SessionConversation
