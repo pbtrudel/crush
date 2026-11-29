@@ -20,10 +20,10 @@ export interface ApprovalCardProps {
   onAnswer(action: GrantAction): Promise<void>
 }
 
-// titleCase title-cases each word of an MCP name, the way the terminal's
-// stringext.Capitalize (cases.Title) does: underscores and dashes become
-// spaces, the first letter of every word is upper-cased, and the inner
-// capitals of a word are kept as they are.
+// titleCase title-cases each word of an MCP name: underscores and dashes
+// become spaces and the first letter of every word is upper-cased. Unlike
+// the terminal's stringext.Capitalize (cases.Title), which lowercases the
+// rest of each word, inner capitals are kept.
 function titleCase(name: string): string {
   return name
     .replace(/[_-]/g, ' ')
