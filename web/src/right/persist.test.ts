@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest'
 
 import { memoryStorage } from '../app/storage'
 import { findTab, initialLayout, openTab, retargetTab, splitPane } from './dock'
-import { maxStoredChars, parseLayout, readLayouts, rightLayoutsKey, writeLayouts } from './persist'
+import {
+  maxSavedLayouts,
+  maxStoredChars,
+  parseLayout,
+  readLayouts,
+  rightLayoutsKey,
+  writeLayouts,
+} from './persist'
 
 // withTarget retargets the one tab showing kind/target, so a test can store
 // a path the dock would never mint from a picker.
@@ -96,6 +103,31 @@ describe('layout persistence', () => {
     const guide = initialLayout()
     const named = { ...guide, tabs: { t1: { id: 't1', kind: 'guide', target: 'a.md' } } }
     expect(parseLayout(named)).toBeNull()
+  })
+
+  it('keeps the newest maxSavedLayouts sessions of a bigger value', () => {
+    const layout = openTab(initialLayout(), 'files', '')
+    const bySession: Record<string, unknown> = {}
+    for (let i = 0; i <= maxSavedLayouts; i++) {
+      bySession[`s${i}`] = layout
+    }
+    const raw = JSON.stringify({ v: 1, bySession })
+    const saved = readLayouts(memoryStorage({ [rightLayoutsKey]: raw }))
+    expect(Object.keys(saved)).toHaveLength(maxSavedLayouts)
+    expect(saved.s0).toBeUndefined()
+    expect(saved[`s${maxSavedLayouts}`]).toEqual(layout)
+  })
+
+  it('stores the dock layout and nothing else', () => {
+    // No file content, no diff, no token: the value is tab kinds and paths.
+    const storage = memoryStorage()
+    writeLayouts(storage, { s1: openTab(initialLayout(), 'preview', 'docs/a.md') })
+    const raw = JSON.parse(storage.getItem(rightLayoutsKey) ?? '{}')
+    expect(Object.keys(raw)).toEqual(['v', 'bySession'])
+    expect(Object.keys(raw.bySession)).toEqual(['s1'])
+    expect(Object.keys(raw.bySession.s1).sort()).toEqual(['focused', 'minted', 'open', 'panes', 'split', 'tabs'])
+    const [tab] = Object.values(raw.bySession.s1.tabs) as Record<string, unknown>[]
+    expect(Object.keys(tab).sort()).toEqual(['id', 'kind', 'target'])
   })
 
   it('survives a storage that refuses to write', () => {
