@@ -21,8 +21,11 @@ export function layoutOf(state: RightLayoutsState, sessionId: string): DockLayou
 }
 
 // createRightLayouts is the side panel's store: every session's layout,
-// read from storage once and written back on every change. A changed
-// session moves to the end, so the cap drops the least recently changed.
+// read from storage once and written back on every change. A write reads
+// storage again and replaces only the changed session, so a second tab of
+// the app keeps its own sessions (R13; the same session edited in both
+// keeps the last writer). A changed session moves to the end, so the cap
+// drops the least recently changed.
 export function createRightLayouts(storage: Storage): RightLayouts {
   const store = createStore<RightLayoutsState>({ bySession: readLayouts(storage) })
   return {
@@ -34,7 +37,11 @@ export function createRightLayouts(storage: Storage): RightLayouts {
       if (next === current) {
         return
       }
-      const bySession = { ...store.get().bySession }
+      // What is stored now is the truth: a second tab may have written
+      // since this one read. Only the changed session is replaced, and the
+      // store takes the merged value so its own readers see the tab's
+      // siblings too.
+      const bySession: Record<string, DockLayout> = { ...readLayouts(storage) }
       delete bySession[sessionId]
       bySession[sessionId] = next
       const keys = Object.keys(bySession)
@@ -52,8 +59,15 @@ export function createRightLayouts(storage: Storage): RightLayouts {
       }
       const live = new Set(liveIds)
       const current = store.get().bySession
-      const kept = Object.fromEntries(Object.entries(current).filter(([sessionId]) => live.has(sessionId)))
-      if (Object.keys(kept).length === Object.keys(current).length) {
+      // What is stored now may hold a session a second tab wrote since
+      // this one read, so both are pruned: a live session of the other tab
+      // is not this tab's to drop.
+      const merged: Record<string, DockLayout> = { ...current, ...readLayouts(storage) }
+      const kept = Object.fromEntries(Object.entries(merged).filter(([sessionId]) => live.has(sessionId)))
+      const keptKeys = Object.keys(kept)
+      if (keptKeys.length === Object.keys(current).length && keptKeys.every((id) => current[id] !== undefined)) {
+        // Nothing this tab held is gone; a session only storage knows waits
+        // for the next write.
         return
       }
       store.set({ bySession: kept })

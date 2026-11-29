@@ -193,21 +193,26 @@ export function retargetTab(layout: DockLayout, id: string, target: string): Doc
   return { ...layout, tabs: { ...layout.tabs, [id]: { ...tab, target } } }
 }
 
-// splitPane adds a second pane holding a guide, focused.
+// splitPane adds a second pane holding a guide, focused. The guide is the
+// pane's active tab, so it survives the eviction a layout at the cap needs.
 export function splitPane(layout: DockLayout): DockLayout {
   if (layout.panes.length === 2) {
     return layout
   }
   const minted = layout.minted + 1
   const guide = `t${minted}`
-  return {
-    ...layout,
-    minted,
-    focused: 1,
-    split: 0.5,
-    tabs: { ...layout.tabs, [guide]: { id: guide, kind: 'guide', target: '' } },
-    panes: [...layout.panes, { tabs: [guide], active: guide }],
-  }
+  return evict(
+    {
+      ...layout,
+      minted,
+      focused: 1,
+      split: 0.5,
+      tabs: { ...layout.tabs, [guide]: { id: guide, kind: 'guide', target: '' } },
+      panes: [...layout.panes, { tabs: [guide], active: guide }],
+    },
+    1,
+    guide,
+  )
 }
 
 // moveToOtherPane moves a tab to the other pane, opening a pane when
@@ -229,13 +234,25 @@ export function moveToOtherPane(layout: DockLayout, id: string): DockLayout {
   }
   const to = 1 - from
   const target = layout.panes[to]
-  const at = target.tabs.indexOf(target.active) + 1
-  const arrived: Pane = { tabs: [...target.tabs.slice(0, at), id, ...target.tabs.slice(at)], active: id }
+  const arriving = layout.tabs[id]
+  // A lone guide gives way to the tab that moves onto it, as it does to a
+  // real tab opened or merged there.
+  const lonelyGuide =
+    arriving !== undefined &&
+    arriving.kind !== 'guide' &&
+    target.tabs.length === 1 &&
+    layout.tabs[target.tabs[0]]?.kind === 'guide'
+      ? target.tabs[0]
+      : null
+  const kept = lonelyGuide === null ? target.tabs : []
+  const at = lonelyGuide === null ? target.tabs.indexOf(target.active) + 1 : 0
+  const arrived: Pane = { tabs: [...kept.slice(0, at), id, ...kept.slice(at)], active: id }
+  const tabs = lonelyGuide === null ? layout.tabs : without(layout.tabs, lonelyGuide)
   if (rest.length === 0) {
-    return { ...layout, focused: 0, panes: [arrived] }
+    return { ...layout, focused: 0, tabs, panes: [arrived] }
   }
   const panes = layout.panes.map((_, position) => (position === to ? arrived : { tabs: rest, active: sourceActive }))
-  return { ...layout, focused: to, panes }
+  return { ...layout, focused: to, tabs, panes }
 }
 
 // closePane closes one of two panes: its tabs join the other pane, its
@@ -255,7 +272,12 @@ export function closePane(layout: DockLayout, index: number): DockLayout {
   return { ...layout, focused: 0, tabs: without(layout.tabs, ...dropped), panes: [{ tabs, active }] }
 }
 
+// resizeSplit clamps the share, rounded to a thousandth so a drag does not
+// churn the layout. Anything that is not a finite number is ignored.
 export function resizeSplit(layout: DockLayout, share: number): DockLayout {
+  if (!Number.isFinite(share)) {
+    return layout
+  }
   const split = Math.round(Math.min(maxSplit, Math.max(minSplit, share)) * 1000) / 1000
   return split === layout.split ? layout : { ...layout, split }
 }

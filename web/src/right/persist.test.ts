@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { memoryStorage } from '../app/storage'
-import { findTab, initialLayout, openTab, retargetTab, splitPane } from './dock'
+import { findTab, initialLayout, maxTabs, openTab, retargetTab, splitPane } from './dock'
 import {
   maxSavedLayouts,
   maxStoredChars,
@@ -116,6 +116,29 @@ describe('layout persistence', () => {
     expect(Object.keys(saved)).toHaveLength(maxSavedLayouts)
     expect(saved.s0).toBeUndefined()
     expect(saved[`s${maxSavedLayouts}`]).toEqual(layout)
+  })
+
+  it('round-trips a split layout at the cap', () => {
+    let layout = openTab(initialLayout(), 'files', '')
+    for (let i = 0; i < maxTabs; i++) {
+      layout = openTab(layout, 'preview', `f${i}`)
+    }
+    const split = splitPane(layout)
+    const storage = memoryStorage()
+    writeLayouts(storage, { s1: split })
+    expect(readLayouts(storage)).toEqual({ s1: split })
+  })
+
+  it('drops a stored layout with two previews of one path', () => {
+    const layout = openTab(openTab(initialLayout(), 'files', ''), 'preview', 'a.md')
+    const host = layout.panes[0]
+    const doubled = {
+      ...layout,
+      tabs: { ...layout.tabs, t9: { id: 't9', kind: 'preview', target: 'a.md' } },
+      panes: [{ tabs: [...host.tabs, 't9'], active: host.active }],
+      minted: 9,
+    }
+    expect(parseLayout(doubled)).toBeNull()
   })
 
   it('stores the dock layout and nothing else', () => {

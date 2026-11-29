@@ -173,4 +173,32 @@ describe('the dock model', () => {
     expect(paneOf(start, 'nope')).toBe(-1)
     expect(focusPane(start, 1)).toBe(start)
   })
+
+  it('splits at the cap without minting a twenty-first tab', () => {
+    let layout = openTab(initialLayout(), 'files', '')
+    for (let i = 0; i < maxTabs; i++) {
+      layout = openTab(layout, 'preview', `f${i}`)
+    }
+    const before = kinds(layout)[0]
+    const split = splitPane(layout)
+    expect(Object.keys(split.tabs), 'the split keeps the layout under the cap').toHaveLength(maxTabs)
+    expect(kinds(split)).toEqual([before.slice(1), ['guide:']])
+    expect(active(split, 0), 'each pane keeps its active tab').toBe(before[before.length - 1])
+    expect(active(split)).toBe('guide:')
+  })
+
+  it('replaces a lone guide when a tab moves into its pane', () => {
+    const start = splitPane(openTab(initialLayout(), 'files', ''))
+    const guide = start.panes[1].active
+    const moved = moveToOtherPane(start, start.panes[0].active)
+    expect(kinds(moved)).toEqual([['files:']])
+    expect(moved.tabs[guide], 'the guide that gave way is gone').toBeUndefined()
+  })
+
+  it('ignores a split share that is not a number', () => {
+    const layout = splitPane(openTab(initialLayout(), 'files', ''))
+    expect(resizeSplit(layout, Number.NaN)).toBe(layout)
+    expect(resizeSplit(layout, Number.POSITIVE_INFINITY)).toBe(layout)
+    expect(resizeSplit(layout, Number.NEGATIVE_INFINITY)).toBe(layout)
+  })
 })

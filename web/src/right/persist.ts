@@ -38,7 +38,8 @@ const envelopeSchema = z.object({ v: z.literal(1), bySession: z.record(z.string(
 
 // referencesHold checks what a schema cannot: every pane's tabs exist,
 // each sits in one pane, each pane's active tab is its own, no id is
-// past the mint, no tab is unplaced, and a singleton kind is open once.
+// past the mint, no tab is unplaced, a singleton kind is open once, and a
+// preview path is open once.
 function referencesHold(layout: DockLayout): boolean {
   if (layout.focused >= layout.panes.length) {
     return false
@@ -60,7 +61,22 @@ function referencesHold(layout: DockLayout): boolean {
     return false
   }
   const kinds = Object.values(layout.tabs).map((tab) => tab.kind)
-  return kinds.every((kind, index) => !isSingleton(kind) || kinds.indexOf(kind) === index)
+  if (!kinds.every((kind, index) => !isSingleton(kind) || kinds.indexOf(kind) === index)) {
+    return false
+  }
+  // One preview per path: openTab would have activated an open one, so two
+  // are a layout the dock cannot produce.
+  const previews = new Set<string>()
+  for (const tab of Object.values(layout.tabs)) {
+    if (tab.kind !== 'preview') {
+      continue
+    }
+    if (previews.has(tab.target)) {
+      return false
+    }
+    previews.add(tab.target)
+  }
+  return true
 }
 
 // targetHolds checks a saved tab's target through paths.ts. The guide and

@@ -61,6 +61,35 @@ describe('createRightLayouts', () => {
     expect(layouts.layoutFor('s1').open).toBe(false)
   })
 
+  it('keeps the sessions another store wrote through the same storage', () => {
+    const storage = memoryStorage()
+    const first = createRightLayouts(storage)
+    const second = createRightLayouts(storage)
+    first.update('s1', (layout) => openTab(layout, 'files', ''))
+    second.update('s2', (layout) => openTab(layout, 'review', ''))
+    expect(Object.keys(readLayouts(storage))).toEqual(['s1', 's2'])
+    expect(second.layoutFor('s1'), 'the second store learns what it wrote').toEqual(first.layoutFor('s1'))
+
+    // The same session edited in both: the last writer wins, and nothing
+    // else goes with it.
+    first.update('s1', (layout) => setOpen(layout, false))
+    second.update('s2', (layout) => setOpen(layout, false))
+    expect(readLayouts(storage).s1.open).toBe(false)
+    expect(Object.keys(readLayouts(storage))).toEqual(['s1', 's2'])
+  })
+
+  it('keeps a session another store wrote when it prunes', () => {
+    const storage = memoryStorage()
+    const first = createRightLayouts(storage)
+    first.update('s1', (layout) => setOpen(layout, true))
+    first.update('s2', (layout) => setOpen(layout, true))
+    // The second tab opens later and knows a session this one never read.
+    const second = createRightLayouts(storage)
+    second.update('s3', (layout) => openTab(layout, 'files', ''))
+    first.prune(['s2', 's3'])
+    expect(Object.keys(readLayouts(storage))).toEqual(['s2', 's3'])
+  })
+
   it('keeps every layout when the session list is empty', () => {
     // The M3 draft rule: a bootstrap that lists no session (a failed read,
     // say) says nothing about which sessions still exist.
