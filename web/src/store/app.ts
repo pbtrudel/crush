@@ -909,10 +909,17 @@ function upsertById<T extends { id: string }>(entries: T[], next: T): T[] {
   return copy
 }
 
+// shellTailAlignWindow is how far past the cut holdShellTail looks for a
+// line to start on. A command can print one line longer than the whole
+// window, so an unbounded search would either scan the held output or, its
+// newline inside the window, empty it; the window bounds both.
+const shellTailAlignWindow = 4 * 1024
+
 // holdShellTail keeps the last maxShellOutput units of a run's output. The
-// cut is a text index, so it can land inside a line: the window starts at
-// the next line instead, dropping the partial one and any escape sequence
-// it split. One line with no newline to align to keeps the raw cut, moved
+// cut is a text index, so it can land inside a line: when a line starts
+// within shellTailAlignWindow of it, the window starts after that line
+// instead, dropping the partial one and any escape sequence it split.
+// Farther than that (and with no newline at all) the raw cut stands, moved
 // off a split surrogate pair so the terminal never receives half a
 // character.
 function holdShellTail(text: string): string {
@@ -921,7 +928,7 @@ function holdShellTail(text: string): string {
   }
   let start = text.length - maxShellOutput
   const newline = text.indexOf('\n', start)
-  if (newline >= 0) {
+  if (newline >= 0 && newline - start <= shellTailAlignWindow) {
     return text.slice(newline + 1)
   }
   const unit = text.charCodeAt(start)

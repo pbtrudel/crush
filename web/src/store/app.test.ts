@@ -1764,6 +1764,40 @@ describe('shell runs', () => {
     expect(shellRunFor(store.get(), 's1')?.output).toBe(`ok\n${body}`)
   })
 
+  // A command can print one line longer than the window, with its only
+  // newline at the far end: searching the whole held output for one to
+  // align to would drop everything the card is showing. The search is
+  // bounded to 4 KiB, so the raw cut keeps the tail.
+  it('keeps the raw cut when no line follows within 4 KiB of it', () => {
+    const store = createAppStore(memoryStorage())
+    store.startShellRun('r1', 's1', 'cat one-line')
+    store.applyFrame(chunk('r1', `${'a'.repeat(maxShellOutput + 512 * 1024)}\n`))
+    const output = shellRunFor(store.get(), 's1')?.output ?? ''
+    expect(output.length).toBe(maxShellOutput)
+    expect(output.startsWith('a')).toBe(true)
+    expect(output.endsWith('a\n')).toBe(true)
+  })
+
+  // The line search is exactly 4 KiB: a newline 4096 units past the cut
+  // starts the window after it, one at 4097 is too far and the raw cut
+  // stands.
+  it('aligns the cut to a line only within 4 KiB', () => {
+    const before = 'a'.repeat(maxShellOutput)
+    const aligned = createAppStore(memoryStorage())
+    aligned.startShellRun('r1', 's1', 'seq')
+    aligned.applyFrame(chunk('r1', `${before}\n${'b'.repeat(maxShellOutput - 1 - 4096)}`))
+    const kept = shellRunFor(aligned.get(), 's1')?.output ?? ''
+    expect(kept.startsWith('b')).toBe(true)
+    expect(kept.length).toBe(maxShellOutput - 4097)
+
+    const raw = createAppStore(memoryStorage())
+    raw.startShellRun('r1', 's1', 'seq')
+    raw.applyFrame(chunk('r1', `${before}\n${'b'.repeat(maxShellOutput - 1 - 4097)}`))
+    const cut = shellRunFor(raw.get(), 's1')?.output ?? ''
+    expect(cut.startsWith('a')).toBe(true)
+    expect(cut.length).toBe(maxShellOutput)
+  })
+
   it('reports a command that could not start', () => {
     const store = createAppStore(memoryStorage())
     store.startShellRun('r1', 's1', 'nope')
