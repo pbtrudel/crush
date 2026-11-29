@@ -123,6 +123,9 @@ type Gateway struct {
 	// diffs bounds the diff work every tab shares, so three tabs
 	// refreshing at once queue instead of stacking up.
 	diffs *diffSlots
+	// fileReads bounds the workspace file reads every tab shares: each
+	// holds up to 32 MiB until it is written.
+	fileReads *diffSlots
 	// apiRoutes lists every token-guarded /api pattern, method included,
 	// in registration order. The auth test walks it so a route cannot
 	// ship without being covered by the token check. The login route is
@@ -313,6 +316,7 @@ func Start(ctx context.Context, opts Options) (*Gateway, error) {
 		modelDone: make(chan struct{}),
 		fileStats: newFileStatCache(slots),
 		diffs:     slots,
+		fileReads: newDiffSlots(maxConcurrentFileReads),
 		shells:    make(map[string]context.CancelFunc),
 		lspQueued: make(map[string]struct{}),
 		auths:     make(map[string]*mcpAuthFlow),

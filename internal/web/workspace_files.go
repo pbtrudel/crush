@@ -3,6 +3,7 @@ package web
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -40,6 +41,11 @@ var (
 	// directory: absolute, climbing out with .., or resolving through a
 	// symlink to somewhere else.
 	errOutsideWorkspace = errors.New("web: path outside the working directory")
+	// errWorkspaceUnavailable reports a failure of the workspace rather
+	// than of the path: a root that will not open, a handle that will not
+	// stat, or an access refusal on something the path rules allow. It
+	// answers a 500, never a 404 that would read as a missing path.
+	errWorkspaceUnavailable = errors.New("web: workspace unavailable")
 )
 
 // workspaceEntry is one entry of a directory listing. Size is the
@@ -72,6 +78,7 @@ type workspaceTarget struct {
 // side panel browses with. Like every API route they register through
 // g.route, so the auth test walks them.
 func (g *Gateway) registerWorkspaceRoutes(api *http.ServeMux) {
+	g.route(api, "GET /api/workspace/file", g.handleWorkspaceFile)
 	g.route(api, "GET /api/workspace/files", g.handleWorkspaceFiles)
 }
 
@@ -141,24 +148,55 @@ func resolveWorkspacePath(realRoot, rel string) (workspaceTarget, error) {
 // that was outside all along answers. O_NONBLOCK keeps a FIFO from
 // waiting for a writer; the caller decides from the handle's own Stat.
 func openWorkspace(t workspaceTarget) (*os.File, os.FileInfo, error) {
-	dir, err := os.OpenRoot(t.root)
-	if err != nil {
-		return nil, nil, err
+	root, f, info, err := openWorkspaceRoot(t)
+	if root != nil {
+		root.Close()
 	}
-	defer dir.Close()
-	f, err := dir.OpenFile(t.rel, os.O_RDONLY|mentionOpenFlag, 0)
+	return f, info, err
+}
+
+// openWorkspaceRoot is openWorkspace without closing the root behind the
+// open, so a directory listing can stat its entries through the same
+// handle it reads them from. The caller owns both.
+func openWorkspaceRoot(t workspaceTarget) (*os.Root, *os.File, os.FileInfo, error) {
+	root, err := os.OpenRoot(t.root)
 	if err != nil {
+		// The working directory itself will not open: a failure of the
+		// workspace, not of the path.
+		return nil, nil, nil, unavailable(err)
+	}
+	f, err := root.OpenFile(t.rel, os.O_RDONLY|mentionOpenFlag, 0)
+	if err != nil {
+		root.Close()
 		if resolvesOutside(t.root, t.rel) {
-			return nil, nil, errOutsideWorkspace
+			return nil, nil, nil, errOutsideWorkspace
 		}
-		return nil, nil, err
+		return nil, nil, nil, openRefusal(err)
 	}
 	info, err := f.Stat()
 	if err != nil {
 		f.Close()
-		return nil, nil, err
+		root.Close()
+		return nil, nil, nil, unavailable(err)
 	}
-	return f, info, nil
+	return root, f, info, nil
+}
+
+// unavailable marks a failure that is about the workspace and not about
+// the path. The wrapped error is kept for the log; the answer never shows
+// it.
+func unavailable(err error) error {
+	return fmt.Errorf("%w: %w", errWorkspaceUnavailable, err)
+}
+
+// openRefusal words a refused open. A permission refusal is the
+// workspace's, because the path rules allow it; anything else is the
+// path's own answer, which the caller words as not found.
+func openRefusal(err error) error {
+	if errors.Is(err, fs.ErrPermission) {
+		return unavailable(err)
+	}
+	return err
 }
 
 // resolvesOutside reports whether rel now resolves outside the resolved
@@ -168,6 +206,17 @@ func openWorkspace(t workspaceTarget) (*os.File, os.FileInfo, error) {
 func resolvesOutside(realRoot, rel string) bool {
 	resolved, err := filepath.EvalSymlinks(filepath.Join(realRoot, rel))
 	return err == nil && !insideRoot(realRoot, resolved)
+}
+
+// writeWorkspaceOpenError answers a workspace open that failed. A
+// failure of the workspace itself answers 500 through writeInternal,
+// which logs the detail; anything else is the path's own 400, 403 or 404.
+func writeWorkspaceOpenError(w http.ResponseWriter, code string, err error) {
+	if errors.Is(err, errWorkspaceUnavailable) {
+		writeInternal(w, code, err)
+		return
+	}
+	writeWorkspacePathError(w, err)
 }
 
 // writeWorkspacePathError answers a path that could not be cleaned,
@@ -207,10 +256,12 @@ func (g *Gateway) resolveRequest(w http.ResponseWriter, r *http.Request) (target
 }
 
 // classifyEntry reports what one directory entry is, and a file's size.
-// A symlink is followed: a link to a file or a directory inside the
-// working directory is that, with the target's size; anything else it
-// resolves to, and a link that does not resolve, is other.
-func classifyEntry(realRoot, dirAbs string, d fs.DirEntry) (string, int64) {
+// A symlink is statted through the open root, which follows it inside the
+// working directory and refuses one that leads out, so an entry is never
+// statted through its resolved path: a component swapped between a
+// resolve and a stat cannot reach outside. A link that leads out, a link
+// that does not resolve and any special file are other.
+func classifyEntry(root *os.Root, rel string, d fs.DirEntry) (string, int64) {
 	mode := d.Type()
 	switch {
 	case mode.IsDir():
@@ -222,11 +273,7 @@ func classifyEntry(realRoot, dirAbs string, d fs.DirEntry) (string, int64) {
 		}
 		return entryFile, info.Size()
 	case mode&fs.ModeSymlink != 0:
-		resolved, err := filepath.EvalSymlinks(filepath.Join(dirAbs, d.Name()))
-		if err != nil || !insideRoot(realRoot, resolved) {
-			return entryOther, 0
-		}
-		info, err := os.Stat(resolved)
+		info, err := root.Stat(filepath.Join(rel, d.Name()))
 		if err != nil {
 			return entryOther, 0
 		}
@@ -249,11 +296,12 @@ func (g *Gateway) handleWorkspaceFiles(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	f, info, err := openWorkspace(target)
+	root, f, info, err := openWorkspaceRoot(target)
 	if err != nil {
-		writeWorkspacePathError(w, err)
+		writeWorkspaceOpenError(w, "list_workspace", err)
 		return
 	}
+	defer root.Close()
 	defer f.Close()
 	if !info.IsDir() {
 		writeError(w, http.StatusBadRequest, "not_a_directory", "the path is not a directory")
@@ -263,7 +311,7 @@ func (g *Gateway) handleWorkspaceFiles(w http.ResponseWriter, r *http.Request) {
 	if requested == "." {
 		requested = ""
 	}
-	listing, err := listWorkspaceDir(f, target, requested)
+	listing, err := listWorkspaceDir(root, f, target, requested)
 	if err != nil {
 		writeInternal(w, "list_workspace", err)
 		return
@@ -274,7 +322,7 @@ func (g *Gateway) handleWorkspaceFiles(w http.ResponseWriter, r *http.Request) {
 // listWorkspaceDir reads one directory level through its open handle,
 // directories first, then by name without regard to case, then by name,
 // so the order is stable. Only the first maxListEntries are answered.
-func listWorkspaceDir(f *os.File, target workspaceTarget, requested string) (workspaceListing, error) {
+func listWorkspaceDir(root *os.Root, f *os.File, target workspaceTarget, requested string) (workspaceListing, error) {
 	dirents, err := f.ReadDir(maxListScan)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return workspaceListing{}, err
@@ -289,7 +337,7 @@ func listWorkspaceDir(f *os.File, target workspaceTarget, requested string) (wor
 	walker := fsext.NewFastGlobWalker(target.root)
 	entries := make([]workspaceEntry, 0, len(dirents))
 	for _, d := range dirents {
-		typ, size := classifyEntry(target.root, dirAbs, d)
+		typ, size := classifyEntry(root, target.rel, d)
 		abs := filepath.Join(dirAbs, d.Name())
 		ignored := walker.ShouldSkip(abs)
 		if typ == entryDirectory {

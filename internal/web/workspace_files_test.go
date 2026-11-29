@@ -85,6 +85,34 @@ func TestWorkspaceFilesMarksIgnoredEntries(t *testing.T) {
 	require.False(t, ignored["main.go"])
 }
 
+// TestWorkspaceFilesMarksNestedGitignore pins the hierarchical ignore
+// rules: a .gitignore in a subdirectory marks what is below it, and
+// nothing above it. The pattern is one the common rules do not already
+// ignore, so only the nested file can mark the entry.
+func TestWorkspaceFilesMarksNestedGitignore(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "generated.gen"), "x\n")
+	writeFile(t, filepath.Join(root, "internal", ".gitignore"), "*.gen\n")
+	writeFile(t, filepath.Join(root, "internal", "generated.gen"), "x\n")
+	writeFile(t, filepath.Join(root, "internal", "main.go"), "package internal\n")
+	g, _ := startTestAt(t, root)
+	c := authedClient(t, g)
+
+	ignored := func(path string) map[string]bool {
+		status, listing, body := listWorkspace(t, g, c, path)
+		require.Equal(t, http.StatusOK, status, body)
+		out := map[string]bool{}
+		for _, entry := range listing.Entries {
+			out[entry.Name] = entry.Ignored
+		}
+		return out
+	}
+	require.False(t, ignored("")["generated.gen"], "the root has no rule for it")
+	require.True(t, ignored("internal")["generated.gen"], "the nested rule marks it")
+	require.False(t, ignored("internal")["main.go"])
+}
+
 // TestWorkspaceFilesRefusesPathsOutside pins the confinement: a path that
 // leaves the working directory, by itself or through a symlink, is a 403
 // and lists nothing.
@@ -184,6 +212,28 @@ func TestWorkspaceFilesFollowsInsideSymlinks(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, body)
 	require.Equal(t, "linkdir", listing.Path, "the answer names the path the tab asked for")
 	require.Equal(t, []workspaceEntry{{Name: "file.txt", Type: entryFile, Size: 7}}, listing.Entries)
+}
+
+// TestWorkspaceFilesNeverStatsThroughAResolvedLink pins how an entry's
+// type is decided: through the open root, which follows a link inside the
+// working directory and refuses an absolute target even when it points
+// inside. The entry therefore reads as other, and no entry is ever
+// statted through a path resolved outside that root.
+func TestWorkspaceFilesNeverStatsThroughAResolvedLink(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	realRoot, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	writeFile(t, filepath.Join(realRoot, "real.txt"), "inside\n")
+	require.NoError(t, os.Symlink(filepath.Join(realRoot, "real.txt"), filepath.Join(realRoot, "abs.txt")))
+	g, _ := startTestAt(t, realRoot)
+
+	status, listing, body := listWorkspace(t, g, authedClient(t, g), "")
+	require.Equal(t, http.StatusOK, status, body)
+	require.Equal(t, []workspaceEntry{
+		{Name: "abs.txt", Type: entryOther},
+		{Name: "real.txt", Type: entryFile, Size: 7},
+	}, listing.Entries)
 }
 
 func TestWorkspaceFilesCapsADirectory(t *testing.T) {
