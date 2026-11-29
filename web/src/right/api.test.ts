@@ -31,9 +31,11 @@ describe('createRightApi', () => {
     expect(paths).toEqual(['/api/workspace/files?path=docs%2Fa%20b'])
   })
 
-  it('refuses an answer that is not a listing', async () => {
-    const { api } = fake({ '/api/workspace/files?path=': { path: '', entries: [{ name: 'x', type: 'socket' }] } })
-    await expect(api.listDirectory('')).rejects.toThrow()
+  it('refuses a listing whose entry type is not one the gateway sends', async () => {
+    // Everything but the type passes: the type enum is what refuses it.
+    const listing = { path: '', entries: [{ name: 'x', type: 'socket', size: 0, ignored: false }], truncated: false }
+    const { api } = fake({ '/api/workspace/files?path=': listing })
+    await expect(api.listDirectory('')).rejects.toThrow(/expected one of .*file.*directory.*other/)
   })
 
   it('searches by name', async () => {
@@ -97,12 +99,25 @@ describe('readProblem', () => {
       ['not_a_directory', 'This is not a folder.'],
       ['file_too_large', 'This file is over 32 MiB, too large to preview.'],
       ['unsupported_type', 'This file is binary and has no preview.'],
+      ['bad_query', 'Search for a file name of at most 256 characters.'],
+      ['bad_path', 'That is not a valid path in the working directory.'],
       ['timeout', 'Crush did not answer in time. Try again.'],
     ]
     for (const [code, sentence] of cases) {
       expect(readProblem(new HttpError(400, code, 'the server text'))).toBe(sentence)
     }
     expect(readProblem(new Error('boom'))).toBe('The file could not be read. Try again.')
+  })
+
+  it('names the noun it was asked about', () => {
+    expect(readProblem(new HttpError(404, 'not_found', 'x'), 'folder')).toBe('This folder no longer exists.')
+    expect(readProblem(new HttpError(403, 'outside_workspace', 'x'), 'folder')).toBe(
+      'This folder is outside the working directory.',
+    )
+    expect(readProblem(new HttpError(500, 'list_workspace', 'x'), 'folder')).toBe(
+      'The folder could not be read. Try again.',
+    )
+    expect(readProblem(new HttpError(404, 'not_found', 'x'), 'file')).toBe('This file no longer exists.')
   })
 
   it('never shows the server text of a code it does not know', () => {

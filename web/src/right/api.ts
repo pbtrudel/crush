@@ -84,21 +84,6 @@ const imageTypes = new Set([
   'image/svg+xml',
 ])
 
-// blobText decodes a blob's bytes as UTF-8, the only text the gateway
-// serves. A browser answers blob.text(); jsdom's Blob has no text(), so a
-// test reads through FileReader instead.
-async function blobText(blob: Blob): Promise<string> {
-  if (typeof blob.text === 'function') {
-    return blob.text()
-  }
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
-    reader.onerror = () => reject(reader.error ?? new Error('the preview could not be read'))
-    reader.readAsText(blob, 'utf-8')
-  })
-}
-
 // fileBody reads a preview answer by the type the gateway set, never by
 // the file's name. Text is decoded as UTF-8; the gateway only answers
 // UTF-8 text.
@@ -108,7 +93,7 @@ export async function fileBody(type: string, blob: Blob): Promise<FileBody> {
     return { kind: 'image', type: base, blob, size: blob.size }
   }
   if (base === 'text/plain') {
-    return { kind: 'text', text: await blobText(blob), size: blob.size }
+    return { kind: 'text', text: await blob.text(), size: blob.size }
   }
   throw new HttpError(415, 'unsupported_type', 'the file has no preview')
 }
@@ -137,15 +122,19 @@ export function createRightApi(client: ApiClient): RightApi {
   }
 }
 
+// ReadNoun is the thing a refused read was about: a file's preview or
+// diff, or a folder's listing.
+export type ReadNoun = 'file' | 'folder'
+
 // readProblem is the sentence a tab shows for a refused read. The
 // gateway's code decides it; the server's own text never reaches the page.
-export function readProblem(cause: unknown): string {
+export function readProblem(cause: unknown, noun: ReadNoun = 'file'): string {
   if (cause instanceof HttpError) {
     switch (cause.code) {
       case 'outside_workspace':
-        return 'This file is outside the working directory.'
+        return `This ${noun} is outside the working directory.`
       case 'not_found':
-        return 'This file no longer exists.'
+        return `This ${noun} no longer exists.`
       case 'not_a_file':
         return 'This is not a file.'
       case 'not_a_directory':
@@ -154,9 +143,13 @@ export function readProblem(cause: unknown): string {
         return 'This file is over 32 MiB, too large to preview.'
       case 'unsupported_type':
         return 'This file is binary and has no preview.'
+      case 'bad_query':
+        return 'Search for a file name of at most 256 characters.'
+      case 'bad_path':
+        return 'That is not a valid path in the working directory.'
       case 'timeout':
         return 'Crush did not answer in time. Try again.'
     }
   }
-  return 'The file could not be read. Try again.'
+  return `The ${noun} could not be read. Try again.`
 }

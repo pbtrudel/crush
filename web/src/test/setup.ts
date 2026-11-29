@@ -62,6 +62,20 @@ if (typeof Range.prototype.getBoundingClientRect !== 'function') {
     ({ x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }) as DOMRect
 }
 
+// jsdom's Blob has slice, size and type only, and the tab decodes a
+// preview's bytes through blob.text(). The polyfill reads the blob the
+// way the browser sends it, through a reader.
+if (typeof Blob.prototype.text !== 'function') {
+  Blob.prototype.text = function text(this: Blob): Promise<string> {
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
+      reader.onerror = () => reject(reader.error ?? new Error('the blob could not be read'))
+      reader.readAsText(this, 'utf-8')
+    })
+  }
+}
+
 beforeEach(() => {
   resetMediaQueries()
 })

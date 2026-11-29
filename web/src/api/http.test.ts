@@ -119,7 +119,7 @@ describe('ApiClient', () => {
     const client = new ApiClient({ storage: memoryStorage({ 'crush.token': 't' }), fetchImpl })
     const { type, blob } = await client.getBlob('/api/workspace/file?path=a.md')
     expect(type).toBe('text/plain; charset=utf-8')
-    expect(await readBlobText(blob)).toBe('# Guide\n')
+    expect(await blob.text()).toBe('# Guide\n')
     const init = fetchImpl.mock.calls[0][1]
     expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer t')
     expect(init?.method).toBe('GET')
@@ -205,16 +205,6 @@ describe('ApiClient', () => {
     expect(client.wsProtocols()).toEqual(['crush.v2', 'crush.auth.'])
   })
 })
-
-// readBlobText reads a blob's bytes: jsdom's Blob has no text(), so a test
-// reads it the way the browser sends it, through a reader.
-function readBlobText(blob: Blob): Promise<string> {
-  return new Promise((resolve) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result))
-    reader.readAsText(blob)
-  })
-}
 
 // hanging is a fetch that never answers on its own: it settles only when
 // its signal aborts, the way a real fetch does.

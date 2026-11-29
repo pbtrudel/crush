@@ -165,12 +165,18 @@ export class ApiClient {
 
   // fetchWithin sends one request and reads its answer inside the
   // deadline: a body that stalls is cut off as surely as a missing
-  // answer.
-  private async fetchWithin<T>(path: string, init: RequestInit, options: RequestOptions): Promise<T> {
+  // answer. A caller reading a raw body passes its own reader; the JSON
+  // read is the default.
+  private async fetchWithin<T>(
+    path: string,
+    init: RequestInit,
+    options: RequestOptions,
+    reader: (response: Response) => Promise<T> = readBody,
+  ): Promise<T> {
     const limit = deadline(options)
     try {
       const response = await this.fetchImpl(path, { ...init, signal: limit.signal })
-      return await readBody<T>(response)
+      return await reader(response)
     } catch (cause) {
       if (limit.expired()) {
         throw new HttpError(0, timeoutCode, options.timeoutMessage ?? timeoutText)
@@ -189,26 +195,18 @@ export class ApiClient {
     if (this.token === null) {
       throw new HttpError(401, 'unauthorized', 'the tab has no token')
     }
-    const limit = deadline(options)
-    try {
-      const response = await this.fetchImpl(path, {
-        method: 'GET',
-        headers: { Authorization: `Bearer ${this.token}` },
-        signal: limit.signal,
-      })
-      if (!response.ok) {
-        throw await toHttpError(response)
-      }
-      const blob = await response.blob()
-      return { type: response.headers.get('Content-Type') ?? '', blob }
-    } catch (cause) {
-      if (limit.expired()) {
-        throw new HttpError(0, timeoutCode, options.timeoutMessage ?? timeoutText)
-      }
-      throw cause
-    } finally {
-      limit.dispose()
-    }
+    return this.fetchWithin(
+      path,
+      { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
+      options,
+      async (response) => {
+        if (!response.ok) {
+          throw await toHttpError(response)
+        }
+        const blob = await response.blob()
+        return { type: response.headers.get('Content-Type') ?? '', blob }
+      },
+    )
   }
 
   // wsProtocols are the entries the stream offers: the token entry beside the

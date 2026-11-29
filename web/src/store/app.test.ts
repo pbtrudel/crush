@@ -144,6 +144,31 @@ describe('the files revision', () => {
     expect(reduceFrame(start, fileFrame('s9', '/repo/a.go'))).toBe(start)
   })
 
+  it('leaves the store alone for a run ended on a session it holds no data for', () => {
+    const start = snapshotOf(reduceBootstrap(createAppStore(memoryStorage()).get(), bootstrap), 's1')
+    const edited = reduceFrame(start, fileFrame('s1', '/repo/a.go'))
+    const done = reduceFrame(
+      edited,
+      frame('run_complete', { type: 'created', payload: { session_id: 's9', message_id: 'm' } }),
+    )
+    expect(done).toBe(edited)
+    expect(done.sessionData.s9).toBeUndefined()
+  })
+
+  it('bumps only the child when a watched child’s file frame arrives', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrapPayload([top]))
+    store.watchChild(child.id)
+    store.applyFrame(snapshot('s1', []))
+    store.applyFrame(snapshot(child.id, [], 's1'))
+    const before = store.get()
+    store.applyFrame(frame('file', { type: 'created', payload: { session_id: child.id, path: '/w/child.go' } }, 6, child.id))
+    const after = store.get()
+    expect(after.sessionData[child.id].files).toEqual([{ path: '/w/child.go' }])
+    expect(after.sessionData[child.id].filesRevision).toBe(before.sessionData[child.id].filesRevision + 1)
+    expect(after.sessionData.s1.filesRevision, 'the parent is not bumped').toBe(before.sessionData.s1.filesRevision)
+  })
+
   it('leaves every unrelated frame alone', () => {
     const start = snapshotOf(reduceBootstrap(createAppStore(memoryStorage()).get(), bootstrap), 's1')
     const untouched = [
