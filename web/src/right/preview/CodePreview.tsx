@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import CodeBlock from '../../chat/markdown/CodeBlock'
 import { languageForPath } from '../../chat/markdown/languages'
 import { baseName } from '../paths'
-import { clipNote, clipPreview } from './kind'
+import { clipNote, clipPreview, shownBytes, withoutTrailingBreak } from './kind'
 import styles from './Preview.module.css'
 
 export interface CodePreviewProps {
@@ -16,6 +16,7 @@ export interface CodePreviewProps {
 // under its own cap, and a wrap toggle.
 export default function CodePreview({ path, text, size }: CodePreviewProps) {
   const clipped = useMemo(() => clipPreview(text), [text])
+  const shown = useMemo(() => shownBytes(clipped.text), [clipped])
   const [wrap, setWrap] = useState(false)
   return (
     <div className={styles.code} data-wrap={wrap ? 'true' : 'false'}>
@@ -24,9 +25,9 @@ export default function CodePreview({ path, text, size }: CodePreviewProps) {
           Wrap lines
         </button>
       </div>
-      {clipped.clipped !== null ? <p className={styles.note}>{clipNote(clipped.clipped, size)}</p> : null}
+      {clipped.clipped !== null ? <p className={styles.note}>{clipNote(clipped.clipped, size, shown)}</p> : null}
       <div className={styles.scroll} role="group" aria-label={`Contents of ${baseName(path)}`} tabIndex={0}>
-        <CodeBlock code={clipped.text} language={languageForPath(path)} lineNumbers />
+        <CodeBlock code={withoutTrailingBreak(clipped.text)} language={languageForPath(path)} lineNumbers />
       </div>
     </div>
   )

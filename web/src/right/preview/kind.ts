@@ -58,11 +58,23 @@ export function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`
 }
 
-// clipNote says how much of a cut preview shows. The cap is spelled as a
-// whole number: formatSize would read it as 512.0 KiB.
-export function clipNote(clipped: 'size' | 'lines', size: number): string {
+// shownBytes counts the bytes a clipped text carries. The cut is counted in
+// code units, and a multi-byte script fills more bytes than the cap names.
+export function shownBytes(text: string): number {
+  return new TextEncoder().encode(text).byteLength
+}
+
+// withoutTrailingBreak drops one final line break. A renderer that numbers
+// every line would draw it as an empty last row.
+export function withoutTrailingBreak(text: string): string {
+  return text.endsWith('\n') ? text.slice(0, -1) : text
+}
+
+// clipNote says how much of a cut preview shows. The size is the bytes the
+// shown text really carries, and the file's own size from the gateway.
+export function clipNote(clipped: 'size' | 'lines', size: number, shown: number): string {
   if (clipped === 'lines') {
     return `Showing the first ${maxPreviewLines.toLocaleString('en-US')} lines.`
   }
-  return `Showing the first ${maxPreviewChars / 1024} KiB of ${formatSize(size)}.`
+  return `Showing the first ${formatSize(shown)} of ${formatSize(size)}.`
 }

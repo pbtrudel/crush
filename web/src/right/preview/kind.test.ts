@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
-import { clipNote, clipPreview, formatSize, maxPreviewChars, maxPreviewLines, textViewFor } from './kind'
+import {
+  clipNote,
+  clipPreview,
+  formatSize,
+  maxPreviewChars,
+  maxPreviewLines,
+  shownBytes,
+  textViewFor,
+  withoutTrailingBreak,
+} from './kind'
 
 describe('textViewFor', () => {
   it('renders Markdown by its suffix, without regard to case', () => {
@@ -54,7 +63,27 @@ describe('sizes and notes', () => {
   })
 
   it('says how much a cut preview shows', () => {
-    expect(clipNote('lines', 10)).toBe('Showing the first 5,000 lines.')
-    expect(clipNote('size', 2 * 1024 * 1024)).toBe('Showing the first 512 KiB of 2.0 MiB.')
+    expect(clipNote('lines', 10, 0)).toBe('Showing the first 5,000 lines.')
+    expect(clipNote('size', 2 * 1024 * 1024, maxPreviewChars)).toBe('Showing the first 512.0 KiB of 2.0 MiB.')
+  })
+
+  // A cut is counted in code units and a multi-byte script fills more bytes
+  // than that, so the note names the bytes the shown text really carries.
+  it('counts a shown text in bytes', () => {
+    const out = clipPreview(`${'漢'.repeat(600_000)}\n`)
+    expect(out.clipped).toBe('size')
+    const shown = shownBytes(out.text)
+    expect(shown).toBe(1.5 * 1024 * 1024)
+    expect(clipNote('size', 1_800_001, shown)).toBe('Showing the first 1.5 MiB of 1.7 MiB.')
+  })
+})
+
+describe('withoutTrailingBreak', () => {
+  it('drops the one line break a renderer would draw an empty row for', () => {
+    expect(withoutTrailingBreak('a\nb\n')).toBe('a\nb')
+    expect(withoutTrailingBreak('a\nb')).toBe('a\nb')
+    expect(withoutTrailingBreak('a\n\n')).toBe('a\n')
+    expect(withoutTrailingBreak('\n')).toBe('')
+    expect(withoutTrailingBreak('')).toBe('')
   })
 })

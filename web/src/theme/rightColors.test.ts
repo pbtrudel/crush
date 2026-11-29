@@ -121,6 +121,43 @@ describe('the preview scroll regions', () => {
   })
 })
 
+// A rendered document holds a fenced block, display math and a table, each of
+// which the chat lets scroll on its own. Inside the preview a fenced line
+// wraps instead, and the document is the one scrollport, which is the one that
+// takes the focus (axe's scrollable-region-focusable, both themes).
+describe('the rendered Markdown document', () => {
+  it('keeps its fences, math and tables from scrolling on their own', () => {
+    expect(rule(previewCss, '.document pre', 'overflow')).toBe('visible')
+    expect(rule(previewCss, ".document [data-math='display']", 'overflow')).toBe('visible')
+    expect(rule(previewCss, '.document div:has(> table)', 'overflow')).toBe('visible')
+  })
+
+  it('wraps a fenced line instead', () => {
+    const fenced = '.document pre > code > span'
+    expect(rule(previewCss, fenced, 'white-space')).toBe('pre-wrap')
+    expect(rule(previewCss, fenced, 'overflow-wrap')).toBe('anywhere')
+  })
+})
+
+// CodeBlock's card grows to its longest line, so its banner (the language and
+// Copy code) would travel off to the right with it. The banner takes the
+// region's visible width and sticks to its left edge instead.
+describe('the code banner', () => {
+  const banner = '.scroll > div > div:first-child'
+
+  it('stays at the region’s visible width', () => {
+    expect(rule(previewCss, '.scroll', 'container-type')).toBe('inline-size')
+    expect(rule(previewCss, banner, 'position')).toBe('sticky')
+    expect(rule(previewCss, banner, 'left')).toBe('0')
+    expect(rule(previewCss, banner, 'box-sizing'), 'its own padding is inside the width').toBe('border-box')
+    expect(rule(previewCss, banner, 'width')).toBe('100cqw')
+  })
+
+  it('takes the card’s fill so the lines do not show through', () => {
+    expect(rule(previewCss, banner, 'background')).toBe('inherit')
+  })
+})
+
 // P4: the part of a name a search matched carries weight and underline, not
 // a colour of its own: it inherits the row's ink, which the tree's pins
 // hold at 4.5:1 on both fills, where DSH's business blue is 4.23:1 on

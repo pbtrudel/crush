@@ -54,6 +54,32 @@ describe('PreviewTab', () => {
     expect(screen.getByRole('group', { name: 'Source of guide.md' })).toHaveTextContent('# Guide')
   })
 
+  // CodeBlock draws one row per line, so a file's last break would be a
+  // numbered row with nothing in it.
+  it('numbers no empty row for a trailing line break', async () => {
+    const { container } = renderPreview('a.go', async () => text('package a\n'))
+    await screen.findByRole('group', { name: 'Contents of a.go' })
+    const numbers = [...container.querySelectorAll('pre [aria-hidden="true"]')].map((node) => node.textContent)
+    expect(numbers).toEqual(['1'])
+  })
+
+  // Ruling R21: the chat's renderer formats 32 KiB and shows the rest as
+  // plain text, so the tab says where formatting stops.
+  it('says where the Markdown formatting stops', async () => {
+    const long = `# Big\n\n${'one line of prose\n'.repeat(2200)}`
+    expect(long.length).toBeGreaterThan(32 * 1024)
+    renderPreview('docs/big.md', async () => text(long))
+    expect(
+      await screen.findByText('Formatting stops after 32 KiB; the rest is shown as plain text.'),
+    ).toBeInTheDocument()
+  })
+
+  it('says nothing about formatting for a short document', async () => {
+    renderPreview('docs/guide.md', async () => text('# Guide\n'))
+    await screen.findByRole('heading', { name: 'Guide' })
+    expect(screen.queryByText('Formatting stops after 32 KiB; the rest is shown as plain text.')).toBeNull()
+  })
+
   it('draws HTML as text, never as markup', async () => {
     const page = '<img src="x" onerror="alert(1)"><script>alert(2)</script>\n'
     const { container } = renderPreview('page.html', async () => text(page))
@@ -105,6 +131,32 @@ describe('PreviewTab', () => {
     await screen.findByRole('group', { name: 'Contents of a.go' })
     await userEvent.click(screen.getByRole('button', { name: 'Reload the file' }))
     expect(readFile).toHaveBeenCalledTimes(2)
+  })
+
+  // Ruling R21: a reload keeps the body on screen, with the toggles and the
+  // scroll it had, until the new answer lands.
+  it('keeps the body and its toggles while a reload runs', async () => {
+    let release: (body: FileBody) => void = () => undefined
+    const reads = vi
+      .fn()
+      .mockResolvedValueOnce(text('package a\n'))
+      .mockImplementationOnce(
+        () =>
+          new Promise<FileBody>((resolve) => {
+            release = resolve
+          }),
+      )
+    renderPreview('a.go', reads)
+    await screen.findByRole('group', { name: 'Contents of a.go' })
+    await userEvent.click(screen.getByRole('button', { name: 'Wrap lines' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Reload the file' }))
+    expect(reads).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('group', { name: 'Contents of a.go' })).toHaveTextContent('package a')
+    expect(screen.getByRole('button', { name: 'Wrap lines' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByText('Loading…')).toBeNull()
+    release(text('package b\n'))
+    expect(await screen.findByRole('group', { name: 'Contents of a.go' })).toHaveTextContent('package b')
+    expect(screen.getByRole('button', { name: 'Wrap lines' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('aborts its read when it goes', () => {

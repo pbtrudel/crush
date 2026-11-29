@@ -137,12 +137,14 @@
 }
 
 /* One scroll region: CodeBlock's card grows to its content and its own
- * pre stops scrolling, so the region that scrolls is this focusable one. */
+ * pre stops scrolling, so the region that scrolls is this focusable one.
+ * It is the query container a banner's width is measured against. */
 .scroll {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
   padding: 0 10px 16px;
+  container-type: inline-size;
 }
 
 .scroll > div {
@@ -150,6 +152,18 @@
   width: max-content;
   min-width: 100%;
   overflow: visible;
+}
+
+/* The card is as wide as its longest line, so its banner would sit off to
+ * the right with the line: the banner is the region's visible width, on the
+ * card's own fill, and sticks to the left edge as the lines pass under it. */
+.scroll > div > div:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  width: 100cqw;
+  background: inherit;
 }
 
 .scroll pre {
@@ -170,4 +184,20 @@
   min-height: 0;
   overflow: auto;
   padding: 4px 16px 16px;
+}
+
+/* A rendered document is the one scroll region a Markdown preview has, and
+ * the one that takes the focus. The chat lets a fenced block, display math
+ * and a table scroll on their own; here they cannot, so no nested
+ * unfocusable scrollport is left (axe's scrollable-region-focusable, both
+ * themes), and a fenced line wraps instead of running off to the right. */
+.document pre,
+.document [data-math='display'],
+.document div:has(> table) {
+  overflow: visible;
+}
+
+.document pre > code > span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
