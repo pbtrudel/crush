@@ -1,0 +1,58 @@
+.rail {
+  /* The plain tertiary ink is 3.71:1 on the light chip, so the size mixes
+   * toward the primary ink; it clears AA in both themes. */
+  --attachment-size-fg: color-mix(in srgb, var(--dsw-alias-label-tertiary) 75%, var(--dsw-alias-label-primary));
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px 0;
+  list-style: none;
+}
+
+.card {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  max-width: 240px;
+  padding: 4px 6px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2);
+  font-size: 12px;
+}
+
+.thumb,
+.icon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--dsw-radius-sm);
+  object-fit: cover;
+}
+
+.icon {
+  background: var(--dsw-alias-border-l1);
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.size {
+  flex: none;
+  color: var(--attachment-size-fg);
+}
+
+.remove {
+  flex: none;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  cursor: pointer;
+}

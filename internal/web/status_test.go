@@ -218,3 +218,25 @@ func TestSessionsListCarriesStatus(t *testing.T) {
 	require.Equal(t, "s1", rows[0].ID)
 	require.Equal(t, statusRunning, rows[0].Status)
 }
+
+// TestCancelClearsTheQueuedStatus pins the cancel route's second effect:
+// the agent drops the session's queued prompts without publishing an
+// event the pump can hear, so the route refreshes the status itself. A
+// session that was queued and idle is idle again afterwards.
+func TestCancelClearsTheQueuedStatus(t *testing.T) {
+	t.Parallel()
+	g, fake := startTest(t)
+	fake.SetSessionQueued("s1", []string{"second prompt"})
+	g.seedSessionStatuses(t.Context())
+	require.Equal(t, statusQueued, g.statuses["s1"])
+	require.Empty(t, statusFrames(g), "the seed publishes nothing")
+
+	// The real agent drops the queue as part of the cancel.
+	fake.OnCancel = func(sessionID string) {
+		fake.SetSessionQueued(sessionID, nil)
+	}
+	rsp, _ := doJSON(t, authedClient(t, g), http.MethodPost, g.URL()+"/api/sessions/s1/cancel", "")
+	rsp.Body.Close()
+	require.Equal(t, http.StatusNoContent, rsp.StatusCode)
+	require.Equal(t, []string{`{"session_id":"s1","status":"idle"}`}, statusFrames(g))
+}

@@ -24,6 +24,7 @@ export function useReveal(revealKey?: string): Reveal {
     all: revealKey === undefined ? localAll : revealed,
     reveal: () => {
       if (revealKey === undefined) {
+        environment.readerExpand()
         setLocalAll(true)
       } else {
         environment.reveal(revealKey)

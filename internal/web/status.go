@@ -72,19 +72,23 @@ func (g *Gateway) sessionRows(list []session.Session) []sessionRow {
 	return rows
 }
 
-// seedSessionStatuses records every session's status without publishing, so
-// the first event announces only what really changed. It is the gateway's
-// one session list read for status; everything after it is per-session.
+// seedSessionStatuses records every session's status and queue without
+// publishing, so the first event announces only what really changed. It is
+// the gateway's one session list read for status; everything after it is
+// per-session.
 func (g *Gateway) seedSessionStatuses(ctx context.Context) {
 	sessions, err := g.ws.ListSessions(ctx)
 	if err != nil {
-		slog.Debug("Web session status seed could not list sessions", "error", err)
+		slog.Debug("Web session seed could not list sessions", "error", err)
 		return
 	}
 	g.statusMu.Lock()
 	defer g.statusMu.Unlock()
+	g.queueMu.Lock()
+	defer g.queueMu.Unlock()
 	for _, s := range sessions {
 		g.statuses[s.ID] = g.sessionStatus(s.ID)
+		g.queues[s.ID] = g.queuedPrompts(s.ID)
 	}
 }
 

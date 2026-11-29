@@ -219,6 +219,11 @@ function WriteBody({ call, input, result }: ToolBodyProps) {
   if (lines.length > 0) {
     return <DiffView lines={lines} revealKey={`${call.id}:diff`} />
   }
+  // The content arrives one token at a time; previewing half of it would
+  // show a file that is not the one the model is writing.
+  if (!call.finished) {
+    return <p className={styles.note}>Writing…</p>
+  }
   const path = stringField(input, 'file_path')
   return (
     <CodeFile

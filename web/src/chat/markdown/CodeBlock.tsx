@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react'
+import { memo, type ReactNode } from 'react'
 
 import CopyButton from '../CopyButton'
 import type { HighlightedToken } from './highlighter'
@@ -26,7 +26,7 @@ function tokens(line: HighlightedToken[]): ReactNode[] {
 // CodeBlock is a fenced block or a file excerpt. It renders plain text at
 // once and swaps in the highlighted lines when the lazy Shiki chunk
 // answers; an unknown language stays plain.
-export default function CodeBlock({ code, language = null, lineStart = 1, lineNumbers = false }: CodeBlockProps) {
+function CodeBlock({ code, language = null, lineStart = 1, lineNumbers = false }: CodeBlockProps) {
   const highlight = useHighlight(code, language)
   const rows: ReactNode[][] =
     highlight === null
@@ -58,3 +58,7 @@ export default function CodeBlock({ code, language = null, lineStart = 1, lineNu
     </div>
   )
 }
+
+// A block whose props did not change keeps its render: a streamed message
+// that re-renders above it does not rebuild a fence that is already done.
+export default memo(CodeBlock)

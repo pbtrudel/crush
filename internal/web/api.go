@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -287,6 +288,13 @@ func (g *Gateway) handleMessages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, messagesResponse{Messages: entities(page), HasMore: hasMore})
 }
 
+// promptResponse answers a prompt that started. Skipped names the
+// mentions the agent has to read itself, by the path the browser sent.
+type promptResponse struct {
+	Accepted bool          `json:"accepted"`
+	Skipped  []mentionSkip `json:"skipped,omitempty"`
+}
+
 // handlePrompt starts a run detached from the HTTP request, the same way
 // the TUI runs prompts in a background command. Failures reach the tab as
 // a web_error frame.
@@ -303,6 +311,7 @@ func (g *Gateway) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var atts []message.Attachment
+	uploaded := 0
 	for _, fh := range r.MultipartForm.File["attachments"] {
 		f, err := fh.Open()
 		if err != nil {
@@ -320,9 +329,25 @@ func (g *Gateway) handlePrompt(w http.ResponseWriter, r *http.Request) {
 			MimeType: attachmentMime(data),
 			Content:  data,
 		})
+		uploaded += len(data)
 	}
-	g.runDetached(sid, prompt, atts...)
-	writeJSON(w, http.StatusAccepted, map[string]bool{"accepted": true})
+	mentioned, skipped, err := mentionAttachments(g.ws.WorkingDir(), r.MultipartForm.Value["mentions"], uploaded)
+	switch {
+	case errors.Is(err, errBadMention):
+		writeError(w, http.StatusBadRequest, "bad_mention", "a mention must name a file inside the working directory")
+		return
+	case errors.Is(err, errTooManyMentions):
+		writeError(w, http.StatusBadRequest, "too_many_mentions", fmt.Sprintf("at most %d files can be mentioned", maxMentions))
+		return
+	case errors.Is(err, errMentionsTooLarge):
+		writeError(w, http.StatusBadRequest, "mentions_too_large", fmt.Sprintf("attachments and mentioned files together are over the %d MiB request cap", maxPromptBytes>>20))
+		return
+	case err != nil:
+		writeInternal(w, "read_mentions", err)
+		return
+	}
+	g.runDetached(sid, prompt, append(atts, mentioned...)...)
+	writeJSON(w, http.StatusAccepted, promptResponse{Accepted: true, Skipped: skipped})
 }
 
 // runDetached starts text in sessionID without waiting for it, the way the
@@ -333,7 +358,12 @@ func (g *Gateway) handlePrompt(w http.ResponseWriter, r *http.Request) {
 func (g *Gateway) runDetached(sessionID, text string, atts ...message.Attachment) {
 	ctx := context.WithoutCancel(g.ctx)
 	go func() {
-		if err := g.ws.AgentRun(ctx, sessionID, text, atts...); err != nil {
+		err := g.ws.AgentRun(ctx, sessionID, text, atts...)
+		// A prompt for a busy session joins the queue and AgentRun
+		// returns at once; one that ran ends with the queue drained or
+		// grown. Either way the queue may have changed with no event.
+		g.refreshSessionQueue(sessionID)
+		if err != nil {
 			slog.Warn("Web prompt failed", "session_id", sessionID, "error", err)
 			g.hub.publishJSON(frameError, promptFailure(sessionID, err))
 		}
@@ -349,7 +379,13 @@ func attachmentMime(data []byte) string {
 }
 
 func (g *Gateway) handleCancel(w http.ResponseWriter, r *http.Request) {
-	g.ws.AgentCancel(r.PathValue("sid"))
+	sid := r.PathValue("sid")
+	g.ws.AgentCancel(sid)
+	// Cancelling drops the session's queued prompts, and a prompt without
+	// a run id raises no event the pump sees, so the route refreshes the
+	// queue and the status it decides itself.
+	g.refreshSessionStatus(sid)
+	g.refreshSessionQueue(sid)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -367,6 +403,7 @@ func (g *Gateway) handleClearQueue(w http.ResponseWriter, r *http.Request) {
 	// Clearing the queue changes the status without an event the pump
 	// sees, so the route refreshes it itself.
 	g.refreshSessionStatus(sid)
+	g.refreshSessionQueue(sid)
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -82,6 +82,35 @@ describe('ApiClient', () => {
     await expect(client.send('POST', '/api/follow', { session_id: 's1' })).resolves.toBeUndefined()
   })
 
+  it('posts a form with the bearer header and no content type of its own', async () => {
+    const storage = memoryStorage({ 'crush.token': 'abc' })
+    const fetchImpl = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      new Response(JSON.stringify({ accepted: true }), { status: 202 }),
+    )
+    const client = new ApiClient({ storage, fetchImpl })
+    const form = new FormData()
+    form.append('prompt', 'hi')
+    await expect(client.sendForm('/api/sessions/s1/prompt', form)).resolves.toEqual({ accepted: true })
+    const init = fetchImpl.mock.calls[0][1] as RequestInit
+    expect(init.method).toBe('POST')
+    expect(init.body).toBe(form)
+    // The browser writes the multipart boundary; a header set here would
+    // lose it.
+    expect(init.headers).toEqual({ Authorization: 'Bearer abc' })
+  })
+
+  it('throws the gateway sentence for a refused form', async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response(JSON.stringify({ code: 'empty_prompt', error: 'prompt is empty' }), { status: 400 }),
+    )
+    const client = new ApiClient({ storage: memoryStorage({ 'crush.token': 'abc' }), fetchImpl })
+    await expect(client.sendForm('/api/sessions/s1/prompt', new FormData())).rejects.toMatchObject({
+      status: 400,
+      code: 'empty_prompt',
+      message: 'prompt is empty',
+    })
+  })
+
   it('turns an error envelope into an HttpError', async () => {
     const client = new ApiClient({
       storage: memoryStorage(),

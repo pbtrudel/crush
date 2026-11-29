@@ -134,6 +134,38 @@ describe('MessageView', () => {
     expect(screen.queryByRole('note')).toBeNull()
   })
 
+  it('tells the log when the reader opens a sub-agent report', async () => {
+    const onReaderExpand = vi.fn()
+    render(
+      <ToolEnvironmentProvider onReaderExpand={onReaderExpand}>
+        <MessageView
+          message={message([
+            { type: 'sub_agent_report', data: { label: 'agent', output: 'The parser has two files.' } },
+          ])}
+          results={noResults}
+          turnActive={false}
+        />
+      </ToolEnvironmentProvider>,
+    )
+    await userEvent.click(screen.getByText('agent'))
+    expect(onReaderExpand).toHaveBeenCalledOnce()
+  })
+
+  it('tells the log when the reader opens the error details', async () => {
+    const onReaderExpand = vi.fn()
+    render(
+      <ToolEnvironmentProvider onReaderExpand={onReaderExpand}>
+        <MessageView
+          message={message([text('Partial'), finish('error', { details: 'stack trace' })])}
+          results={noResults}
+          turnActive={false}
+        />
+      </ToolEnvironmentProvider>,
+    )
+    await userEvent.click(screen.getByText('Details'))
+    expect(onReaderExpand).toHaveBeenCalledOnce()
+  })
+
   it('copies the text of a finished reply', async () => {
     const writeText = vi.fn(async () => undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
@@ -258,6 +290,17 @@ describe('MessageView', () => {
     // The top-level log in the same test still got no footer at all.
     const article = container.querySelector('article') as HTMLElement
     expect(article.lastElementChild?.querySelector('button')).not.toBeNull()
+  })
+
+  it('reads a reasoning that finished in the same second as done', () => {
+    view(message([{ type: 'reasoning', data: { thinking: 'Quick.', started_at: 10, finished_at: 10 } }]), true)
+    expect(screen.getByText('Thought for <1s')).toBeInTheDocument()
+    expect(screen.queryByText('Thinking…')).toBeNull()
+  })
+
+  it('reads a finished reasoning with no start as plain reasoning', () => {
+    view(message([{ type: 'reasoning', data: { thinking: 'Old.', finished_at: 10 } }]), true)
+    expect(screen.getByText('Reasoning')).toBeInTheDocument()
   })
 })
 

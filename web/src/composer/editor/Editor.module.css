@@ -1,0 +1,57 @@
+/*
+ * .chip is adapted from DeepSeek Harness
+ * packages/client/ui-conversation/src/client/input/editor/composer-editor.module.css
+ * (.reference) at 4b399c39a6d1479cd84ca591b4d7c88e24d38a96 (MIT, see
+ * web/THIRD_PARTY_NOTICES.md). Changed: one class for every chip kind,
+ * the openable and selected states dropped, and the ink pinned for AA.
+ */
+.wrap {
+  /* The business pair is 3.60:1 with the plain business-primary ink, so
+   * the ink mixes toward the dark end of its own ramp. */
+  --chip-fg: color-mix(in srgb, var(--dsw-static-deepseek-500) 70%, var(--dsw-static-deepseek-900));
+  --chip-bg: var(--dsw-alias-state-business-tertiary);
+  --placeholder-fg: var(--dsw-alias-label-tertiary);
+  position: relative;
+}
+
+/* The same pair is 4.39:1 in the dark theme, where the higher-contrast
+ * end is the pale one; the tint stays the theme's business-tertiary. */
+[data-ds-theme='dark'] .wrap {
+  --chip-fg: color-mix(in srgb, var(--dsw-static-deepseek-400) 70%, var(--dsw-static-deepseek-100));
+}
+
+.root {
+  min-height: 44px;
+  max-height: 40vh;
+  padding: 10px 12px 4px;
+  overflow-y: auto;
+  outline: none;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.paragraph {
+  margin: 0;
+}
+
+.placeholder {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  color: var(--placeholder-fg);
+  font-size: 14px;
+  line-height: 22px;
+  pointer-events: none;
+  user-select: none;
+}
+
+.chip {
+  padding: 0 4px;
+  border-radius: var(--dsw-radius-sm);
+  color: var(--chip-fg);
+  background: var(--chip-bg);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}

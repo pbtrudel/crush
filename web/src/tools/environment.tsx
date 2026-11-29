@@ -35,6 +35,9 @@ export interface ToolEnvironment {
   diffs: DiffCache
   toggle(callId: string): void
   reveal(key: string): void
+  // readerExpand tells the log the reader is opening something, so it
+  // stops following the end before the opened content grows.
+  readerExpand(): void
 }
 
 const noServers: readonly string[] = []
@@ -92,12 +95,16 @@ export const ToolEnvironmentContext = createContext<ToolEnvironment>({
   diffs: noDiffCache,
   toggle: () => undefined,
   reveal: () => undefined,
+  readerExpand: () => undefined,
 })
 
 export interface ToolEnvironmentProviderProps {
   mcpServers?: readonly string[]
   store?: ChatStore | null
   renderTranscript?: RenderTranscript | null
+  // onReaderExpand must be stable, like the other props: the follow hold's
+  // own hold function.
+  onReaderExpand?: () => void
   children: ReactNode
 }
 
@@ -117,6 +124,7 @@ export function ToolEnvironmentProvider({
   mcpServers = noServers,
   store = null,
   renderTranscript = null,
+  onReaderExpand,
   children,
 }: ToolEnvironmentProviderProps) {
   const [scoped] = useState(() => ({
@@ -132,10 +140,17 @@ export function ToolEnvironmentProvider({
       expanded: scoped.expanded,
       revealed: scoped.revealed,
       diffs: scoped.diffs,
-      toggle: scoped.expanded.toggle,
-      reveal: scoped.revealed.toggle,
+      readerExpand: () => onReaderExpand?.(),
+      toggle: (callId: string) => {
+        onReaderExpand?.()
+        scoped.expanded.toggle(callId)
+      },
+      reveal: (key: string) => {
+        onReaderExpand?.()
+        scoped.revealed.toggle(key)
+      },
     }),
-    [mcpServers, store, renderTranscript, scoped],
+    [mcpServers, store, renderTranscript, onReaderExpand, scoped],
   )
   return <ToolEnvironmentContext.Provider value={value}>{children}</ToolEnvironmentContext.Provider>
 }

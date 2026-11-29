@@ -1,8 +1,9 @@
 import { clsx } from 'clsx'
-import { memo, type ReactNode } from 'react'
+import { memo, useContext, type ReactNode } from 'react'
 
 import type { WireMessage } from '../api/wire'
 import ToolCall from '../tools/ToolCall'
+import { ToolEnvironmentContext } from '../tools/environment'
 import CopyButton from './CopyButton'
 import { formatTokens } from './format'
 import Markdown from './markdown/Markdown'
@@ -35,6 +36,9 @@ interface DrawContext {
   streaming: boolean
   depth: number
   last: boolean
+  // readerExpand is called before an expansion so the log stops following
+  // the end; it is a no-op without a conversation around the view.
+  readerExpand(): void
 }
 
 // AssistantText is the model's prose. A settled block answers its source
@@ -92,7 +96,7 @@ function draw(segment: Segment, context: DrawContext): ReactNode {
     case 'sub_agent_report':
       return (
         <details className={styles.report}>
-          <summary>
+          <summary onClick={context.readerExpand}>
             {part.label}
             {part.failed ? ' (failed)' : ''}
             {part.model !== '' ? ` · ${part.model}` : ''}
@@ -134,6 +138,7 @@ export function drawsNothing(message: WireMessage): boolean {
 // It is memoised: a streamed token makes a new object for the last message
 // only, and the result index keeps its identity until a result changes.
 function MessageView({ message, results, turnActive, depth = 0, footer = null }: MessageViewProps) {
+  const { readerExpand } = useContext(ToolEnvironmentContext)
   const parts = messageParts(message)
   const finish = finishOf(parts)
   if (drawsNothing(message)) {
@@ -161,6 +166,7 @@ function MessageView({ message, results, turnActive, depth = 0, footer = null }:
             streaming,
             depth,
             last: index === list.length - 1,
+            readerExpand,
           })}
         </div>
       ))}

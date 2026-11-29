@@ -148,6 +148,22 @@ describe('the file views', () => {
     expect(screen.queryByText('before')).toBeNull()
   })
 
+  // The content arrives one token at a time; previewing half of it would
+  // show a file that is not the one the model is writing.
+  it('waits for the arguments before previewing a write', async () => {
+    const { container } = await open(
+      {
+        ...call('write', { file_path: '/tmp/a.go', content: 'package a\n\nfunc A() {}\n' }),
+        finished: false,
+      },
+      undefined,
+      /Write/,
+    )
+    expect(screen.getByText('Writing…')).toBeInTheDocument()
+    expect(screen.queryByText('func A() {}')).toBeNull()
+    expect(container.querySelector('pre')).toBeNull()
+  })
+
   it('shows a write from the diff its metadata carries', async () => {
     await open(
       call('write', { file_path: '/tmp/notes.md', content: '# Notes\nnew line\n' }),

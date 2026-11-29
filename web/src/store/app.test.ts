@@ -13,8 +13,8 @@ import {
   reduceBootstrap,
   reduceFrame,
   reduceOlderPage,
-  visibleError,
   visibleMessages,
+  visibleSessionError,
   wantedSubscriptions,
   type AppState,
   type OlderPageTicket,
@@ -29,10 +29,21 @@ const bootstrap: Bootstrap = {
     { id: 's1', parent_session_id: '', title: 'Parser refactor', message_count: 2, updated_at: 20, status: 'idle' },
     { id: 's2', parent_session_id: '', title: 'Tests', message_count: 0, updated_at: 10, status: 'running' },
   ],
-  model: { id: 'm', name: 'M', provider: 'p', context_window: 1, agent_ready: true },
+  model: {
+    id: 'm',
+    name: 'M',
+    provider: 'p',
+    context_window: 1,
+    agent_ready: true,
+    can_reason: false,
+    effort_levels: [],
+    reasoning_effort: '',
+    think: false,
+  },
   agent_ready: true,
   permission_mode: 'normal',
   input_mode: 'code',
+  plan_ready_session_id: '',
   lsp: {},
   mcp: {},
   agent_runs: [],
@@ -627,10 +638,9 @@ describe('AppStore.dismissError', () => {
   it('clears the last web_error', () => {
     const store = createAppStore(memoryStorage())
     store.applyFrame(frame('web_error', { session_id: '', code: 'gateway', error: 'the gateway is busy' }, 7))
-    expect(visibleError(store.get())).not.toBeNull()
+    expect(store.get().error).not.toBeNull()
     store.dismissError()
     expect(store.get().error).toBeNull()
-    expect(visibleError(store.get())).toBeNull()
   })
 })
 
@@ -662,19 +672,20 @@ describe('web_error frames', () => {
   it('keeps a global error whichever session is selected', () => {
     const start = reduceBootstrap(createAppStore(memoryStorage()).get(), bootstrap)
     const next = reduceFrame(start, frame('web_error', { session_id: '', code: 'gateway', error: 'the gateway is busy' }, 7))
-    expect(visibleError(next)?.error).toBe('the gateway is busy')
-    expect(visibleError({ ...next, selectedSessionId: 's2' })?.error).toBe('the gateway is busy')
+    expect(next.error?.error).toBe('the gateway is busy')
+    // It belongs to the whole tab, so it is never a session row's error.
+    expect(visibleSessionError({ ...next, selectedSessionId: 's2' })).toBeNull()
   })
 
-  it('shows an error that names a session only for that session', () => {
+  it('shows a session error only while that session is selected', () => {
     const start = reduceBootstrap(createAppStore(memoryStorage()).get(), bootstrap)
     const next = reduceFrame(start, frame('web_error', { session_id: 's2', code: 'agent_busy', error: 'busy' }, 7))
-    expect(visibleError(next)).toBeNull()
-    expect(visibleError({ ...next, selectedSessionId: 's2' })?.error).toBe('busy')
+    expect(visibleSessionError(next)).toBeNull()
+    expect(visibleSessionError({ ...next, selectedSessionId: 's2' })?.error).toBe('busy')
   })
 
-  it('has no error to show before one arrives', () => {
-    expect(visibleError(createAppStore(memoryStorage()).get())).toBeNull()
+  it('has no session error to show before one arrives', () => {
+    expect(visibleSessionError(createAppStore(memoryStorage()).get())).toBeNull()
   })
 
   it('drops an error that names a session once the selection moves on', () => {
@@ -691,7 +702,7 @@ describe('web_error frames', () => {
     store.applyBootstrap(bootstrap)
     store.applyFrame(frame('web_error', { session_id: 's1', code: 'agent_busy', error: 'busy' }, 7))
     store.selectSession('s1')
-    expect(visibleError(store.get())?.error).toBe('busy')
+    expect(visibleSessionError(store.get())?.error).toBe('busy')
   })
 
   it('keeps a global error across a selection change', () => {
@@ -699,7 +710,7 @@ describe('web_error frames', () => {
     store.applyBootstrap(bootstrap)
     store.applyFrame(frame('web_error', { session_id: '', code: 'gateway', error: 'the gateway is busy' }, 7))
     store.selectSession('s2')
-    expect(visibleError(store.get())?.error).toBe('the gateway is busy')
+    expect(store.get().error?.error).toBe('the gateway is busy')
   })
 
   it('drops a per-session error when a bootstrap moves the selection', () => {
@@ -1215,5 +1226,55 @@ describe('model_changed frames', () => {
       payload: { id: 'm2', name: 'Bigger', provider: 'p', context_window: 400000, agent_ready: true },
     })
     expect(store.get().bootstrap?.model.context_window).toBe(400000)
+  })
+
+  // The picker captures the generation when a change starts and compares
+  // it when the answer lands: a frame, or a bootstrap that re-read the
+  // model, in between is a newer model.
+  it('bump the model generation for every frame and every bootstrap', () => {
+    const store = createAppStore(memoryStorage())
+    expect(store.get().modelGeneration).toBe(0)
+    store.applyBootstrap(bootstrapPayload([top]))
+    const afterBootstrap = store.get().modelGeneration
+    expect(afterBootstrap).toBe(1)
+    const payload = { id: 'm2', name: 'Bigger', provider: 'p', context_window: 400000, agent_ready: true }
+    store.applyFrame({ seq: 4, type: 'model_changed', payload })
+    expect(store.get().modelGeneration).toBe(afterBootstrap + 1)
+    store.applyFrame({ seq: 5, type: 'model_changed', payload })
+    expect(store.get().modelGeneration).toBe(afterBootstrap + 2)
+    // A route answer is the change itself, not a frame that overtakes one.
+    store.applyModel({ ...bootstrap.model, id: 'm3', name: 'Third' })
+    expect(store.get().modelGeneration).toBe(afterBootstrap + 2)
+  })
+})
+
+describe('composer state', () => {
+  it('starts from the bootstrap modes and follows their frames', () => {
+    let state = reduceBootstrap(createAppStore(memoryStorage()).get(), {
+      ...bootstrap,
+      permission_mode: 'normal',
+      input_mode: 'code',
+      plan_ready_session_id: 's1',
+    } as Bootstrap)
+    expect([state.permissionMode, state.inputMode, state.planReadySessionId]).toEqual(['normal', 'code', 's1'])
+    state = reduceFrame(state, frame('permission_mode_changed', { type: 'updated', payload: { mode: 'yolo' } }))
+    state = reduceFrame(state, frame('input_mode_changed', { mode: 'plan' }))
+    state = reduceFrame(state, frame('plan_ready', { session_id: '' }))
+    expect([state.permissionMode, state.inputMode, state.planReadySessionId]).toEqual(['yolo', 'plan', ''])
+  })
+
+  it('writes a live queue into the session it names, and only one the tab holds', () => {
+    let state = snapshotOf(reduceBootstrap(createAppStore(memoryStorage()).get(), bootstrap), 's1')
+    state = reduceFrame(state, frame('session_queue', { session_id: 's1', queued: ['and the tests'] }, 3, 's1'))
+    state = reduceFrame(state, frame('session_queue', { session_id: 's2', queued: ['ignored'] }, 4, 's2'))
+    expect(state.sessionData.s1.queued).toEqual(['and the tests'])
+    expect(state.sessionData.s2).toBeUndefined()
+  })
+
+  it('applies a model a route answered with', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrap)
+    store.applyModel({ ...bootstrap.model, id: 'm2', name: 'Model Two' })
+    expect(store.get().bootstrap?.model.name).toBe('Model Two')
   })
 })

@@ -1,6 +1,19 @@
+import { renderHook } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
-import { arrayField, boolField, compactInput, firstLine, numberField, parseInput, stringField } from './input'
+import type { ToolCallPart } from '../chat/parts'
+import {
+  arrayField,
+  boolField,
+  compactInput,
+  firstLine,
+  numberField,
+  parseInput,
+  streamingInput,
+  streamingInputHead,
+  stringField,
+  useToolInput,
+} from './input'
 
 describe('parseInput', () => {
   it('reads a JSON object and nothing else', () => {
@@ -41,5 +54,56 @@ describe('firstLine and compactInput', () => {
     expect(compactInput({ query: 'parser bug', limit: 3 })).toBe('parser bug')
     expect(compactInput({ limit: 3 })).toBe('{"limit":3}')
     expect(compactInput(null)).toBe('')
+  })
+})
+
+describe('streamingInput', () => {
+  it('reads a string field the model is still writing', () => {
+    expect(streamingInput('{"command":"go te')).toEqual({ command: 'go te' })
+  })
+
+  it('reads every finished field and the open one', () => {
+    expect(streamingInput('{"file_path":"a.go","content":"pack')).toEqual({ file_path: 'a.go', content: 'pack' })
+  })
+
+  it('decodes escapes, and stops before half an escape', () => {
+    expect(streamingInput('{"command":"echo \\"hi\\"\\n')).toEqual({ command: 'echo "hi"\n' })
+    expect(streamingInput('{"command":"a\\u00')).toEqual({ command: 'a' })
+  })
+
+  it('skips numbers, booleans, arrays and objects', () => {
+    expect(streamingInput('{"limit": 20, "deep": {"x": "y"}, "list": ["a"], "pattern":"Foo')).toEqual({ pattern: 'Foo' })
+  })
+
+  it('reads only the head', () => {
+    const raw = '{"command":"ls",' + ' '.repeat(streamingInputHead) + '"late":"x"}'
+    expect(streamingInput(raw)).toEqual({ command: 'ls' })
+  })
+
+  it('answers null for nothing readable', () => {
+    expect(streamingInput('')).toBeNull()
+    expect(streamingInput('{')).toBeNull()
+    expect(streamingInput('not json')).toBeNull()
+  })
+})
+
+describe('useToolInput', () => {
+  // The memo keys on the first 4 KiB: once that stops changing, a delta
+  // reuses the parsed head instead of scanning it again. A rescan would
+  // answer a new object.
+  it('does not rescan once the head stops changing', () => {
+    const prefix = '{"file_path":"a.go","content":"'
+    const head = prefix + 'x'.repeat(streamingInputHead - prefix.length)
+    const call = (input: string): ToolCallPart => ({ id: 'tc-1', name: 'write', input, finished: false })
+    const { result, rerender } = renderHook(({ input }: { input: string }) => useToolInput(call(input)), {
+      initialProps: { input: head + 'y' },
+    })
+    const parsed = result.current
+    expect(parsed).toEqual({ file_path: 'a.go', content: 'x'.repeat(streamingInputHead - prefix.length) })
+    rerender({ input: head + 'y'.repeat(400) })
+    expect(result.current).toBe(parsed)
+    // A delta inside the head is a new read.
+    rerender({ input: `${head.slice(0, -1)}z${'y'.repeat(400)}` })
+    expect(result.current).not.toBe(parsed)
   })
 })

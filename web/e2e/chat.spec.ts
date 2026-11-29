@@ -126,6 +126,25 @@ async function stopRowSampler(view: Locator): Promise<RowSample[]> {
   })
 }
 
+// waitForStableHeight waits until two reads of the log's scroll height
+// agree, so a scroll to the top lands after the virtualizer finished
+// measuring the page the session opened on. Scrolling into a list that is
+// still growing can otherwise leave the top without its history edge.
+async function waitForStableHeight(view: Locator) {
+  let last = -1
+  await expect
+    .poll(
+      async () => {
+        const height = await view.evaluate((element) => element.scrollHeight)
+        const stable = height > 0 && height === last
+        last = height
+        return stable
+      },
+      { timeout: 10_000, intervals: [100] },
+    )
+    .toBe(true)
+}
+
 // lastStreamLineInView reads the last streamed paragraph and says whether
 // the log's viewport holds all of it.
 function lastStreamLineInView(view: Locator) {
@@ -214,6 +233,36 @@ test('shows every tool view, a nested subagent call and an interrupted call', as
   await expect(log(page).getByRole('note').filter({ hasText: 'Canceled.' })).toBeVisible()
 })
 
+test('keeps a last-message tool row still when opened, and jumps from the rail', async ({
+  page,
+  chatApp,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto(chatApp.launchUrl)
+  await openSession(page, 'Render the chat')
+
+  // The last message is the canceled turn: its bash row sits at the log's
+  // end, where the reader opens it.
+  const lastBash = log(page).locator('[data-testid="tool-call"][data-tool="bash"]').last()
+  const header = lastBash.getByRole('button').first()
+  await expect(header).toBeVisible()
+  const before = await header.boundingBox()
+  await header.click()
+  // Its body mounts below the header, and the view stays where it was.
+  await expect(lastBash).toContainText('sleep 600')
+  await expect(page.getByRole('button', { name: 'Back to bottom' })).toBeVisible()
+  const after = await header.boundingBox()
+  expect(
+    Math.abs((after?.y ?? 0) - (before?.y ?? 0)),
+    'the log followed the reader expansion',
+  ).toBeLessThan(2)
+
+  // The rail reaches every loaded turn: the first one is far above the end.
+  const rail = page.getByRole('navigation', { name: 'Turns' })
+  await rail.getByRole('button', { name: 'Turn 1: Show me everything' }).click()
+  await expect(log(page).getByText('Show me everything', { exact: true })).toBeInViewport()
+})
+
 test('keeps subagent sessions out of the sidebar', async ({ page, chatApp }) => {
   await page.goto(chatApp.launchUrl)
   const sessions = page.getByRole('navigation', { name: 'Sessions' })
@@ -238,6 +287,9 @@ test('opens a long session at its end and keeps the view still when an older pag
   await page.goto(chatApp.launchUrl)
   await openSession(page, 'Long history')
   await expect(log(page).getByText('History message 129', { exact: true })).toBeInViewport()
+  // The virtualizer measures the opened page row by row: wait for a height
+  // that stopped moving before scrolling to the top.
+  await waitForStableHeight(log(page))
 
   await log(page).evaluate((element) => {
     element.scrollTop = 0

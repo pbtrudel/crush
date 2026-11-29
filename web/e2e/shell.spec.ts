@@ -81,7 +81,11 @@ test('shows the reason the gateway refused a delete', async ({ page, app }) => {
   const running = row(page, 'Port the parser')
   await running.hover()
   await running.getByLabel('Delete session').click()
-  await expect(page.getByRole('alert')).toContainText('Crush is working in this session')
+  // The toast region keeps an empty alert in the tree, so the sidebar's own
+  // alert is found inside the navigation.
+  await expect(page.getByRole('navigation', { name: 'Sessions' }).getByRole('alert')).toContainText(
+    'Crush is working in this session',
+  )
 })
 
 test('opens the drawer at 375px and returns focus to the opener', async ({ page, app }) => {
@@ -142,4 +146,15 @@ test('scrolls the conversation log instead of the page', async ({ page, app }) =
   })
   expect(after.logTop).toBeGreaterThan(0)
   expect(after.pageTop).toBe(0)
+})
+
+test('keeps the composer actions in view in a short window', async ({ page, app }) => {
+  await page.setViewportSize({ width: 900, height: 150 })
+  await page.goto(app.launchUrl)
+  await page.getByText('Port the parser').click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Port the parser' })).toBeVisible()
+  // The running seed shows Queue beside Stop. The action row is the one
+  // part of the composer that never scrolls away.
+  const action = page.getByRole('button', { name: 'Queue' })
+  await expect(action).toBeInViewport()
 })

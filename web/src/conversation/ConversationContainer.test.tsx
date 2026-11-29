@@ -1,14 +1,18 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ApiClient } from '../api/http'
 import { HttpError } from '../api/http'
 import { bootstrapSchema, type ParsedFrame, type SessionRow as SessionRowData } from '../api/wire'
-import { createAppStore, emptySessionData, type AppState, type SessionData, type WireMessage } from '../store/app'
 import { memoryStorage } from '../app/storage'
+import { ToastContext, createToasts } from '../app/toasts'
+import { extrasMarker } from '../composer/editor/extras'
+import { createPending } from '../composer/pending'
+import { pressKey, typeText } from '../composer/testing'
+import { createAppStore, emptySessionData, type AppState, type SessionData, type WireMessage } from '../store/app'
 import { stubLayout } from '../test/layout'
-import ConversationContainer from './ConversationContainer'
+import ConversationContainer, { holdRetryUntilSettled, retryHoldMs } from './ConversationContainer'
 
 // jsdom reports a zero-height log, and the virtualizer renders no row in
 // an empty viewport. The stub gives it one, so every row is in view.
@@ -83,8 +87,120 @@ function setup(seed: Partial<AppState>, get: Get = async () => ({ messages: [], 
   const store = createAppStore(memoryStorage())
   store.set(seed)
   const client = { get: vi.fn(get) } as unknown as ApiClient
-  const view = render(<ConversationContainer client={client} store={store} />)
+  const view = render(
+    <ConversationContainer client={client} store={store} storage={memoryStorage()} />,
+  )
   return { store, client, view }
+}
+
+// retrySetup opens s1 with one user prompt, and by default the session's
+// own prompt_failed error, so the end-of-turn rows are on screen. The
+// client records the routes the retry and the composer drive.
+interface RetrySetup {
+  messages?: WireMessage[]
+  storage?: Storage
+  get?: (path: string) => Promise<unknown>
+  sendForm?: (path: string, form: FormData) => Promise<unknown>
+  send?: (method: string, path: string, body?: unknown) => Promise<unknown>
+  error?: boolean
+}
+
+// triggerAnswers is what the / menu's gateway sources read in these tests:
+// empty groups, so the Crush actions are the only entries.
+async function triggerAnswers(path: string): Promise<unknown> {
+  if (path === '/api/commands') {
+    return { commands: [] }
+  }
+  if (path === '/api/mcp/prompts') {
+    return { prompts: [] }
+  }
+  if (path === '/api/skills') {
+    return { skills: [] }
+  }
+  if (path.startsWith('/api/complete/files')) {
+    return { files: [] }
+  }
+  return {}
+}
+
+function retrySetup({
+  messages = [message('u1', 'Port the parser', 'user')],
+  storage = memoryStorage(),
+  get = triggerAnswers,
+  sendForm = async () => ({ accepted: true }),
+  send = async () => undefined,
+  error = true,
+}: RetrySetup = {}) {
+  const getMock = vi.fn(get)
+  const sendFormMock = vi.fn(sendForm)
+  const sendMock = vi.fn(send)
+  const client = { get: getMock, send: sendMock, sendForm: sendFormMock } as unknown as ApiClient
+  const store = createAppStore(memoryStorage())
+  store.applyBootstrap(bootstrap)
+  act(() => store.selectSession('s1'))
+  store.applyFrame(snapshotFrame('s1', messages))
+  if (error) {
+    store.applyFrame({
+      seq: 9,
+      type: 'web_error',
+      payload: { session_id: 's1', code: 'prompt_failed', error: 'The prompt could not run.' },
+    })
+  }
+  const toasts = createToasts()
+  const view = render(
+    <ToastContext.Provider value={toasts}>
+      <ConversationContainer client={client} store={store} storage={storage} />
+    </ToastContext.Provider>,
+  )
+  return { client, store, toasts, get: getMock, sendForm: sendFormMock, send: sendMock, view }
+}
+
+// compose waits for the composer's lazy key binding and answers its
+// textbox.
+async function composerBox(): Promise<HTMLElement> {
+  const textbox = screen.getByRole('textbox', { name: 'Message' })
+  await waitFor(() => expect(textbox).toHaveAttribute('data-extras', extrasMarker))
+  return textbox
+}
+
+// runActionWithArgument picks the / menu action matching query, types its
+// argument after the chip and dispatches it.
+async function runActionWithArgument(
+  textbox: HTMLElement,
+  query: string,
+  argument: string,
+): Promise<void> {
+  typeText(textbox, query)
+  const list = await screen.findByRole('listbox', { name: 'Commands' })
+  await within(list).findAllByRole('option')
+  pressKey(textbox, 'Enter')
+  await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Commands' })).toBeNull())
+  typeText(textbox, argument)
+  pressKey(textbox, 'Enter')
+}
+
+// canceledTurn is a user prompt then the assistant turn it started, which
+// the person stopped.
+function canceledTurn(): WireMessage[] {
+  return [
+    message('u1', 'Port the parser', 'user'),
+    {
+      ...message('m2', 'half'),
+      parts: [
+        { type: 'text', data: { text: 'half' } },
+        { type: 'finish', data: { reason: 'canceled', time: 2 } },
+      ],
+    },
+  ]
+}
+
+// gated holds the answer of one route until the test releases it.
+function gated(): { promise: Promise<void>; release: () => void } {
+  let release: () => void = () => undefined
+  const promise = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return { promise, release }
 }
 
 // articles is the log's message list in the order it renders. The copy
@@ -433,5 +549,389 @@ describe('ConversationContainer', () => {
     expect(screen.getByRole('heading', { name: 'Untitled session' })).toBeInTheDocument()
     expect(screen.queryByText('Select a session')).toBeNull()
     expect(screen.queryAllByRole('article')).toHaveLength(0)
+  })
+
+  it('shows the open session error at the end of the log and retries the last prompt', async () => {
+    const { store, sendForm } = retrySetup()
+    const log = screen.getByTestId('conversation-log')
+    expect(within(log).getByRole('alert')).toHaveTextContent('The prompt could not run.')
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    const [path, form] = sendForm.mock.calls[0]
+    expect(path).toBe('/api/sessions/s1/prompt')
+    expect(form.get('prompt')).toBe('Port the parser')
+    // Retry resends text only: no attachment and no mention rides along.
+    expect(form.getAll('attachments')).toEqual([])
+    expect(form.getAll('mentions')).toEqual([])
+    await waitFor(() => expect(store.get().error).toBeNull())
+    expect(within(log).queryByRole('alert')).toBeNull()
+  })
+
+  it('retries the prompt the composer last sent for the session', async () => {
+    const { sendForm } = retrySetup()
+    const textbox = await composerBox()
+    typeText(textbox, 'Try the other parser')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(textbox).toHaveTextContent(''))
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
+    expect(sendForm.mock.calls[1][1].get('prompt')).toBe('Try the other parser')
+  })
+
+  // The last sent prompt belongs to the session it went to: a send in one
+  // session is not offered to the next one's retry.
+  it('retries the session’s own prompt after a switch', async () => {
+    const { store, sendForm } = retrySetup()
+    const textbox = await composerBox()
+    typeText(textbox, 'For the first session')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    act(() => store.set({ sessions: [...store.get().sessions, row({ id: 's2', title: 'Other session' })] }))
+    act(() => store.selectSession('s2'))
+    store.applyFrame(snapshotFrame('s2', [message('u9', 'Other work', 'user', 's2')]))
+    store.applyFrame({
+      seq: 10,
+      type: 'web_error',
+      payload: { session_id: 's2', code: 'prompt_failed', error: 'The prompt could not run.' },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
+    expect(sendForm.mock.calls[1][0]).toBe('/api/sessions/s2/prompt')
+    expect(sendForm.mock.calls[1][1].get('prompt')).toBe('Other work')
+  })
+
+  it('retries once when Retry is clicked twice', async () => {
+    const gate = gated()
+    const { store, sendForm } = retrySetup({
+      sendForm: async () => {
+        await gate.promise
+        return { accepted: true }
+      },
+    })
+    const retry = screen.getByRole('button', { name: 'Retry the last prompt' })
+    await userEvent.click(retry)
+    await userEvent.click(retry)
+    expect(sendForm).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      gate.release()
+      await gate.promise
+    })
+    await waitFor(() => expect(store.get().error).toBeNull())
+  })
+
+  // Task 11/12 guard: a prompt from the composer owns the session until it
+  // settles, so a Retry click meanwhile sends nothing.
+  it('refuses a retry while a prompt from the composer is in flight', async () => {
+    const gate = gated()
+    const { sendForm } = retrySetup({
+      sendForm: async () => {
+        await gate.promise
+        return { accepted: true }
+      },
+    })
+    const textbox = await composerBox()
+    typeText(textbox, 'One at a time')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    expect(sendForm).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      gate.release()
+      await gate.promise
+    })
+  })
+
+  // The same guard covers a picked command or action, which never sends a
+  // prompt of its own.
+  it('refuses a retry while a command run is in flight', async () => {
+    const gate = gated()
+    const { sendForm, send } = retrySetup({
+      storage: memoryStorage({
+        'crush.drafts': JSON.stringify({
+          s1: [{ kind: 'command', id: 'note', label: '/note' }, { kind: 'text', text: 'buy milk' }],
+        }),
+      }),
+      send: async () => {
+        await gate.promise
+      },
+    })
+    const textbox = await composerBox()
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    expect(sendForm).not.toHaveBeenCalled()
+    await act(async () => {
+      gate.release()
+      await gate.promise
+    })
+  })
+
+  it('keeps the error row and toasts the reason when its retry fails', async () => {
+    const { toasts, sendForm } = retrySetup({
+      sendForm: async () => {
+        throw new HttpError(503, 'agent_starting', 'Crush is still starting')
+      },
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(toasts.get()).toHaveLength(1))
+    expect(toasts.get()[0]).toMatchObject({ tone: 'error', text: 'Crush is still starting' })
+    expect(sendForm).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('alert')).toHaveTextContent('The prompt could not run.')
+    expect(screen.getByRole('button', { name: 'Retry the last prompt' })).toBeInTheDocument()
+  })
+
+  it('keeps the retry row and toasts the reason when the retry fails', async () => {
+    const { toasts, sendForm } = retrySetup({
+      messages: canceledTurn(),
+      error: false,
+      sendForm: async () => {
+        throw new HttpError(503, 'agent_starting', 'Crush is still starting')
+      },
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(toasts.get()).toHaveLength(1))
+    expect(toasts.get()[0]).toMatchObject({ tone: 'error', text: 'Crush is still starting' })
+    expect(sendForm).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Retry the last prompt' })).toBeInTheDocument()
+  })
+
+  it('leaves the person’s draft alone when it retries', async () => {
+    const { sendForm } = retrySetup()
+    const textbox = await composerBox()
+    typeText(textbox, 'my own words')
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    expect(textbox).toHaveTextContent('my own words')
+  })
+
+  it('forgets the last sent prompt when a command run starts', async () => {
+    const { send, sendForm } = retrySetup({ messages: [] })
+    const textbox = await composerBox()
+    typeText(textbox, 'Prompt A')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(textbox).toHaveTextContent(''))
+    // Until the run starts, the browser's text is the session's last
+    // prompt.
+    expect(screen.getByRole('button', { name: 'Retry the last prompt' })).toBeInTheDocument()
+    typeText(textbox, '/comp')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    // A command is a prompt the gateway runs too: the tab's text is no
+    // longer the last prompt, and no user message is left to retry.
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry the last prompt' })).toBeNull())
+  })
+
+  it('retries a newer prompt from the terminal over the last sent one', async () => {
+    const { store, sendForm } = retrySetup()
+    const textbox = await composerBox()
+    typeText(textbox, 'Sent from the browser')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(textbox).toHaveTextContent(''))
+    act(() => {
+      store.applyFrame(createdFrame(message('u2', 'Typed in the terminal', 'user')))
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
+    expect(sendForm.mock.calls[1][1].get('prompt')).toBe('Typed in the terminal')
+  })
+
+  it('does not retry an already-answered prompt after a turn-starting run', async () => {
+    const { store, send, sendForm } = retrySetup()
+    const textbox = await composerBox()
+    typeText(textbox, 'Prompt A')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(textbox).toHaveTextContent(''))
+    typeText(textbox, '/comp')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    // The run starts a turn and knows only where the log stood: it does
+    // not fall back to the last user prompt, which the first send already
+    // answered.
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry the last prompt' })).toBeNull())
+    // A prompt newer than the run's start is the one to offer.
+    act(() => {
+      store.applyFrame(createdFrame(message('u2', 'A newer terminal prompt', 'user')))
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
+    expect(sendForm.mock.calls[1][1].get('prompt')).toBe('A newer terminal prompt')
+  })
+
+  it('keeps the last sent prompt when a no-turn action starts', async () => {
+    const { send, sendForm } = retrySetup({
+      messages: [],
+      send: async (_method: string, path: string) =>
+        path.endsWith('/export') ? { path: '/repo/session.md' } : undefined,
+    })
+    const textbox = await composerBox()
+    typeText(textbox, 'Prompt A')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(textbox).toHaveTextContent(''))
+    typeText(textbox, '/exp')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    // /export does not start a turn: the prompt that failed is still the
+    // one to retry.
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
+    expect(sendForm.mock.calls[1][1].get('prompt')).toBe('Prompt A')
+  })
+
+  it('keeps the last sent prompt when a goal only reports its status', async () => {
+    const { send, sendForm } = retrySetup({ send: async () => ({ reply: 'No goal set' }) })
+    const textbox = await composerBox()
+    typeText(textbox, 'Prompt A')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(textbox).toHaveTextContent(''))
+    await runActionWithArgument(textbox, '/goa', 'status')
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    // /goal status only reports: it starts no turn, so the failed prompt
+    // is still the one to retry.
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
+    expect(sendForm.mock.calls[1][1].get('prompt')).toBe('Prompt A')
+  })
+
+  it('keeps the last sent prompt when a loop only cancels a task', async () => {
+    const { send, sendForm } = retrySetup({ send: async () => ({ reply: 'Loop cancelled' }) })
+    const textbox = await composerBox()
+    typeText(textbox, 'Prompt A')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(textbox).toHaveTextContent(''))
+    await runActionWithArgument(textbox, '/loo', 'cancel 12')
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    // /loop cancel stops a scheduled task: it starts no turn, so the
+    // failed prompt is still the one to retry.
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
+    expect(sendForm.mock.calls[1][1].get('prompt')).toBe('Prompt A')
+  })
+
+  it('hides the retry after a goal sets off a turn', async () => {
+    const { send } = retrySetup({ send: async () => ({ reply: 'Goal set' }) })
+    const textbox = await composerBox()
+    typeText(textbox, 'Prompt A')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(textbox).toHaveTextContent(''))
+    await runActionWithArgument(textbox, '/goa', 'ship it')
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    // The goal starts a turn: the tab's text is not the prompt it runs,
+    // and the failed prompt the log holds is already answered.
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry the last prompt' })).toBeNull())
+  })
+
+  it('keeps the last sent prompt when a turn-starting run fails at the gateway', async () => {
+    const { send, sendForm } = retrySetup({
+      send: async () => {
+        throw new HttpError(500, 'summarize_failed', 'the session could not be compacted')
+      },
+    })
+    const textbox = await composerBox()
+    typeText(textbox, 'Prompt A')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(textbox).toHaveTextContent(''))
+    typeText(textbox, '/comp')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    // The run never started: it never touched the last sent prompt, so the
+    // failed prompt is still the one to retry.
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
+    expect(sendForm.mock.calls[1][1].get('prompt')).toBe('Prompt A')
+  })
+
+  it('holds an accepted retry until the turn shows, so a second click sends once', async () => {
+    const { store, sendForm } = retrySetup({ messages: canceledTurn(), error: false })
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    const form = screen.getByRole('form', { name: 'Composer' })
+    await waitFor(() => expect(form).toHaveAttribute('aria-busy', 'true'))
+    // The 202 has landed while the status is still idle: the row stays
+    // clickable and the held session refuses the second POST.
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    expect(sendForm).toHaveBeenCalledTimes(1)
+    act(() => {
+      store.applyFrame({ seq: 11, type: 'session_status', payload: { session_id: 's1', status: 'running' } })
+    })
+    await waitFor(() => expect(form).toHaveAttribute('aria-busy', 'false'))
+  })
+
+  it('lets a held retry go when a session error lands after the 202', async () => {
+    const { store, sendForm } = retrySetup({ messages: canceledTurn(), error: false })
+    const textbox = await composerBox()
+    typeText(textbox, 'a draft to send later')
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    const form = screen.getByRole('form', { name: 'Composer' })
+    await waitFor(() => expect(form).toHaveAttribute('aria-busy', 'true'))
+    act(() => {
+      store.applyFrame({
+        seq: 11,
+        type: 'web_error',
+        payload: { session_id: 's1', code: 'agent_starting', error: 'Crush is still starting' },
+      })
+    })
+    // The turn never showed, but the failure did: the session is free
+    // again, and the new row's Retry is not blocked by the hold.
+    await waitFor(() => expect(form).toHaveAttribute('aria-busy', 'false'))
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
+  })
+
+  it('lets a held retry go after the fallback timeout', () => {
+    vi.useFakeTimers()
+    try {
+      const pending = createPending()
+      const store = createAppStore(memoryStorage())
+      pending.hold('s1')
+      holdRetryUntilSettled('s1', '', store, pending)
+      expect(pending.busy('s1')).toBe(true)
+      vi.advanceTimersByTime(retryHoldMs)
+      expect(pending.busy('s1')).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('hides the canceled turn retry behind a summarize failure until it is dismissed', async () => {
+    const { store } = retrySetup({ messages: canceledTurn(), error: false })
+    act(() => {
+      store.applyFrame({
+        seq: 11,
+        type: 'web_error',
+        payload: { session_id: 's1', code: 'summarize_failed', error: 'The session could not be compacted.' },
+      })
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent('The session could not be compacted.')
+    // The error row stands in front of the canceled turn's row; a
+    // compaction failure is not a prompt to retry.
+    expect(screen.queryByRole('button', { name: 'Retry the last prompt' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.getByRole('button', { name: 'Retry the last prompt' })).toBeInTheDocument()
+  })
+
+  // The row's button is about to unmount, so the focus goes to the editor
+  // first instead of falling to the body.
+  it('gives the editor the focus when the error row is dismissed', async () => {
+    const { store } = retrySetup()
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(store.get().error).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus()
   })
 })

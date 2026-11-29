@@ -1,14 +1,21 @@
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual'
+import { clsx } from 'clsx'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import type { SessionStatus } from '../api/wire'
+import type { SessionStatus, WebError } from '../api/wire'
 import MessageView, { drawsNothing } from '../chat/MessageView'
+import { finishOf, messageParts } from '../chat/parts'
 import { isTurnActive } from '../chat/toolStatus'
 import { turnFooters } from '../chat/turns'
 import { useResults } from '../chat/useResults'
 import UsageSummary, { type Usage } from '../chat/UsageSummary'
 import type { WireMessage } from '../store/app'
+import EndOfTurn, { retryReason } from './EndOfTurn'
+import type { FollowHold } from './followHold'
+import ReplyStatus from './ReplyStatus'
 import { anchoredScrollTop, isAtEnd, prependedCount } from './scroll'
+import TurnRail from './TurnRail'
+import { turnMarks, type TurnMark } from './turns'
 import styles from './Conversation.module.css'
 
 export interface ConversationProps {
@@ -22,6 +29,12 @@ export interface ConversationProps {
   status?: SessionStatus
   // usage is the session's context and cost, for the header.
   usage?: Usage | null
+  // followHold carries the reader's expansions; without one the log
+  // follows every mutation while pinned, as before.
+  followHold?: FollowHold
+  // endOfTurn is the session's error and the retry the container offers;
+  // without it the log draws neither row.
+  endOfTurn?: { error: WebError | null; onRetry: (() => void) | null; onDismissError(): void }
   onLoadOlder(): void
 }
 
@@ -114,6 +127,8 @@ function Log({
   error = null,
   status,
   usage = null,
+  followHold,
+  endOfTurn,
   onLoadOlder,
 }: ConversationProps) {
   const log = useRef<HTMLDivElement>(null)
@@ -146,6 +161,12 @@ function Log({
   // Only the turn after the last user message can still be running.
   const lastUser = drawn.findLastIndex((entry) => entry.role === 'user')
   const live = isTurnActive(status)
+  // The last turn's finish, by the last assistant row the log draws: a
+  // canceled or failed finish draws its notice, so its row carries it.
+  const lastFinish = useMemo(() => {
+    const last = drawn.findLast((entry) => entry.role === 'assistant')
+    return last === undefined ? null : finishOf(messageParts(last))
+  }, [drawn])
 
   const rangeExtractor = useCallback(
     (range: Range) => {
@@ -200,18 +221,130 @@ function Log({
     }
   })
 
+  // A reader expansion unpins the log before its content grows, so the
+  // observer and the layout effect leave the view where the reader is.
+  // A short log, or a growth that still fits the view, is at its end all
+  // the same: a settled frame re-pins it, so the button does not strand
+  // the reader away from the live edge. The click-time height is only the
+  // starting point and counts as no vote: two frames after the click must
+  // agree before the end is trusted, because a row can mount a frame
+  // before its body lays out. A half-grown frame reads as the end of a log
+  // about to grow past it, and re-pinning there would follow the very row
+  // the reader opened.
+  useEffect(() => {
+    if (followHold === undefined) {
+      return
+    }
+    let frame: number | undefined
+    const unsubscribe = followHold.subscribe(() => {
+      pinned.current = false
+      setAway(true)
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame)
+      }
+      let height = log.current?.scrollHeight
+      let still = 0
+      const check = () => {
+        frame = undefined
+        const element = log.current
+        if (element === null || !isAtEnd(element)) {
+          return
+        }
+        const next = element.scrollHeight
+        if (next === height) {
+          still += 1
+        } else {
+          height = next
+          still = 0
+        }
+        if (still < 2) {
+          frame = requestAnimationFrame(check)
+          return
+        }
+        pinned.current = true
+        setAway(false)
+        element.scrollTop = element.scrollHeight
+      }
+      frame = requestAnimationFrame(check)
+    })
+    return () => {
+      unsubscribe()
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame)
+      }
+    }
+  }, [followHold])
+
+  const marks = useMemo(() => turnMarks(drawn), [drawn])
+  // The rail needs a gutter of its own, so the rows make room for it
+  // whenever it draws.
+  const railed = marks.length >= 2
+  const [activeTurn, setActiveTurn] = useState<number | null>(null)
+  // jumped is the turn the reader picked on the rail. A jump the browser
+  // caps at the end cannot move the view, so the picked mark stays current
+  // until the reader scrolls somewhere else.
+  const jumped = useRef<number | null>(null)
+  const jumpTop = useRef<number | null>(null)
+  // activeFor answers the turn whose row starts at or above the top of the
+  // view. Row 0 is the history edge, so a mark's row is one further down.
+  const activeFor = useCallback(
+    (scrollTop: number) => {
+      if (jumped.current !== null) {
+        return jumped.current
+      }
+      let current: number | null = null
+      for (const mark of marks) {
+        const start = virtualizer.measurementsCache[mark.row + 1]?.start
+        if (start === undefined || start > scrollTop + 1) {
+          break
+        }
+        current = mark.turn
+      }
+      return current
+    },
+    [marks, virtualizer],
+  )
+
+  const jumpToTurn = useCallback(
+    (mark: TurnMark) => {
+      const element = log.current
+      const start = virtualizer.measurementsCache[mark.row + 1]?.start
+      if (element === null || start === undefined) {
+        return
+      }
+      jumped.current = mark.turn
+      element.scrollTop = start
+      // The browser may cap the jump at the end; comparing against what it
+      // actually applied tells the jump's own scroll from the reader's.
+      jumpTop.current = element.scrollTop
+      // A jump that cannot leave the end leaves the view pinned there, so
+      // no Back to bottom appears for a move that did not happen.
+      const atEnd = isAtEnd(element)
+      pinned.current = atEnd
+      setAway(!atEnd)
+      setActiveTurn(mark.turn)
+    },
+    [virtualizer],
+  )
+
   const trackScroll = useCallback(() => {
     const element = log.current
     if (element === null) {
       return
     }
     const atEnd = isAtEnd(element)
+    // A scroll that leaves the jumped position is the reader's; the jump's
+    // own scroll event lands on the top it set and keeps its mark.
+    if (jumped.current !== null && element.scrollTop !== jumpTop.current) {
+      jumped.current = null
+    }
     pinned.current = atEnd
     setAway(!atEnd)
+    setActiveTurn(activeFor(element.scrollTop))
     if (shape.current !== null) {
       shape.current.scrollTop = element.scrollTop
     }
-  }, [])
+  }, [activeFor])
 
   // A streamed delta lands in a row's own memoised view, which does not
   // re-render this component: the layout effect above cannot see the row
@@ -240,6 +373,8 @@ function Log({
     // The button goes away once the view is back at the end; take the
     // focus first, so it lands on the log instead of the body.
     element.focus({ preventScroll: true })
+    jumped.current = null
+    jumpTop.current = null
     pinned.current = true
     setAway(false)
     element.scrollTop = element.scrollHeight
@@ -252,6 +387,7 @@ function Log({
         {usage !== null ? <UsageSummary usage={usage} /> : null}
       </header>
       <div className={styles.body}>
+        <TurnRail marks={marks} active={activeTurn} onJump={jumpToTurn} />
         <div
           ref={log}
           className={styles.log}
@@ -277,7 +413,7 @@ function Log({
                   ref={virtualizer.measureElement}
                   data-index={item.index}
                   data-key={item.key}
-                  className={styles.row}
+                  className={clsx(styles.row, railed && styles.rowPadded)}
                   style={{ transform: `translateY(${item.start}px)` }}
                 >
                   {message === undefined ? (
@@ -299,6 +435,17 @@ function Log({
               )
             })}
           </div>
+          {endOfTurn !== undefined ? (
+            <EndOfTurn
+              error={endOfTurn.error}
+              // A queued session has a turn waiting, so it is not idle: its
+              // retry would race the turn about to start. The same gate
+              // hides the error row's Retry while a turn is in flight.
+              retryReason={retryReason(lastFinish, live || status === 'queued')}
+              onRetry={live || status === 'queued' ? null : endOfTurn.onRetry}
+              onDismiss={endOfTurn.onDismissError}
+            />
+          ) : null}
         </div>
         {away ? (
           <button type="button" className={styles.toEnd} onClick={jumpToEnd}>
@@ -306,6 +453,7 @@ function Log({
           </button>
         ) : null}
       </div>
+      <ReplyStatus status={status} finish={lastFinish} />
     </section>
   )
 }

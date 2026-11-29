@@ -13,6 +13,20 @@ its header comment and lists what changed:
 - `web/src/chat/markdown/highlighter.ts`, in part
   (`packages/client/ui-primitives/src/markdown/highlight.ts`).
 - `web/src/theme/shiki.css` (`packages/client/ui-theme/src/styles/shiki.css`).
+- `web/src/conversation/TurnRail.module.css`
+  (`packages/client/ui-chat/src/client/chat/TurnNavigator.module.css`).
+- `web/src/composer/editor/ContentEditable.tsx`
+  (`packages/client/ui-conversation/src/client/input/editor/ComposerContentEditable.tsx`).
+- `web/src/composer/editor/keymap.ts`, the composition guard
+  (`packages/client/ui-conversation/src/client/input/editor/keymap.ts`).
+- `web/src/composer/editor/Editor.module.css`, the chip treatment
+  (`packages/client/ui-conversation/src/client/input/editor/composer-editor.module.css`).
+- `web/src/composer/triggers/detect.ts`
+  (`packages/client/ui-input-trigger/src/core/detect.ts`).
+- `web/src/composer/triggers/menu.ts`
+  (`packages/client/ui-input-trigger/src/core/menu.ts`).
+- `web/src/composer/triggers/TriggerMenu.module.css`
+  (`packages/client/ui-input-trigger/src/client/MenuView.module.css`).
 
 MIT License
 

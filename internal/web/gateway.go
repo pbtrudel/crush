@@ -239,6 +239,10 @@ type Gateway struct {
 	// refresh announces a value only when it really changed.
 	statusMu sync.Mutex
 	statuses map[string]string
+	// queueMu guards queues, the last queue published per session, so a
+	// refresh announces a queue only when it really changed.
+	queueMu sync.Mutex
+	queues  map[string][]string
 	// settleMu guards settles, the one re-check timer pending per session,
 	// and settleSeq, which tells a live timer from one a newer run end
 	// replaced. settleClosed refuses a timer armed during shutdown, so no
@@ -331,6 +335,7 @@ func Start(ctx context.Context, opts Options) (*Gateway, error) {
 		inputMode:            normalizeInputMode(opts.InputMode),
 		planReady:            opts.PlanReady,
 		statuses:             make(map[string]string),
+		queues:               make(map[string][]string),
 		settles:              make(map[string]*statusSettle),
 	}
 	g.srv = &http.Server{
@@ -648,7 +653,8 @@ func (g *Gateway) pump(events <-chan any, last string) {
 			if g.pending.observe(ev) {
 				g.publishSecurePrompts()
 			}
-			if sessionID := statusSessionID(ev); sessionID != "" {
+			sessionID := statusSessionID(ev)
+			if sessionID != "" {
 				status := g.refreshSessionStatus(sessionID)
 				// The agent clears its busy flag after it publishes
 				// run_complete, so a run end can still read running.
@@ -664,6 +670,14 @@ func (g *Gateway) pump(events <-chan any, last string) {
 				} else {
 					g.hub.publish(typ, raw)
 				}
+			}
+			if sessionID != "" {
+				// The same events start a queued prompt or end the run
+				// that drains the queue. The refresh follows the event's
+				// own frame, which keeps the first live frame after a
+				// snapshot predictable; either order is a one-frame
+				// transient.
+				g.refreshSessionQueue(sessionID)
 			}
 		case <-ticker.C:
 			if cur := g.ws.CurrentSessionID(); cur != last {
