@@ -27,9 +27,11 @@ export interface PickDeps {
   // runPending says a run from this pick's session is still in flight. A
   // second run pick waits for it instead of starting another.
   runPending(): boolean
-  // runStarted and runSettled bracket the run a pick starts, so the
-  // composer can refuse a prompt and close the menu while it is in flight.
+  // runStarted, runSucceeded and runSettled bracket the run a pick starts,
+  // so the composer can refuse a prompt and close the menu while it is in
+  // flight, and count a turn only once its request went through.
   runStarted(): void
+  runSucceeded(sessionId: string): void
   runSettled(): void
   // runAction runs a Crush action that takes no text, on the pick. True
   // says it went through; the trigger is removed only then, so a refused
@@ -72,6 +74,8 @@ function runOrAsk(
     try {
       const sessionId = await deps.ensureSession()
       await run(sessionId, values)
+      // The request went through: only now does the run count as started.
+      deps.runSucceeded(sessionId)
       // The trigger leaves the draft only once the run went through, so a
       // refused run leaves the person's draft as they wrote it. settle
       // chooses the session the pick came from, not the one on screen.

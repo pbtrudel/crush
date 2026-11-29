@@ -163,6 +163,22 @@ async function composerBox(): Promise<HTMLElement> {
   return textbox
 }
 
+// runActionWithArgument picks the / menu action matching query, types its
+// argument after the chip and dispatches it.
+async function runActionWithArgument(
+  textbox: HTMLElement,
+  query: string,
+  argument: string,
+): Promise<void> {
+  typeText(textbox, query)
+  const list = await screen.findByRole('listbox', { name: 'Commands' })
+  await within(list).findAllByRole('option')
+  pressKey(textbox, 'Enter')
+  await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Commands' })).toBeNull())
+  typeText(textbox, argument)
+  pressKey(textbox, 'Enter')
+}
+
 // canceledTurn is a user prompt then the assistant turn it started, which
 // the person stopped.
 function canceledTurn(): WireMessage[] {
@@ -689,12 +705,7 @@ describe('ConversationContainer', () => {
   })
 
   it('forgets the last sent prompt when a command run starts', async () => {
-    const { send, sendForm } = retrySetup({
-      messages: [],
-      send: async () => {
-        throw new HttpError(500, 'summarize_failed', 'the session could not be compacted')
-      },
-    })
+    const { send, sendForm } = retrySetup({ messages: [] })
     const textbox = await composerBox()
     typeText(textbox, 'Prompt A')
     pressKey(textbox, 'Enter')
@@ -729,11 +740,7 @@ describe('ConversationContainer', () => {
   })
 
   it('does not retry an already-answered prompt after a turn-starting run', async () => {
-    const { store, send, sendForm } = retrySetup({
-      send: async () => {
-        throw new HttpError(500, 'summarize_failed', 'the session could not be compacted')
-      },
-    })
+    const { store, send, sendForm } = retrySetup()
     const textbox = await composerBox()
     typeText(textbox, 'Prompt A')
     pressKey(textbox, 'Enter')
@@ -775,6 +782,74 @@ describe('ConversationContainer', () => {
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
     // /export does not start a turn: the prompt that failed is still the
     // one to retry.
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
+    expect(sendForm.mock.calls[1][1].get('prompt')).toBe('Prompt A')
+  })
+
+  it('keeps the last sent prompt when a goal only reports its status', async () => {
+    const { send, sendForm } = retrySetup({ send: async () => ({ reply: 'No goal set' }) })
+    const textbox = await composerBox()
+    typeText(textbox, 'Prompt A')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(textbox).toHaveTextContent(''))
+    await runActionWithArgument(textbox, '/goa', 'status')
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    // /goal status only reports: it starts no turn, so the failed prompt
+    // is still the one to retry.
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
+    expect(sendForm.mock.calls[1][1].get('prompt')).toBe('Prompt A')
+  })
+
+  it('keeps the last sent prompt when a loop only cancels a task', async () => {
+    const { send, sendForm } = retrySetup({ send: async () => ({ reply: 'Loop cancelled' }) })
+    const textbox = await composerBox()
+    typeText(textbox, 'Prompt A')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(textbox).toHaveTextContent(''))
+    await runActionWithArgument(textbox, '/loo', 'cancel 12')
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    // /loop cancel stops a scheduled task: it starts no turn, so the
+    // failed prompt is still the one to retry.
+    await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
+    expect(sendForm.mock.calls[1][1].get('prompt')).toBe('Prompt A')
+  })
+
+  it('hides the retry after a goal sets off a turn', async () => {
+    const { send } = retrySetup({ send: async () => ({ reply: 'Goal set' }) })
+    const textbox = await composerBox()
+    typeText(textbox, 'Prompt A')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(textbox).toHaveTextContent(''))
+    await runActionWithArgument(textbox, '/goa', 'ship it')
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    // The goal starts a turn: the tab's text is not the prompt it runs,
+    // and the failed prompt the log holds is already answered.
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry the last prompt' })).toBeNull())
+  })
+
+  it('keeps the last sent prompt when a turn-starting run fails at the gateway', async () => {
+    const { send, sendForm } = retrySetup({
+      send: async () => {
+        throw new HttpError(500, 'summarize_failed', 'the session could not be compacted')
+      },
+    })
+    const textbox = await composerBox()
+    typeText(textbox, 'Prompt A')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(textbox).toHaveTextContent(''))
+    typeText(textbox, '/comp')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(textbox, 'Enter')
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    // The run never started: it never touched the last sent prompt, so the
+    // failed prompt is still the one to retry.
     await userEvent.click(screen.getByRole('button', { name: 'Retry the last prompt' }))
     await waitFor(() => expect(sendForm).toHaveBeenCalledTimes(2))
     expect(sendForm.mock.calls[1][1].get('prompt')).toBe('Prompt A')

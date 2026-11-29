@@ -6,7 +6,7 @@ import { errorText, useToasts } from '../app/toasts'
 import { isTurnActive } from '../chat/toolStatus'
 import { visibleMessages, type AppState, type AppStore } from '../store/app'
 import { useStore, type Store } from '../store/store'
-import { ActionRefusal, actionSpecs, actionSource, refusal, runAction, type ActionResult } from './actions'
+import { ActionRefusal, actionSpecs, actionSource, refusal, runAction, startsTurn, type ActionResult } from './actions'
 import ArgsForm from './ArgsForm'
 import { createComposerApi, type PermissionMode } from './api'
 import Composer, { type Submission } from './Composer'
@@ -166,6 +166,13 @@ export default function ComposerContainer({
       openedByMe.current = null
     }
   }, [sessionId])
+
+  // runStarts is where the log stood when a picked command or MCP prompt
+  // started, per session. The run counts against the tab's last sent
+  // prompt only once its request went through; a refused run leaves it
+  // alone. A map, not one entry: a second run in another session (the
+  // view moved) must not lose the first run's position.
+  const runStarts = useRef(new Map<string, string | null>())
 
   // A session the person opened ends the reuse: the next new-session send
   // starts a session of its own.
@@ -366,14 +373,14 @@ export default function ComposerContainer({
         toasts.push('info', 'Actions do not take attachments.')
         return false
       }
+      // A run that starts a turn counts against the tab's last sent
+      // prompt, but only once its request went through. The log position
+      // is taken before the request: the run's own user prompt lands after
+      // it, and is newer than this point.
+      const turns = target !== null && startsTurn(spec.id, text)
+      const after = turns ? lastUserId(store, target) : null
       if (!markRun(target, true)) {
         return false
-      }
-      // A turn-starting run knows only where the log stood: the tab's last
-      // sent text is not its prompt. /export, /note and /ask leave the
-      // conversation as it was, so they leave the last sent text too.
-      if (spec.startsTurn && target !== null) {
-        onRun?.(target, lastUserId(store, target))
       }
       // forSession is the session the request went to, named in a toast
       // when the view moves before its answer lands.
@@ -382,6 +389,11 @@ export default function ComposerContainer({
         const opened = await ensureOpenSession()
         forSession = opened
         const result = await runAction(api, opened, spec.id, text)
+        // The request went through, so a turn-starting run has started
+        // one: the log may only retry a prompt newer than where it stood.
+        if (turns && target !== null) {
+          onRun?.(target, after)
+        }
         // The result belongs to the view it came from: a card that lands
         // after a switch is dropped, a toast names its session. A first
         // action opens the session it created only now, and its card is
@@ -537,13 +549,29 @@ export default function ComposerContainer({
           if (!markRun(target, true)) {
             return
           }
-          // A custom command or MCP prompt starts a turn: the log's retry
-          // may only offer a user message newer than this point.
+          // A custom command or MCP prompt starts a turn. The log position
+          // is taken before its request: the run's own user prompt lands
+          // after it, and is newer than this point.
           if (target !== null) {
-            onRun?.(target, lastUserId(store, target))
+            runStarts.current.set(target, lastUserId(store, target))
           }
         },
-        runSettled: () => markRun(target, false),
+        // Only a run whose request went through starts a turn: a refused
+        // one leaves the last sent prompt alone.
+        runSucceeded: (session) => {
+          if (!runStarts.current.has(session)) {
+            return
+          }
+          const after = runStarts.current.get(session) ?? null
+          runStarts.current.delete(session)
+          onRun?.(session, after)
+        },
+        runSettled: () => {
+          if (target !== null) {
+            runStarts.current.delete(target)
+          }
+          markRun(target, false)
+        },
         runAction: (id, text) => dispatch(id, text),
         settle,
       })

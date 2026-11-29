@@ -47,6 +47,13 @@ export function replyAnnouncement(
   return replySentence(finish)
 }
 
+// endedFinish answers the finish a turn end can speak. A tool_use finish
+// hands the turn to a tool: the reply has not ended, so it is treated like
+// a finish that has not arrived and settles for the one that has.
+function endedFinish(finish: FinishPart | null): FinishPart | null {
+  return finish !== null && finish.reason === 'tool_use' ? null : finish
+}
+
 export interface ReplyStatusProps {
   status: SessionStatus | undefined
   finish: FinishPart | null
@@ -57,9 +64,10 @@ export interface ReplyStatusProps {
 // run sees an unchanged status and says nothing. A turn that ends with its
 // finish speaks at once; one that ends before the finish lands settles for
 // replySettleMs, and the finish that arrives inside that window is the word
-// it speaks. Once spoken, a later finish change while the session stays
-// idle is not a new end and is never spoken again. The settle timer lives
-// in one effect, so a new turn, a session switch or an unmount clears it.
+// it speaks. A tool_use finish is not an end and settles the same way. Once
+// spoken, a later finish change while the session stays idle is not a new
+// end and is never spoken again. The settle timer lives in one effect, so a
+// new turn, a session switch or an unmount clears it.
 export default function ReplyStatus({ status, finish }: ReplyStatusProps) {
   const [text, setText] = useState('')
   // settling is a turn end whose finish has not arrived yet: the sentence
@@ -70,7 +78,8 @@ export default function ReplyStatus({ status, finish }: ReplyStatusProps) {
     if (status === undefined) {
       return
     }
-    const said = replyAnnouncement(previous.current, status, finish)
+    const ended = endedFinish(finish)
+    const said = replyAnnouncement(previous.current, status, ended)
     previous.current = status
     if (said === '') {
       setSettling(false)
@@ -78,7 +87,7 @@ export default function ReplyStatus({ status, finish }: ReplyStatusProps) {
       return
     }
     if (said !== null) {
-      if (finish === null) {
+      if (ended === null) {
         setSettling(true)
       } else {
         setSettling(false)
@@ -88,9 +97,9 @@ export default function ReplyStatus({ status, finish }: ReplyStatusProps) {
     }
     // The finish of the turn that just ended landed while the session was
     // already idle: it is the word this turn end speaks.
-    if (settling && !isTurnActive(status) && finish !== null) {
+    if (settling && !isTurnActive(status) && ended !== null) {
       setSettling(false)
-      setText(replySentence(finish))
+      setText(replySentence(ended))
     }
   }, [status, finish, settling])
   useEffect(() => {

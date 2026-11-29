@@ -14,21 +14,36 @@ export interface ActionSpec {
   // of one is refused. Goals and loops create a session on demand, and a
   // note is added to the session a first attempt makes.
   needsSession: boolean
-  // StartsTurn marks a run the agent delivers as a turn. A custom command,
-  // an MCP prompt and /compact, /goal and /loop all do, so a tab that runs
-  // one no longer holds the session's last prompt. /export, /note and
-  // /ask leave the conversation as it was.
-  startsTurn: boolean
 }
 
 export const actionSpecs: readonly ActionSpec[] = [
-  { id: 'compact', label: '/compact', detail: 'Summarize the session to free its context', takesText: false, needsSession: true, startsTurn: true },
-  { id: 'export', label: '/export', detail: 'Write the session to a Markdown file', takesText: false, needsSession: true, startsTurn: false },
-  { id: 'goal', label: '/goal', detail: 'Set a goal for the session; status or clear', takesText: true, needsSession: false, startsTurn: true },
-  { id: 'loop', label: '/loop', detail: 'Repeat a prompt on a schedule; status or clear', takesText: true, needsSession: false, startsTurn: true },
-  { id: 'note', label: '/note', detail: 'Add a note to the session', takesText: true, needsSession: false, startsTurn: false },
-  { id: 'ask', label: '/ask', detail: 'Ask a side question; nothing joins the conversation', takesText: true, needsSession: true, startsTurn: false },
+  { id: 'compact', label: '/compact', detail: 'Summarize the session to free its context', takesText: false, needsSession: true },
+  { id: 'export', label: '/export', detail: 'Write the session to a Markdown file', takesText: false, needsSession: true },
+  { id: 'goal', label: '/goal', detail: 'Set a goal for the session; status or clear', takesText: true, needsSession: false },
+  { id: 'loop', label: '/loop', detail: 'Repeat a prompt on a schedule; status or clear', takesText: true, needsSession: false },
+  { id: 'note', label: '/note', detail: 'Add a note to the session', takesText: true, needsSession: false },
+  { id: 'ask', label: '/ask', detail: 'Ask a side question; nothing joins the conversation', takesText: true, needsSession: true },
 ]
+
+// startsTurn reports whether a run of the action with this argument starts
+// a turn the agent delivers. It follows the TUI's /goal and /loop
+// subcommands (internal/ui/model/automation.go): a goal or loop that only
+// reports, clears or cancels works without the agent, while any other
+// argument, a bare /goal or /loop, and /compact start a turn. /export,
+// /note and /ask never do.
+export function startsTurn(id: ActionId, text: string): boolean {
+  const argument = text.trim()
+  switch (id) {
+    case 'goal':
+      return argument !== 'status' && argument !== 'clear'
+    case 'loop':
+      return argument !== 'status' && argument !== 'clear' && !argument.startsWith('cancel ')
+    case 'compact':
+      return true
+    default:
+      return false
+  }
+}
 
 // actionSource is the Crush group of the / menu. It is the one source that
 // needs nothing from the gateway: the six actions are the tab's own. With

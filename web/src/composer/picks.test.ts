@@ -8,6 +8,7 @@ import type { PickEditor } from './triggers/types'
 function deps(api: Partial<ComposerApi>, askArgs = vi.fn(), pending = () => false) {
   const opened = vi.fn()
   const runStarted = vi.fn()
+  const runSucceeded = vi.fn()
   const runSettled = vi.fn()
   const toasts = createToasts()
   const runAction = vi.fn(async () => true)
@@ -22,11 +23,12 @@ function deps(api: Partial<ComposerApi>, askArgs = vi.fn(), pending = () => fals
     opened,
     runPending: pending,
     runStarted,
+    runSucceeded,
     runSettled,
     runAction,
     settle,
   }
-  return { ...pick, toasts, opened, runStarted, runSettled, runAction, settle }
+  return { ...pick, toasts, opened, runStarted, runSucceeded, runSettled, runAction, settle }
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -105,7 +107,7 @@ describe('handlePick', () => {
     expect(into.replace).toHaveBeenCalledWith({ kind: 'skill', name: 'go-tests' })
   })
 
-  it('brackets a run with runStarted and runSettled', async () => {
+  it('brackets a run with runStarted and runSettled and reports its success between', async () => {
     const order: string[] = []
     const d = deps({
       runCommand: async () => {
@@ -113,10 +115,19 @@ describe('handlePick', () => {
       },
     })
     d.runStarted.mockImplementation(() => order.push('started'))
+    d.runSucceeded.mockImplementation(() => order.push('succeeded'))
     d.runSettled.mockImplementation(() => order.push('settled'))
     handlePick({ kind: 'command', command: hello }, editor(), d)
     await flush()
-    expect(order).toEqual(['started', 'run', 'settled'])
+    expect(order).toEqual(['started', 'run', 'succeeded', 'settled'])
+  })
+
+  it('reports no success when the run is refused', async () => {
+    const d = deps({ runCommand: vi.fn(async () => Promise.reject(new Error('x'))) })
+    handlePick({ kind: 'command', command: hello }, editor(), d)
+    await flush()
+    expect(d.runStarted).toHaveBeenCalledWith()
+    expect(d.runSucceeded).not.toHaveBeenCalled()
   })
 
   it('gives the argument form back with the values a refused run came back with', async () => {

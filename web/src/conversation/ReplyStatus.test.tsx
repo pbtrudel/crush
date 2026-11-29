@@ -74,6 +74,22 @@ describe('ReplyStatus', () => {
     expect(status).toHaveTextContent(/^Reply canceled\.$/)
   })
 
+  it('settles past a tool_use finish for the word the turn really ended with', () => {
+    vi.useFakeTimers()
+    const { rerender } = render(<ReplyStatus status="running" finish={null} />)
+    const status = screen.getByRole('status', { name: 'Reply status' })
+    // A tool_use finish hands the turn to a tool, so it is not the end.
+    rerender(<ReplyStatus status="idle" finish={finish('tool_use')} />)
+    expect(status).toHaveTextContent('')
+    rerender(<ReplyStatus status="idle" finish={finish('canceled')} />)
+    expect(status).toHaveTextContent('Reply canceled.')
+    // The settle timer was cleared: the sentence is not said again.
+    act(() => {
+      vi.advanceTimersByTime(replySettleMs)
+    })
+    expect(status).toHaveTextContent(/^Reply canceled\.$/)
+  })
+
   it('settles on the plain word when no finish lands', () => {
     vi.useFakeTimers()
     const { rerender } = render(<ReplyStatus status="running" finish={null} />)
