@@ -91,6 +91,43 @@ describe('createFileTree', () => {
     expect(tree.get().levels['internal/ghost']).toBeUndefined()
   })
 
+  // Two folders created after the root was read: the child's read answers
+  // before the root's fresh listing, and the reveal must still open both
+  // and read the target. Read in parallel, the child's answer is dropped as
+  // a missing child before the root names it.
+  it('reveals two new folders when the child answers before the root', async () => {
+    let releaseRoot: (value: DirListing) => void = () => undefined
+    let rootReads = 0
+    const answers: Record<string, string[]> = { '': [], fresh: ['inner'], 'fresh/inner': ['a.go'] }
+    const listDirectory = vi.fn((path: string) => {
+      if (path === '') {
+        rootReads += 1
+        if (rootReads === 2) {
+          return new Promise<DirListing>((resolve) => {
+            releaseRoot = resolve
+          })
+        }
+      }
+      const names = answers[path]
+      return names === undefined
+        ? Promise.reject(new HttpError(404, 'not_found', 'server text'))
+        : Promise.resolve(listing(path, names))
+    })
+    const tree = createFileTree({ listDirectory })
+    await tree.load('')
+    answers[''] = ['fresh']
+    const revealing = tree.reveal('fresh/inner')
+    // The child's answer lands while the root's fresh listing is still on
+    // its way.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    releaseRoot(listing('', ['fresh']))
+    await revealing
+    expect(tree.get().expanded).toEqual(['fresh', 'fresh/inner'])
+    const root = tree.get().levels['']
+    expect(root?.state === 'ready' ? root.entries.map((entry) => entry.name) : []).toEqual(['fresh'])
+    expect(tree.get().levels['fresh/inner']?.state).toBe('ready')
+  })
+
   // A directory in the search results is shown where it lives: every
   // folder on its way opens, and is read if nobody read it yet.
   it('reveals a directory: every folder on its way opens and is read', async () => {

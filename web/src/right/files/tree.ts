@@ -295,10 +295,14 @@ export function createFileTree(api: Pick<RightApi, 'listDirectory'>): FileTreeSt
       // The folders above the target are read again, not only the levels
       // nobody read yet: a folder created after its parent was read is in
       // no stored listing, and the parent's fresh listing must name it
-      // before the tree can draw it. A folder that is gone is forgotten by
-      // that listing, so the answer says whether there is still something
-      // to reveal.
-      await Promise.all(['', ...chain.slice(0, -1)].map(readAfter))
+      // before the tree can draw it. They are read in order from the root
+      // down: read in parallel, a new child's answer could land before its
+      // parent's fresh listing named it, and be dropped as a missing child.
+      // A folder that is gone is forgotten by that listing, so the answer
+      // says whether there is still something to reveal.
+      for (const dir of ['', ...chain.slice(0, -1)]) {
+        await readAfter(dir)
+      }
       if (!store.get().expanded.includes(path)) {
         return
       }

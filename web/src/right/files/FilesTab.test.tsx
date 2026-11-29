@@ -355,6 +355,62 @@ describe('FilesTab', () => {
     expect(document.activeElement, 'the spent request never moves the focus back').toBe(field)
   })
 
+  // The reveal of a folder through two folders created since the last read
+  // lands the focus on it, even when the child's read answers before the
+  // root's fresh listing.
+  it('focuses a folder revealed through two new folders', async () => {
+    let releaseRoot: (value: DirListing) => void = () => undefined
+    let rootReads = 0
+    const files: Record<string, DirListing> = {
+      '': { path: '', entries: [], truncated: false },
+      fresh: { path: 'fresh', entries: [{ name: 'inner', type: 'directory', size: 0, ignored: false }], truncated: false },
+      'fresh/inner': { path: 'fresh/inner', entries: [], truncated: false },
+    }
+    const listDirectory = vi.fn((path: string) => {
+      if (path === '') {
+        rootReads += 1
+        if (rootReads === 2) {
+          return new Promise<DirListing>((resolve) => {
+            releaseRoot = resolve
+          })
+        }
+      }
+      const answer = files[path]
+      return answer === undefined
+        ? Promise.reject(new HttpError(404, 'not_found', 'server text'))
+        : Promise.resolve(answer)
+    })
+    const searchFiles = vi.fn(async (query: string) => ({
+      query,
+      matches: [{ path: 'fresh/inner', type: 'directory' as const }],
+      truncated: false,
+    }))
+    const services = rightServices(fakeRightApi({ listDirectory, searchFiles }))
+    render(
+      <FilesTab
+        tab={{ id: 't1', kind: 'files', target: '' }}
+        sessionId="s1"
+        services={services}
+        open={vi.fn()}
+        retarget={vi.fn()}
+      />,
+    )
+    const field = searchField()
+    await userEvent.type(field, 'fres')
+    await userEvent.click(await screen.findByRole('treeitem', { name: /^inner/ }))
+    // Both folders appeared after the root was read, and the root's fresh
+    // listing is the slow answer.
+    files[''] = {
+      path: '',
+      entries: [{ name: 'fresh', type: 'directory', size: 0, ignored: false }],
+      truncated: false,
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    releaseRoot(files[''])
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: /^inner/ })))
+    expect(screen.getByRole('treeitem', { name: /^fresh/ })).toHaveAttribute('aria-expanded', 'true')
+  })
+
   // Ruling R20, probe A: an answer that lands after the person left the tab
   // keeps its hands off the keyboard.
   it('leaves the focus outside the tab alone when the answer lands', async () => {

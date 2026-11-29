@@ -14,21 +14,30 @@ vi.mock('./RightPanel', () => {
   throw new Error('the chunk is gone')
 })
 
-// The mock's rejection is this case's point, and React rethrows it through
-// an event jsdom reports as a window error, which the runner would print as
-// an uncaught exception. Taking those errors here keeps the run clean; the
-// case below still holds the failure to the boundary, and checks the errors
-// taken are the mock's own.
-const uncaught: unknown[] = []
+// The mock's rejection is what this file is about, and React rethrows it
+// through an event jsdom reports as a window error, which the runner would
+// print as an uncaught exception. Only that failure is taken here, whatever
+// case rendered the broken chunk, and any other window error is handed back
+// to the runner the way the jsdom environment hands it on, so a real one
+// still fails the run.
+const chunkFailure = /mocking a module|the chunk is gone/
+const uncaught: Error[] = []
 function tookError(event: ErrorEvent) {
-  event.preventDefault()
-  uncaught.push(event.error)
+  const error = event.error as Error | undefined
+  if (error !== undefined && chunkFailure.test(String(error.message))) {
+    event.preventDefault()
+    uncaught.push(error)
+    return
+  }
+  if (error !== undefined) {
+    process.emit('uncaughtException', error)
+  }
 }
 beforeAll(() => window.addEventListener('error', tookError))
 afterAll(() => window.removeEventListener('error', tookError))
 
-describe('RightColumn', () => {
-  it('keeps a chunk that failed to load inside the column', async () => {
+describe('a chunk that fails to load', () => {
+  it('keeps the failure inside the column', async () => {
     render(
       <RightColumn
         sessionId="s1"
@@ -43,12 +52,12 @@ describe('RightColumn', () => {
     expect(await screen.findByText(/could not load/)).toBeInTheDocument()
     expect(uncaught.length, 'the chunk failure happened and was taken').toBeGreaterThan(0)
     for (const error of uncaught) {
-      expect(String((error as Error).message), 'only the mock’s failure was taken').toMatch(
-        /mocking a module|the chunk is gone/,
-      )
+      expect(String(error.message), 'only the mock’s failure was taken').toMatch(chunkFailure)
     }
   })
+})
 
+describe('RightColumn', () => {
   // The reason belongs to one close: a later close that records none of its
   // own hands the focus to the toggle, not to a card that never closed it.
   it('reads the dismissal reason once', () => {
