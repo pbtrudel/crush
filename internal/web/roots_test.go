@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/charmbracelet/crush/internal/pubsub"
 	"github.com/charmbracelet/crush/internal/question"
 	"github.com/charmbracelet/crush/internal/session"
+	"github.com/charmbracelet/crush/internal/web/webtest"
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
 )
@@ -55,6 +57,22 @@ func waitForRequestAndStatus(t *testing.T, c *websocket.Conn, typ, sessionID, st
 		}
 	}
 	return *request
+}
+
+// waitForStatus reads frames until a session_status frame says sessionID
+// is status.
+func waitForStatus(t *testing.T, c *websocket.Conn, sessionID, status string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for {
+		f := nextFrameOfType(ctx, t, c, frameSessionStatus)
+		var p map[string]string
+		require.NoError(t, json.Unmarshal(f.Payload, &p))
+		if p["session_id"] == sessionID && p["status"] == status {
+			return
+		}
+	}
 }
 
 // TestSubagentPermissionNamesItsTopLevelSession pins the case the field
@@ -200,6 +218,38 @@ func TestSubagentRequestSurvivesItsParentsRunComplete(t *testing.T) {
 	require.False(t, ok, "the subagent's own cancelled notification ends its request")
 }
 
+// TestParentStatusSettlesAfterChildRequestResolves pins the parent row's
+// status: pending while its subagent waits, and back to idle once the
+// request is granted or cancelled.
+func TestParentStatusSettlesAfterChildRequestResolves(t *testing.T) {
+	t.Parallel()
+	g, fake := startTest(t)
+	fake.AddSession(session.Session{ID: subagentSession, ParentSessionID: "s1"})
+	c := dialStream(t, g, "")
+	readFrame(t, c)
+
+	fake.Emit(pubsub.Event[permission.PermissionRequest]{Type: pubsub.CreatedEvent, Payload: permission.PermissionRequest{
+		ID: "p-grant", SessionID: subagentSession, ToolCallID: "tc-grant", ToolName: "bash",
+	}})
+	waitForRequestAndStatus(t, c, "permission_request", "s1", statusPendingInteraction)
+
+	rsp, body := doJSON(t, authedClient(t, g), http.MethodPost,
+		g.URL()+"/api/permissions/grant", `{"id":"p-grant","action":"allow"}`)
+	rsp.Body.Close()
+	require.Equal(t, http.StatusOK, rsp.StatusCode, string(body))
+	waitForStatus(t, c, "s1", statusIdle)
+
+	fake.Emit(pubsub.Event[permission.PermissionRequest]{Type: pubsub.CreatedEvent, Payload: permission.PermissionRequest{
+		ID: "p-cancel", SessionID: subagentSession, ToolCallID: "tc-cancel", ToolName: "bash",
+	}})
+	waitForRequestAndStatus(t, c, "permission_request", "s1", statusPendingInteraction)
+
+	fake.Emit(pubsub.Event[permission.PermissionNotification]{Type: pubsub.UpdatedEvent, Payload: permission.PermissionNotification{
+		SessionID: subagentSession, ToolCallID: "tc-cancel", Cancelled: true,
+	}})
+	waitForStatus(t, c, "s1", statusIdle)
+}
+
 // TestResolveRootStopsOnACycle keeps bad data from spinning the pump.
 func TestResolveRootStopsOnACycle(t *testing.T) {
 	t.Parallel()
@@ -217,4 +267,67 @@ func TestResolveRootForgetsAFailedRead(t *testing.T) {
 	require.Equal(t, "gone", g.resolveRoot(t.Context(), "gone"))
 	_, known := g.pending.root("gone")
 	require.False(t, known, "a failed read is not remembered")
+}
+
+// TestResolveRootAnswersTheRequestOnADeletedParent keeps a subagent's
+// request on its own session when a parent in the tree cannot be read,
+// not on the half-walked id, and remembers nothing.
+func TestResolveRootAnswersTheRequestOnADeletedParent(t *testing.T) {
+	t.Parallel()
+	g, fake := startTest(t)
+	fake.AddSession(session.Session{ID: subagentSession, ParentSessionID: "deleted"})
+	require.Equal(t, subagentSession, g.resolveRoot(t.Context(), subagentSession),
+		"the request stays on the session that asked")
+	_, known := g.pending.root(subagentSession)
+	require.False(t, known, "a failed read is not remembered")
+}
+
+// TestResolveRootWalksEveryParent pins a nested subagent: a task session
+// under a teammate session under the top-level session resolves to the
+// top.
+func TestResolveRootWalksEveryParent(t *testing.T) {
+	t.Parallel()
+	g, fake := startTest(t)
+	fake.AddSession(session.Session{ID: subagentSession, ParentSessionID: "team-x"})
+	fake.AddSession(session.Session{ID: "team-x", ParentSessionID: "s1"})
+	require.Equal(t, "s1", g.resolveRoot(t.Context(), subagentSession))
+	root, known := g.pending.root(subagentSession)
+	require.True(t, known)
+	require.Equal(t, "s1", root)
+}
+
+// hangingSessions is a workspace whose session reads never return, the
+// way a client_workspace call whose server is gone does.
+type hangingSessions struct {
+	*webtest.Fake
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (h *hangingSessions) GetSession(ctx context.Context, _ string) (session.Session, error) {
+	h.once.Do(func() { close(h.entered) })
+	<-ctx.Done()
+	return session.Session{}, ctx.Err()
+}
+
+// TestResolveRootFallsBackWhenAReadHangs pins the walk timeout: a
+// workspace read that never returns must not hold the pump, and the
+// request keeps the session that asked, uncached.
+func TestResolveRootFallsBackWhenAReadHangs(t *testing.T) {
+	t.Parallel()
+	ws := &hangingSessions{Fake: webtest.NewFake(), entered: make(chan struct{})}
+	g := &Gateway{ws: ws, pending: newPending()}
+
+	start := time.Now()
+	require.Equal(t, "slow", g.resolveRoot(t.Context(), "slow"))
+	elapsed := time.Since(start)
+	require.GreaterOrEqual(t, elapsed, rootWalkTimeout, "the walk waited for its timeout")
+	require.Less(t, elapsed, rootWalkTimeout+5*time.Second, "the walk is bounded")
+	select {
+	case <-ws.entered:
+	default:
+		t.Fatal("GetSession was not called")
+	}
+	_, known := g.pending.root("slow")
+	require.False(t, known, "a timed-out read is not remembered")
 }

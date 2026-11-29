@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/charmbracelet/crush/internal/permission"
 	"github.com/charmbracelet/crush/internal/pubsub"
@@ -14,10 +15,16 @@ import (
 // must not spin the pump.
 const maxRootDepth = 8
 
+// rootWalkTimeout bounds the parent walk. A workspace read that hangs,
+// such as a client_workspace call whose server is gone, must not hold the
+// pump; on timeout the request keeps the session that asked.
+const rootWalkTimeout = 2 * time.Second
+
 // resolveRoot answers the top-level session sessionID runs under. The
-// parents are read once per session and remembered; a read that fails
-// stops the walk where it is and is not remembered, so the request stays
-// on the session it names and a later one tries again.
+// parents are read once per session and remembered; a read that fails or
+// runs out of time answers the session that asked and is not remembered,
+// so the request stays on the session it names and a later one tries
+// again.
 func (g *Gateway) resolveRoot(ctx context.Context, sessionID string) string {
 	if sessionID == "" {
 		return ""
@@ -25,11 +32,15 @@ func (g *Gateway) resolveRoot(ctx context.Context, sessionID string) string {
 	if root, ok := g.pending.root(sessionID); ok {
 		return root
 	}
+	// The pump passes the gateway context, and the walk is bounded on top
+	// of it, so a hanging read cannot hold the pump.
+	ctx, cancel := context.WithTimeout(ctx, rootWalkTimeout)
+	defer cancel()
 	root := sessionID
 	for range maxRootDepth {
 		s, err := g.ws.GetSession(ctx, root)
 		if err != nil {
-			return root
+			return sessionID
 		}
 		if s.ParentSessionID == "" {
 			break
