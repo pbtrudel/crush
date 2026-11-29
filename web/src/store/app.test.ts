@@ -114,6 +114,49 @@ describe('reduceBootstrap', () => {
   })
 })
 
+describe('the files revision', () => {
+  function fileFrame(sessionID: string, path: string): ParsedFrame {
+    return frame('file', { type: 'created', payload: { session_id: sessionID, path } }, 3, sessionID)
+  }
+
+  it('moves on a snapshot, a file event and a run end', () => {
+    const start = snapshotOf(reduceBootstrap(createAppStore(memoryStorage()).get(), bootstrap), 's1')
+    expect(start.sessionData.s1.filesRevision).toBe(1)
+
+    const edited = reduceFrame(start, fileFrame('s1', '/repo/a.go'))
+    expect(edited.sessionData.s1.filesRevision).toBe(2)
+    expect(edited.sessionData.s1.files).toEqual([{ path: '/repo/a.go' }])
+
+    const again = reduceFrame(edited, fileFrame('s1', '/repo/a.go'))
+    expect(again.sessionData.s1.files, 'a path is listed once').toEqual([{ path: '/repo/a.go' }])
+    expect(again.sessionData.s1.filesRevision).toBe(3)
+
+    const ended = reduceFrame(
+      again,
+      frame('run_complete', { type: 'created', payload: { session_id: 's1', message_id: 'm' } }),
+    )
+    expect(ended.sessionData.s1.filesRevision).toBe(4)
+    expect(ended.permissions, 'an unchanged list keeps its identity').toBe(again.permissions)
+  })
+
+  it('ignores a file event for a session the tab holds no data for', () => {
+    const start = reduceBootstrap(createAppStore(memoryStorage()).get(), bootstrap)
+    expect(reduceFrame(start, fileFrame('s9', '/repo/a.go'))).toBe(start)
+  })
+
+  it('leaves every unrelated frame alone', () => {
+    const start = snapshotOf(reduceBootstrap(createAppStore(memoryStorage()).get(), bootstrap), 's1')
+    const untouched = [
+      frame('session_status', { session_id: 's1', status: 'running' }, 9),
+      frame('session_queue', { session_id: 's1', queued: [] }, 10),
+      frame('input_mode_changed', { mode: 'plan' }, 11),
+    ]
+    for (const one of untouched) {
+      expect(reduceFrame(start, one).sessionData.s1.filesRevision, one.type).toBe(1)
+    }
+  })
+})
+
 describe('reduceFrame', () => {
   it('moves a session status without touching the list order', () => {
     const start = reduceBootstrap(createAppStore(memoryStorage()).get(), bootstrap)

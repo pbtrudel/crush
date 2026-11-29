@@ -181,6 +181,36 @@ export class ApiClient {
     }
   }
 
+  // getBlob reads a raw answer: the preview route answers a file's bytes,
+  // not JSON. The type is the gateway's Content-Type, which says how the
+  // bytes may be shown. A refusal still throws the gateway's JSON error,
+  // and the deadline covers the body as it does for JSON.
+  async getBlob(path: string, options: RequestOptions = {}): Promise<{ type: string; blob: Blob }> {
+    if (this.token === null) {
+      throw new HttpError(401, 'unauthorized', 'the tab has no token')
+    }
+    const limit = deadline(options)
+    try {
+      const response = await this.fetchImpl(path, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${this.token}` },
+        signal: limit.signal,
+      })
+      if (!response.ok) {
+        throw await toHttpError(response)
+      }
+      const blob = await response.blob()
+      return { type: response.headers.get('Content-Type') ?? '', blob }
+    } catch (cause) {
+      if (limit.expired()) {
+        throw new HttpError(0, timeoutCode, options.timeoutMessage ?? timeoutText)
+      }
+      throw cause
+    } finally {
+      limit.dispose()
+    }
+  }
+
   // wsProtocols are the entries the stream offers: the token entry beside the
   // protocol, because a browser cannot set an Authorization header there.
   wsProtocols(): string[] {

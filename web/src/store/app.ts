@@ -41,6 +41,10 @@ export interface SessionData {
   olderError: string | null
   queued: string[]
   files: { path: string }[]
+  // filesRevision moves whenever the session's edited files may have
+  // changed: each snapshot, each file event and each run end. The review
+  // tab reads the list again when it moves.
+  filesRevision: number
   // snapshotSeq counts the snapshots the tab has applied for the session.
   snapshotSeq: number
   // generation is the page generation this entry's list belongs to, taken
@@ -170,6 +174,7 @@ export const emptySessionData: SessionData = {
   olderError: null,
   queued: [],
   files: [],
+  filesRevision: 0,
   snapshotSeq: 0,
   generation: 0,
 }
@@ -593,6 +598,7 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
             olderError: null,
             queued: snapshot.queued,
             files: snapshot.files,
+            filesRevision: (previous?.filesRevision ?? 0) + 1,
             snapshotSeq: (previous?.snapshotSeq ?? 0) + 1,
             generation,
           },
@@ -782,6 +788,22 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
       const questions = state.questions.filter((entry) => entry.id !== batchId)
       return questions.length === state.questions.length ? state : { ...state, questions }
     }
+    case 'file': {
+      // A file event says one of the session's files has a new version.
+      // The gateway drops the content, so the frame names the path only.
+      const event = frame.payload as { payload: { session_id: string; path: string } }
+      const sessionId = frame.sessionId ?? event.payload.session_id
+      const data = state.sessionData[sessionId]
+      if (data === undefined) {
+        return state
+      }
+      const path = event.payload.path
+      const files = data.files.some((entry) => entry.path === path) ? data.files : [...data.files, { path }]
+      return {
+        ...state,
+        sessionData: { ...state.sessionData, [sessionId]: { ...data, files, filesRevision: data.filesRevision + 1 } },
+      }
+    }
     case 'run_complete': {
       // The run that asked is over, so nothing it asked can be answered.
       // The match is on the asking session alone: a subagent keeps working
@@ -790,10 +812,23 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
       const sessionId = (frame.payload as { payload: { session_id: string } }).payload.session_id
       const permissions = state.permissions.filter((entry) => entry.session_id !== sessionId)
       const questions = state.questions.filter((entry) => entry.session_id !== sessionId)
-      if (permissions.length === state.permissions.length && questions.length === state.questions.length) {
+      // A run's end settles what it edited, a subagent's edits included:
+      // their file events went to the child's subscription, not this one.
+      const data = state.sessionData[sessionId]
+      const samePermissions = permissions.length === state.permissions.length
+      const sameQuestions = questions.length === state.questions.length
+      if (data === undefined && samePermissions && sameQuestions) {
         return state
       }
-      return { ...state, permissions, questions }
+      return {
+        ...state,
+        permissions: samePermissions ? state.permissions : permissions,
+        questions: sameQuestions ? state.questions : questions,
+        sessionData:
+          data === undefined
+            ? state.sessionData
+            : { ...state.sessionData, [sessionId]: { ...data, filesRevision: data.filesRevision + 1 } },
+      }
     }
     case 'secure_prompt': {
       // The gateway sends the whole open set each time, so a prompt it no
