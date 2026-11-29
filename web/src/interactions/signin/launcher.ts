@@ -1,13 +1,20 @@
 import { createContext, useContext } from 'react'
 
+import type { FlowStart } from './OAuthFlow'
+
 // SignInRequest is an open sign-in dialog: on one provider, or on the list.
 export interface SignInRequest {
   provider: string | null
+  // start is the flow the opener's click began (Ruling M21). The
+  // re-authentication toast sends it from its Sign in handler, so the
+  // dialog opens on the flow it started instead of the view's Start
+  // button.
+  start?: FlowStart | null
 }
 
 export interface SignInLauncher {
   get(): SignInRequest | null
-  open(provider?: string | null): void
+  open(provider?: string | null, start?: FlowStart | null): void
   close(): void
   subscribe(listener: () => void): () => void
 }
@@ -29,7 +36,7 @@ export function createSignInLauncher(): SignInLauncher {
   }
   return {
     get: () => request,
-    open: (provider = null) => set({ provider }),
+    open: (provider = null, start = null) => set(start === null ? { provider } : { provider, start }),
     close: () => set(null),
     subscribe: (listener) => {
       listeners.add(listener)

@@ -9,6 +9,7 @@ import type { InteractionApi, SignInTarget } from '../api'
 import Modal, { writesText } from '../Modal'
 import modal from '../Modal.module.css'
 import { swallowButtonKey, withinReflex } from '../reflex'
+import { announceSignIn } from './completion'
 import KeyForm from './KeyForm'
 import OAuthFlow, { startFlow, waitingFlow, type FlowStart } from './OAuthFlow'
 import type { SignInLauncher, SignInRequest } from './launcher'
@@ -67,6 +68,10 @@ export default function SignInDialog({ api, store, launcher, request }: SignInDi
   const [failure, setFailure] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [view, setView] = useState<SignInView>({ kind: 'list' })
+  // oauthStop is the mounted OAuth view's stop function. The dialog's close
+  // and method-switch paths call it, so only the flow that view owns is
+  // cancelled (Ruling M9, fix round).
+  const oauthStop = useRef<(() => void) | null>(null)
   // started is when the dialog appeared: an Escape or a Close in its first
   // moment may have been aimed at the composer, so it waits for the reflex
   // window, never a timer (Rulings M7 and M19).
@@ -104,10 +109,12 @@ export default function SignInDialog({ api, store, launcher, request }: SignInDi
         }
         const asked = offered.find((target) => target.id === request.provider)
         if (asked !== undefined) {
-          // Opening on a provider is not a pick: the OAuth view offers its
-          // own Start button, so no request leaves from an effect
-          // (Ruling M9).
-          setView(viewFor(asked))
+          // Opening on a provider is not a pick: without a start the OAuth
+          // view offers its own Start button, so no request leaves from an
+          // effect (Ruling M9). A request the opener's click already began
+          // (the re-authentication toast, Ruling M21) opens on that flow.
+          const askedView = viewFor(asked)
+          setView(askedView.kind === 'oauth' && request.start ? { ...askedView, start: request.start } : askedView)
           return
         }
         if (request.provider !== null) {
@@ -121,7 +128,7 @@ export default function SignInDialog({ api, store, launcher, request }: SignInDi
       },
     )
     return () => controller.abort()
-  }, [api, request.provider, store])
+  }, [api, request, store])
 
   // A form the person opens takes the focus. One that opens on the provider
   // the launcher asked for keeps the Modal's choice when the opener writes
@@ -156,25 +163,13 @@ export default function SignInDialog({ api, store, launcher, request }: SignInDi
       : next
   }
 
-  // stopWaiting ends a flow the person leaves waiting, as the terminal's
-  // dialog does. Only a click path calls this: never a cleanup, which
-  // StrictMode's second mount would also run (Ruling M9).
-  const stopWaiting = () => {
-    if (view.kind !== 'oauth') {
-      return
-    }
-    const waiting = waitingFlow(store.get().signIn, view.target)
-    if (waiting === null) {
-      return
-    }
-    void api.signInCancel(waiting.flow_id).catch((cause: unknown) => toasts.push('error', errorText(cause)))
-  }
-
   const close = () => {
     if (withinReflex(performance.now(), started.current, Number.NEGATIVE_INFINITY)) {
       return
     }
-    stopWaiting()
+    // The mounted OAuth view stops the flow it owns; a view whose flow was
+    // replaced has nothing of its own to stop (fix round, Ruling M9).
+    oauthStop.current?.()
     launcher.close()
   }
 
@@ -192,7 +187,7 @@ export default function SignInDialog({ api, store, launcher, request }: SignInDi
     picked.current = true
     const target = view.target
     if (view.kind === 'oauth') {
-      stopWaiting()
+      oauthStop.current?.()
       setView({ kind: 'key', target })
       return
     }
@@ -201,9 +196,12 @@ export default function SignInDialog({ api, store, launcher, request }: SignInDi
 
   // The answer belongs to the dialog that asked: a person who closed it and
   // opened another one keeps the new one open (Ruling M20). The flow's own
-  // provider name is the one to toast when it has one.
+  // provider name is the one to toast when it has one, and a flow the
+  // watcher already announced is not toasted twice.
   const done = (target: SignInTarget, state?: SignInState) => {
-    toasts.push('info', signedInText(state?.provider_name || target.name))
+    if (state === undefined || announceSignIn(state.flow_id)) {
+      toasts.push('info', signedInText(state?.provider_name || target.name))
+    }
     if (launcher.get() === request) {
       launcher.close()
     }
@@ -245,6 +243,7 @@ export default function SignInDialog({ api, store, launcher, request }: SignInDi
           store={store}
           titleId={titleId}
           start={view.start}
+          stopRef={oauthStop}
           onDone={(state) => done(view.target, state)}
           onBack={() => setView({ kind: 'list' })}
         />

@@ -9,8 +9,11 @@ import { memoryStorage } from '../../app/storage'
 import { ToastContext, createToasts } from '../../app/toasts'
 import { createAppStore } from '../../store/app'
 import type { InteractionApi, KeySignInResult, SignInTarget } from '../api'
+import { resetSignInCompletion } from './completion'
 import { createSignInLauncher, type SignInRequest } from './launcher'
+import { startFlow } from './OAuthFlow'
 import SignInDialog, { signedInText } from './SignInDialog'
+import SignInWatch from './SignInWatch'
 
 // inert is the attribute React 18 types do not know; App passes it the same
 // way.
@@ -32,6 +35,7 @@ function tick(ms: number): void {
 
 beforeEach(() => {
   clock = 0
+  resetSignInCompletion()
   vi.spyOn(performance, 'now').mockImplementation(() => clock)
 })
 
@@ -42,6 +46,14 @@ afterEach(() => {
 function deferred() {
   let resolve: (value: KeySignInResult) => void = () => undefined
   const promise = new Promise<KeySignInResult>((yes) => {
+    resolve = yes
+  })
+  return { promise, resolve }
+}
+
+function deferredSignIn() {
+  let resolve: (value: SignInState) => void = () => undefined
+  const promise = new Promise<SignInState>((yes) => {
     resolve = yes
   })
   return { promise, resolve }
@@ -58,6 +70,7 @@ function setup(api: Partial<InteractionApi>, provider: string | null = null, see
   const request = launcher.get() as SignInRequest
   const view = render(
     <ToastContext.Provider value={toasts}>
+      <SignInWatch store={store} />
       <SignInDialog
         api={{ signInProviders: async () => targets, ...api } as InteractionApi}
         store={store}
@@ -588,6 +601,203 @@ describe('SignInDialog', () => {
   it('opens an OAuth provider on its sign-in page', async () => {
     setup({ signInStart: vi.fn() }, 'openai')
     expect(await screen.findByRole('button', { name: 'Start the sign-in' })).toBeInTheDocument()
+  })
+
+  // Ruling M21: the re-authentication toast starts the flow in its own
+  // click and hands it to the dialog, so the view skips its Start button.
+  it('opens on the flow the caller already started', async () => {
+    const store = createAppStore(memoryStorage())
+    const toasts = createToasts()
+    const launcher = createSignInLauncher()
+    const signInStart = vi.fn(async () => ({
+      flow_id: 'f8',
+      provider: 'openai',
+      state: 'waiting',
+      kind: 'browser',
+      verification_url: 'https://auth.openai.com/z',
+    }))
+    const api = { signInProviders: async () => targets, signInStart } as unknown as InteractionApi
+    const openai = targets.find((target) => target.id === 'openai') as SignInTarget
+    const start = startFlow(api, store, openai)
+    launcher.open('openai', start)
+    const request = launcher.get() as SignInRequest
+    render(
+      <ToastContext.Provider value={toasts}>
+        <SignInWatch store={store} />
+        <SignInDialog api={api} store={store} launcher={launcher} request={request} />
+      </ToastContext.Provider>,
+    )
+    expect(await screen.findByRole('link', { name: 'Open the sign-in page' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Start the sign-in' })).toBeNull()
+    expect(signInStart).toHaveBeenCalledTimes(1)
+  })
+
+  // Ruling M21: the list opens on the flow that still waits, as the
+  // terminal's dialog does.
+  it('resumes a waiting flow when it opens on the list', async () => {
+    const signInStart = vi.fn()
+    setup({ signInStart }, null, {
+      flow_id: 'f7',
+      provider: 'copilot',
+      provider_name: 'GitHub Copilot',
+      state: 'waiting',
+      kind: 'device',
+      user_code: 'WDJB-MJHT',
+    })
+    expect(await screen.findByText('WDJB-MJHT')).toBeInTheDocument()
+    expect(signInStart).not.toHaveBeenCalled()
+  })
+
+  it('says a start would stop the sign-in that is waiting', async () => {
+    setup({}, 'openai', {
+      flow_id: 'f7',
+      provider: 'copilot',
+      provider_name: 'GitHub Copilot',
+      state: 'waiting',
+      kind: 'device',
+      user_code: 'WDJB-MJHT',
+    })
+    expect(await screen.findByRole('button', { name: 'Start the sign-in' })).toBeInTheDocument()
+    expect(screen.getByText('This stops the sign-in to GitHub Copilot that is waiting.')).toBeInTheDocument()
+  })
+
+  // Ruling M21/M9: after another flow replaces the one this dialog owned,
+  // closing it cancels neither the foreign flow nor the gone one.
+  it('cancels nothing foreign when another flow replaced its own', async () => {
+    const signInCancel = vi.fn(async () => undefined)
+    const { launcher, store } = setup({ signInStart: vi.fn(), signInCancel }, null, {
+      flow_id: 'f1',
+      provider: 'copilot',
+      state: 'waiting',
+      kind: 'device',
+      user_code: 'AB-CD',
+    })
+    expect(await screen.findByText('AB-CD')).toBeInTheDocument()
+    act(() =>
+      store.applyFrame({
+        seq: 1,
+        type: 'signin',
+        payload: { flow_id: 'f9', provider: 'copilot', state: 'waiting', kind: 'device', user_code: 'EF-GH' },
+      }),
+    )
+    expect(screen.getByText('The sign-in was replaced by another one.')).toBeInTheDocument()
+    tick(600)
+    await userEvent.keyboard('{Escape}')
+    expect(launcher.get()).toBeNull()
+    expect(signInCancel).not.toHaveBeenCalled()
+    // The flow another tab started keeps waiting: nothing foreign was
+    // stopped by this dialog's close.
+    expect(store.get().signIn).toMatchObject({ flow_id: 'f9', state: 'waiting' })
+  })
+
+  it('follows a flow it picked up to done and closes with the toast', async () => {
+    const signInStart = vi.fn()
+    const { toasts, launcher, store } = setup({ signInStart }, null, {
+      flow_id: 'f7',
+      provider: 'copilot',
+      provider_name: 'GitHub Copilot',
+      state: 'waiting',
+      kind: 'device',
+      user_code: 'AB-CD',
+    })
+    expect(await screen.findByText('AB-CD')).toBeInTheDocument()
+    act(() =>
+      store.applyFrame({
+        seq: 1,
+        type: 'signin',
+        payload: { flow_id: 'f7', provider: 'copilot', provider_name: 'GitHub Copilot', state: 'saving' },
+      }),
+    )
+    expect(screen.getByText('Saving the sign-in…')).toBeInTheDocument()
+    act(() =>
+      store.applyFrame({
+        seq: 2,
+        type: 'signin',
+        payload: { flow_id: 'f7', provider: 'copilot', provider_name: 'GitHub Copilot', state: 'done' },
+      }),
+    )
+    await vi.waitFor(() => expect(launcher.get()).toBeNull())
+    expect(toasts.get()).toMatchObject([{ tone: 'info', text: signedInText('GitHub Copilot') }])
+    expect(signInStart).not.toHaveBeenCalled()
+  })
+
+  // Fix round: the close intent abandons a start whose answer has not
+  // landed, and that answer cancels the flow it created (never a cleanup).
+  it('cancels a flow whose start answers after the dialog closed', async () => {
+    const pending = deferredSignIn()
+    const signInStart = vi.fn(() => pending.promise)
+    const signInCancel = vi.fn(async () => undefined)
+    const { launcher } = setup({ signInStart, signInCancel })
+    await userEvent.click(await screen.findByRole('button', { name: 'GitHub Copilot' }))
+    expect(signInStart).toHaveBeenCalledTimes(1)
+    tick(600)
+    await userEvent.keyboard('{Escape}')
+    expect(launcher.get()).toBeNull()
+    await act(async () => {
+      pending.resolve({ flow_id: 'f1', provider: 'copilot', state: 'waiting', kind: 'device', user_code: 'AB-CD' })
+    })
+    await vi.waitFor(() => expect(signInCancel).toHaveBeenCalledWith('f1'))
+  })
+
+  it('cancels a flow whose start answers after switching to a key', async () => {
+    const pending = deferredSignIn()
+    const signInStart = vi.fn(() => pending.promise)
+    const signInCancel = vi.fn(async () => undefined)
+    setup({ signInStart, signInCancel })
+    await userEvent.click(await screen.findByRole('button', { name: 'OpenAI' }))
+    expect(signInStart).toHaveBeenCalledTimes(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Use an API key instead' }))
+    await act(async () => {
+      pending.resolve({
+        flow_id: 'f5',
+        provider: 'openai',
+        state: 'waiting',
+        kind: 'browser',
+        verification_url: 'https://auth.openai.com/z',
+      })
+    })
+    await vi.waitFor(() => expect(signInCancel).toHaveBeenCalledWith('f5'))
+  })
+
+  // Fix round: a flow the dialog left saving finishes after the dialog is
+  // gone; the frame, not the dialog, carries the news.
+  it('says the sign-in succeeded after closing while it was saving', async () => {
+    const signInCancel = vi.fn(async () => undefined)
+    const { toasts, launcher, store } = setup({
+      signInStart: async () => ({
+        flow_id: 'f1',
+        provider: 'copilot',
+        provider_name: 'GitHub Copilot',
+        state: 'waiting',
+        kind: 'device',
+        user_code: 'AB-CD',
+      }),
+      signInCancel,
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'GitHub Copilot' }))
+    await screen.findByText('AB-CD')
+    act(() =>
+      store.applyFrame({
+        seq: 1,
+        type: 'signin',
+        payload: { flow_id: 'f1', provider: 'copilot', provider_name: 'GitHub Copilot', state: 'saving' },
+      }),
+    )
+    expect(screen.getByText('Saving the sign-in…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+    tick(600)
+    await userEvent.keyboard('{Escape}')
+    expect(launcher.get()).toBeNull()
+    expect(signInCancel).not.toHaveBeenCalled()
+    act(() =>
+      store.applyFrame({
+        seq: 2,
+        type: 'signin',
+        payload: { flow_id: 'f1', provider: 'copilot', provider_name: 'GitHub Copilot', state: 'done' },
+      }),
+    )
+    await vi.waitFor(() => expect(toasts.get()).toMatchObject([{ tone: 'info', text: signedInText('GitHub Copilot') }]))
+    expect(toasts.get()).toHaveLength(1)
   })
 
   it('shows the list with a note when the provider it was asked for is unknown', async () => {

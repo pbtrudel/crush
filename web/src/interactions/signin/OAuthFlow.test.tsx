@@ -8,6 +8,7 @@ import type { SignInState } from '../../api/wire'
 import { memoryStorage } from '../../app/storage'
 import { createAppStore } from '../../store/app'
 import type { InteractionApi, SignInTarget } from '../api'
+import { resetSignInCompletion } from './completion'
 import OAuthFlow, { cancelledText, startFlow, type FlowStart } from './OAuthFlow'
 
 const copilot: SignInTarget = {
@@ -55,6 +56,7 @@ function tick(ms: number): void {
 
 beforeEach(() => {
   clock = 0
+  resetSignInCompletion()
   vi.spyOn(performance, 'now').mockImplementation(() => clock)
 })
 
@@ -102,9 +104,17 @@ function noTrace(secret: string): void {
   }
 }
 
+function deferredSignIn() {
+  let resolve: (value: SignInState) => void = () => undefined
+  const promise = new Promise<SignInState>((yes) => {
+    resolve = yes
+  })
+  return { promise, resolve }
+}
+
 describe('OAuthFlow', () => {
   it('shows the device code and a link the person opens', async () => {
-    setup(copilot, { signInStart: async () => device })
+    setup(copilot, { signInStart: async () => ({ ...device, expires_at: Math.floor(Date.now() / 1000) + 600 }) })
     expect(await screen.findByText('WDJB-MJHT')).toBeInTheDocument()
     const link = screen.getByRole('link', { name: 'Open github.com' })
     expect(link).toHaveAttribute('href', 'https://github.com/login/device')
@@ -128,6 +138,49 @@ describe('OAuthFlow', () => {
     setup(copilot, { signInStart }, device)
     expect(screen.getByText('WDJB-MJHT')).toBeInTheDocument()
     expect(signInStart).not.toHaveBeenCalled()
+  })
+
+  it('follows a flow it picks up later through saving to done', async () => {
+    const signInStart = vi.fn()
+    const { store, onDone } = setup(copilot, { signInStart }, null, true)
+    expect(screen.getByRole('button', { name: 'Start the sign-in' })).toBeInTheDocument()
+    act(() => store.applyFrame({ seq: 1, type: 'signin', payload: { ...device, flow_id: 'f7' } }))
+    expect(await screen.findByText('WDJB-MJHT')).toBeInTheDocument()
+    act(() =>
+      store.applyFrame({ seq: 2, type: 'signin', payload: { ...device, flow_id: 'f7', state: 'saving' } }),
+    )
+    expect(screen.getByText('Saving the sign-in…')).toBeInTheDocument()
+    act(() => store.applyFrame({ seq: 3, type: 'signin', payload: { ...device, flow_id: 'f7', state: 'done' } }))
+    expect(onDone).toHaveBeenCalledTimes(1)
+    expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ flow_id: 'f7', state: 'done' }))
+    expect(signInStart).not.toHaveBeenCalled()
+  })
+
+  it('says its flow was replaced by one for the same provider', async () => {
+    const { store } = setup(copilot, { signInStart: vi.fn() }, device)
+    expect(screen.getByText('WDJB-MJHT')).toBeInTheDocument()
+    act(() => store.applyFrame({ seq: 1, type: 'signin', payload: { ...device, flow_id: 'f9' } }))
+    expect(screen.getByText('The sign-in was replaced by another one.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(screen.queryByText('Starting the sign-in…')).toBeNull()
+    expect(screen.queryByText('WDJB-MJHT')).toBeNull()
+  })
+
+  it('says its flow was replaced by one for another provider', async () => {
+    const { store } = setup(copilot, { signInStart: vi.fn() }, device)
+    act(() => store.applyFrame({ seq: 1, type: 'signin', payload: { ...browser, flow_id: 'f9' } }))
+    expect(screen.getByText('The sign-in was replaced by another one.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+  })
+
+  it('keeps saying the owned flow ended when another one waits', async () => {
+    const { store } = setup(copilot, { signInStart: vi.fn() }, device)
+    act(() => store.applyFrame({ seq: 1, type: 'signin', payload: { ...device, state: 'cancelled' } }))
+    expect(screen.getByText(cancelledText)).toBeInTheDocument()
+    act(() => store.applyFrame({ seq: 2, type: 'signin', payload: { ...device, flow_id: 'f9' } }))
+    expect(screen.getByText(cancelledText)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(screen.queryByText('Starting the sign-in…')).toBeNull()
   })
 
   it('never links an address that is not a web page', async () => {
@@ -170,7 +223,10 @@ describe('OAuthFlow', () => {
     const field = (await screen.findByLabelText('Code from the page')) as HTMLInputElement
     tick(600)
     await userEvent.type(field, 'half-typed')
+    expect(field.value).toBe('half-typed')
     view.unmount()
+    // The detached node still holds what the cleanup had to take away.
+    expect(field.value).toBe('')
     noTrace('half-typed')
   })
 
@@ -200,6 +256,21 @@ describe('OAuthFlow', () => {
     expect(document.activeElement).toBe(field)
     expect(field.value).toBe('')
     noTrace('bad-code-xyz')
+  })
+
+  it('keeps the code checked until the flow moves on', async () => {
+    const signInCode = vi.fn(async () => undefined)
+    const { store } = setup(grok, { signInStart: async () => browser, signInCode })
+    const field = (await screen.findByLabelText('Code from the page')) as HTMLInputElement
+    tick(600)
+    await userEvent.type(field, 'one-code{Enter}')
+    expect(signInCode).toHaveBeenCalledTimes(1)
+    expect(await screen.findByRole('button', { name: 'Checking the code…' })).toBeInTheDocument()
+    await userEvent.keyboard('{Enter}')
+    expect(signInCode).toHaveBeenCalledTimes(1)
+    act(() => store.applyFrame({ seq: 1, type: 'signin', payload: { ...browser, state: 'saving' } }))
+    expect(screen.getByText('Saving the sign-in…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Checking the code…' })).toBeNull()
   })
 
   it("ignores a submit inside the view's first moment", async () => {
@@ -322,6 +393,33 @@ describe('OAuthFlow', () => {
     })
     expect(await screen.findByText('The provider did not start the sign-in. Try again.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+  })
+
+  it('hides Back while the gateway saves the sign-in', async () => {
+    const { store } = setup(copilot, { signInStart: async () => device })
+    await screen.findByText('WDJB-MJHT')
+    act(() => store.applyFrame({ seq: 1, type: 'signin', payload: { ...device, state: 'saving' } }))
+    expect(screen.getByText('Saving the sign-in…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+  })
+
+  it('says the code has expired', async () => {
+    setup(copilot, { signInStart: async () => device })
+    expect(await screen.findByText('The code has expired.')).toBeInTheDocument()
+  })
+
+  it('reads the clock when the code appears, not when the view did', async () => {
+    let stamp = Date.UTC(2026, 10, 28, 12, 10)
+    vi.spyOn(Date, 'now').mockImplementation(() => stamp)
+    const pending = deferredSignIn()
+    setup(copilot, { signInStart: () => pending.promise })
+    expect(await screen.findByText('Starting the sign-in…')).toBeInTheDocument()
+    stamp = Date.UTC(2026, 10, 28, 12, 16)
+    await act(async () => {
+      pending.resolve(device)
+    })
+    expect(await screen.findByText('The code has expired.')).toBeInTheDocument()
   })
 
   it('counts the minutes the code has left', async () => {

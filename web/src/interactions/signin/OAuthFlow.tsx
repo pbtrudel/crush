@@ -1,4 +1,13 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type MutableRefObject,
+} from 'react'
 
 import { clsx } from 'clsx'
 
@@ -11,6 +20,7 @@ import { useStore, type Store } from '../../store/store'
 import type { InteractionApi, SignInTarget } from '../api'
 import modal from '../Modal.module.css'
 import { swallowButtonKey, withinReflex } from '../reflex'
+import { watchSignIn } from './completion'
 import { hostOf, webHref } from './links'
 import styles from './SignInDialog.module.css'
 
@@ -33,11 +43,16 @@ export interface OAuthFlowProps {
   // provider, a flow the view picks up from the store, and when the dialog
   // opened on the provider directly: the view then offers its own button.
   start?: FlowStart | null
+  // stopRef carries this view's stop function to the dialog, which calls it
+  // from its own close and method-switch paths. Only the flow this view
+  // owns is stopped; the store's current flow is never taken for it.
+  stopRef?: MutableRefObject<(() => void) | null>
   onDone(state: SignInState): void
   onBack(): void
 }
 
 export const cancelledText = 'The sign-in was cancelled.'
+export const replacedText = 'The sign-in was replaced by another one.'
 
 // failedText stands in for a flow that ended without the gateway's own
 // sentence, which every error frame carries.
@@ -62,50 +77,54 @@ export function startFlow(api: InteractionApi, store: Store<AppState>, target: S
 }
 
 // expiryText names the time a device code stops working, in the reader's
-// own clock, and how long that is from now.
+// own clock, and how long that is from now. A code past its time says so.
 function expiryText(expiresAt: number, now: number): string {
-  const time = new Date(expiresAt * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
   const minutes = Math.ceil((expiresAt * 1000 - now) / 60_000)
   if (minutes <= 0) {
-    return `The code expires at ${time}.`
+    return 'The code has expired.'
   }
+  const time = new Date(expiresAt * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
   return `The code expires at ${time} (in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}).`
 }
 
 // OAuthFlow runs one provider's OAuth sign-in. It starts no flow by
 // itself: the request comes from the click that opened the view, or from
-// its own Start and Try again buttons. It follows the gateway's frames and
-// cancels a waiting flow when the person cancels or closes the dialog; a
-// remount never cancels (Ruling M9). A pasted code is a secret like a key:
-// it lives in the field's DOM value only until it is sent.
+// its own Start and Try again buttons. It owns the flow its request or its
+// pickup named, follows that flow's frames and no other, and cancels a
+// waiting flow only through the dialog's close and switch paths, never a
+// cleanup (Ruling M9). A pasted code is a secret like a key: it lives in
+// the field's DOM value only until it is sent.
 export default function OAuthFlow({
   target,
   api,
   store,
   titleId,
   start = null,
+  stopRef,
   onDone,
   onBack,
 }: OAuthFlowProps) {
   const codeErrorId = useId()
   const toasts = useToasts()
   const flow = useStore(store, (state) => state.signIn)
-  // flowId is the flow this view owns. A waiting flow that was already in
-  // the store when the view opened is adopted by the render below; a flow
-  // this view's request answered is recorded here.
+  // flowId is the flow this view owns: one already waiting when the view
+  // opened, one it picks up later, or the one its request answered. It is
+  // never moved to another flow's id.
   const [flowId, setFlowId] = useState<string | null>(
     () => waitingFlow(store.get().signIn, target)?.flow_id ?? null,
   )
   const [pending, setPending] = useState<FlowStart | null>(start)
   const [startFailure, setStartFailure] = useState<string | null>(null)
   const [codeRefusal, setCodeRefusal] = useState<string | null>(null)
+  // checking is the owned flow whose code has been sent: the button says so
+  // and a second send never leaves until the flow moves on or another flow
+  // replaces it.
+  const checking = useRef<string | null>(null)
+  const [checkingShown, setCheckingShown] = useState(false)
   // now moves once a minute, so the code's remaining time stays true
   // without a timer re-rendering the view in a storm.
   const [now, setNow] = useState(() => Date.now())
-  const code = useRef<HTMLInputElement>(null)
-  // sending is the one-request guard for the code form: a second Enter or
-  // a click while the code is out must not send it twice.
-  const sending = useRef(false)
+  const code = useRef<HTMLInputElement | null>(null)
   // finished is the flow whose done state already reached the dialog: a
   // frame can repeat it, and StrictMode runs the effect twice.
   const finished = useRef<string | null>(null)
@@ -115,15 +134,47 @@ export default function OAuthFlow({
   // lastCompositionEnd is when the field's IME composition ended; Safari
   // sends the committing Enter after that event (Ruling M7).
   const lastCompositionEnd = useRef(Number.NEGATIVE_INFINITY)
+  // lastOwn keeps the last state the owned flow showed. When another flow
+  // takes the store over, that state is what the view still reports: an
+  // ended sign-in, never "Starting…" forever.
+  const lastOwn = useRef<SignInState | null>(null)
+  // abandoned is the request whose view closed before its answer landed:
+  // its answer cancels the flow it created. The intent comes from the close
+  // path, never a cleanup (Ruling M9).
+  const abandoned = useRef<FlowStart | null>(null)
 
-  const adopted = waitingFlow(flow, target)
-  const ownFlow = flow !== null && flow.flow_id === (flowId ?? adopted?.flow_id ?? null) ? flow : null
-  const state = ownFlow?.state
+  const matched = flow !== null && flowId !== null && flow.flow_id === flowId ? flow : null
+  const replaced = flowId !== null && matched === null
+  // ended is what the view says about a flow it no longer follows: the last
+  // state it saw, or nothing when it never saw one.
+  const ended = replaced ? lastOwn.current : matched
+  const state = ended?.state
+
+  // A waiting flow that appears after the view opened (another tab, a
+  // resumed bootstrap) becomes the flow this view owns. A start in flight
+  // is not interrupted by it: its own answer names the flow.
+  useEffect(() => {
+    if (flowId !== null || pending !== null) {
+      return
+    }
+    const waiting = waitingFlow(flow, target)
+    if (waiting !== null) {
+      setFlowId(waiting.flow_id)
+    }
+  }, [flow, flowId, pending, target])
+
+  // The last state of the owned flow survives the store moving on.
+  useEffect(() => {
+    if (matched !== null) {
+      lastOwn.current = matched
+    }
+  }, [matched])
 
   // The request made by the click that opened the view is observed here,
   // never sent here (Ruling M9). Its answer is applied even after the view
   // is gone, because the flow it names is really running; only the view's
-  // own state is dropped.
+  // own state is dropped. A request the close path abandoned cancels the
+  // flow its answer names.
   useEffect(() => {
     if (pending === null) {
       return
@@ -132,7 +183,12 @@ export default function OAuthFlow({
     pending.answer.then(
       (answer) => {
         store.applySignIn(answer, pending.generation)
-        if (live) {
+        const dropped = abandoned.current === pending
+        if (dropped) {
+          abandoned.current = null
+          void api.signInCancel(answer.flow_id).catch((cause: unknown) => toasts.push('error', errorText(cause)))
+        }
+        if (live && !dropped) {
           setFlowId(answer.flow_id)
         }
       },
@@ -145,60 +201,113 @@ export default function OAuthFlow({
     return () => {
       live = false
     }
-  }, [pending, store])
+  }, [api, pending, store, toasts])
 
-  // A flow that reached done finishes the dialog once.
+  // A flow that reached done finishes the dialog once, from the store's
+  // current state for the flow this view owns.
   useEffect(() => {
-    if (ownFlow === null || ownFlow.state !== 'done' || finished.current === ownFlow.flow_id) {
+    if (matched === null || matched.state !== 'done' || finished.current === matched.flow_id) {
       return
     }
-    finished.current = ownFlow.flow_id
-    onDone(ownFlow)
-  }, [onDone, ownFlow])
+    finished.current = matched.flow_id
+    onDone(matched)
+  }, [matched, onDone])
 
-  // A view that goes empties the code field, whatever closed it.
-  useEffect(() => {
-    const node = code.current
-    return () => {
-      if (node !== null) {
-        node.value = ''
-      }
+  // A code the field no longer shows takes its value with it, however the
+  // field leaves the page.
+  const holdCode = useCallback((node: HTMLInputElement | null) => {
+    if (node === null && code.current !== null) {
+      code.current.value = ''
     }
+    code.current = node
   }, [])
 
-  const expiresAt = state === 'waiting' && ownFlow?.kind === 'device' ? ownFlow.expires_at : undefined
+  const expiresAt = matched?.state === 'waiting' && matched.kind === 'device' ? matched.expires_at : undefined
 
-  // The remaining time is recomputed once a minute while a code waits. The
-  // interval is cleared on unmount, and StrictMode's second mount owns the
-  // one that survives.
+  // The remaining time is read again when the code appears and recomputed
+  // once a minute afterwards. The interval is cleared on unmount, and
+  // StrictMode's second mount owns the one that survives.
   useEffect(() => {
     if (expiresAt === undefined) {
       return
     }
+    setNow(Date.now())
     const timer = window.setInterval(() => setNow(Date.now()), 60_000)
     return () => window.clearInterval(timer)
   }, [expiresAt])
 
+  // A code sent for the owned flow keeps the form checking until that flow
+  // leaves waiting or another flow takes its place.
+  useEffect(() => {
+    if (checking.current === null) {
+      return
+    }
+    if (matched !== null && matched.flow_id === checking.current && matched.state === 'waiting') {
+      return
+    }
+    checking.current = null
+    setCheckingShown(false)
+  }, [matched])
+
+  // stop is the close intent the dialog lifts through stopRef: it cancels
+  // only the flow this view owns and still shows waiting, and it notes a
+  // flow the gateway is already saving so its done still speaks. A request
+  // still in flight is abandoned, and its answer cancels what it created.
+  const stop = () => {
+    if (pending !== null) {
+      abandoned.current = pending
+    }
+    if (flowId === null) {
+      return
+    }
+    const current = store.get().signIn
+    if (current === null || current.flow_id !== flowId) {
+      return
+    }
+    if (current.state === 'waiting') {
+      void api.signInCancel(flowId).catch((cause: unknown) => toasts.push('error', errorText(cause)))
+      return
+    }
+    if (current.state === 'saving') {
+      watchSignIn(flowId)
+    }
+  }
+
+  // The dialog calls this view's stop from its close and method-switch
+  // paths. The cleanup only lets the door close behind the view; it never
+  // cancels a flow (Ruling M9).
+  useEffect(() => {
+    if (stopRef === undefined) {
+      return
+    }
+    stopRef.current = stop
+    return () => {
+      if (stopRef.current === stop) {
+        stopRef.current = null
+      }
+    }
+  })
+
   // A browser flow with a code field offers the field in the flow's own
   // form; the view never takes the focus for it, because the page, not the
   // field, is the first thing the person has to open.
-  const codeShown = state === 'waiting' && ownFlow?.kind === 'browser' && ownFlow.code_entry === true
+  const codeShown = matched?.state === 'waiting' && matched.kind === 'browser' && matched.code_entry === true
 
   // startAgain is the view's own start: the Start button and Try again both
   // send the request from their click handler (Ruling M9).
   const startAgain = () => {
     setStartFailure(null)
     setFlowId(null)
+    lastOwn.current = null
+    checking.current = null
+    setCheckingShown(false)
     setPending(startFlow(api, store, target))
   }
 
-  // cancel stops a flow the person leaves: only a waiting flow is
-  // cancellable, and only the dialog's own cancel path calls this, never a
-  // cleanup (Ruling M9).
+  // cancel is the view's own close button: the same stop the dialog uses,
+  // then back to the list.
   const cancel = () => {
-    if (ownFlow !== null && ownFlow.state === 'waiting') {
-      void api.signInCancel(ownFlow.flow_id).catch((cause: unknown) => toasts.push('error', errorText(cause)))
-    }
+    stop()
     if (code.current !== null) {
       code.current.value = ''
     }
@@ -209,7 +318,7 @@ export default function OAuthFlow({
   // and empties it again on a refusal.
   const sendCode = async () => {
     const node = code.current
-    if (node === null || ownFlow === null || sending.current) {
+    if (node === null || matched === null || checking.current !== null) {
       return
     }
     if (withinReflex(performance.now(), started.current, Number.NEGATIVE_INFINITY)) {
@@ -222,11 +331,14 @@ export default function OAuthFlow({
       node.focus()
       return
     }
-    sending.current = true
+    checking.current = matched.flow_id
+    setCheckingShown(true)
     try {
-      await api.signInCode(ownFlow.flow_id, value)
+      await api.signInCode(matched.flow_id, value)
       setCodeRefusal(null)
     } catch (cause) {
+      checking.current = null
+      setCheckingShown(false)
       setCodeRefusal(errorText(cause))
       // The field takes the focus again, so a screen reader reads the
       // refusal it now describes. A dialog that stands over this one owns
@@ -235,8 +347,6 @@ export default function OAuthFlow({
         node.blur()
         node.focus()
       }
-    } finally {
-      sending.current = false
     }
   }
 
@@ -285,8 +395,13 @@ export default function OAuthFlow({
     )
   }
 
-  const href = ownFlow === null ? null : webHref(ownFlow.verification_url ?? '')
-  const idle = ownFlow === null && pending === null && startFailure === null
+  const href = matched === null ? null : webHref(matched.verification_url ?? '')
+  const idle = flowId === null && pending === null && startFailure === null
+  // A start on this provider replaces the gateway's one flow, so an idle
+  // view says what it would stop before the person commits to it.
+  const otherWaiting =
+    idle && flow !== null && flow.state === 'waiting' && flow.provider !== target.id ? flow : null
+  const actionsShown = !codeShown && matched?.state !== 'saving' && matched?.state !== 'done'
 
   return (
     <div className={modal.form}>
@@ -297,6 +412,11 @@ export default function OAuthFlow({
       {idle ? (
         <>
           <p className={modal.message}>Crush starts the sign-in and shows what to do next.</p>
+          {otherWaiting === null ? null : (
+            <p className={modal.message}>
+              This stops the sign-in to {otherWaiting.provider_name || otherWaiting.provider} that is waiting.
+            </p>
+          )}
           <div>
             <button type="button" className={modal.primary} data-autofocus="" onClick={startAgain} onKeyDown={onButtonKey}>
               Start the sign-in
@@ -304,13 +424,13 @@ export default function OAuthFlow({
           </div>
         </>
       ) : null}
-      {ownFlow === null && pending !== null && startFailure === null ? (
+      {flowId === null && pending !== null && startFailure === null ? (
         <p className={modal.message}>Starting the sign-in…</p>
       ) : null}
-      {state === 'waiting' && ownFlow?.kind === 'device' ? (
+      {matched?.state === 'waiting' && matched.kind === 'device' ? (
         <>
           <p className={modal.message}>Enter this code on the provider&apos;s page:</p>
-          <code className={styles.code}>{ownFlow.user_code}</code>
+          <code className={styles.code}>{matched.user_code}</code>
           <div className={styles.row}>
             {href === null ? null : (
               <a className={styles.link} href={href} target="_blank" rel="noopener noreferrer">
@@ -318,13 +438,13 @@ export default function OAuthFlow({
               </a>
             )}
             <span onKeyDownCapture={onButtonKey}>
-              <CopyButton text={ownFlow.user_code ?? ''} label="Copy the code" />
+              <CopyButton text={matched.user_code ?? ''} label="Copy the code" />
             </span>
           </div>
           {expiresAt === undefined ? null : <p className={modal.message}>{expiryText(expiresAt, now)}</p>}
         </>
       ) : null}
-      {state === 'waiting' && ownFlow?.kind === 'browser' ? (
+      {matched?.state === 'waiting' && matched.kind === 'browser' ? (
         <>
           <p className={modal.message}>Finish the sign-in on the provider&apos;s page.</p>
           {href === null ? null : (
@@ -335,12 +455,12 @@ export default function OAuthFlow({
               <span className={styles.host}>{hostOf(href)}</span>
             </p>
           )}
-          {ownFlow.code_entry ? (
+          {matched.code_entry ? (
             <form className={modal.form} onSubmit={onSubmit}>
               <label className={modal.field}>
                 Code from the page
                 <input
-                  ref={code}
+                  ref={holdCode}
                   className={modal.input}
                   type="text"
                   autoComplete="off"
@@ -365,29 +485,35 @@ export default function OAuthFlow({
                 <button type="button" className={modal.button} onClick={cancel} onKeyDown={onButtonKey}>
                   Cancel
                 </button>
-                <button type="submit" className={modal.button} onKeyDown={onButtonKey}>
-                  Send the code
+                <button
+                  type="submit"
+                  className={modal.button}
+                  aria-disabled={checkingShown}
+                  onKeyDown={onButtonKey}
+                >
+                  {checkingShown ? 'Checking the code…' : 'Send the code'}
                 </button>
               </div>
             </form>
           ) : null}
         </>
       ) : null}
-      {state === 'saving' ? <p className={modal.message}>Saving the sign-in…</p> : null}
-      {state === 'error' ? <p className={modal.error}>{ownFlow?.error ?? failedText}</p> : null}
+      {matched?.state === 'saving' ? <p className={modal.message}>Saving the sign-in…</p> : null}
+      {state === 'error' ? <p className={modal.error}>{ended?.error ?? failedText}</p> : null}
       {state === 'cancelled' ? <p className={modal.message}>{cancelledText}</p> : null}
-      {codeShown ? null : (
+      {replaced && state !== 'error' && state !== 'cancelled' ? <p className={modal.message}>{replacedText}</p> : null}
+      {actionsShown ? (
         <div className={modal.actions}>
-          {state === 'error' || state === 'cancelled' || startFailure !== null ? (
+          {state === 'error' || state === 'cancelled' || replaced || startFailure !== null ? (
             <button type="button" className={modal.primary} onClick={startAgain} onKeyDown={onButtonKey}>
               Try again
             </button>
           ) : null}
           <button type="button" className={modal.button} onClick={cancel} onKeyDown={onButtonKey}>
-            {state === 'waiting' ? 'Cancel' : 'Back'}
+            {matched?.state === 'waiting' ? 'Cancel' : 'Back'}
           </button>
         </div>
-      )}
+      ) : null}
     </div>
   )
 }

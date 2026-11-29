@@ -12,6 +12,7 @@ import ConversationContainer from './conversation/ConversationContainer'
 import { createInteractionApi } from './interactions/api'
 import SecurePromptDialog from './interactions/SecurePromptDialog'
 import SignInDialog from './interactions/signin/SignInDialog'
+import SignInWatch from './interactions/signin/SignInWatch'
 import { SignInContext, createSignInLauncher } from './interactions/signin/launcher'
 import AppFrame from './layout/AppFrame'
 import SidebarContainer from './sidebar/SidebarContainer'
@@ -82,6 +83,7 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
         </AppFrame>
       </div>
       <Toaster toasts={toasts} />
+      <SignInWatch store={store} />
       {signInRequest !== null ? (
         <div {...signInInert}>
           <SignInDialog api={interactions} store={store} launcher={launcher} request={signInRequest} />
