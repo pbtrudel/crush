@@ -8,7 +8,12 @@ import { createComposerApi } from '../composer/api'
 import ComposerContainer from '../composer/ComposerContainer'
 import { createPending, type Pending } from '../composer/pending'
 import { lastUserPrompt } from '../composer/recall'
+import { createInteractionApi } from '../interactions/api'
+import InteractionDock from '../interactions/InteractionDock'
+import { createResolver } from '../interactions/resolve'
 import {
+  permissionFor,
+  questionFor,
   visibleMessages,
   visibleSessionError,
   type AppState,
@@ -160,6 +165,29 @@ export default function ConversationContainer({ client, store, storage }: Conver
     setEditorFocus((tick) => tick + 1)
     store.dismissError()
   }, [store])
+  const toasts = useToasts()
+  // The one answer path the approval and question cards share.
+  const resolver = useMemo(
+    () => createResolver(createInteractionApi(client), store, toasts),
+    [client, store, toasts],
+  )
+  // A card for the session on screen stands in for the composer.
+  const concealed = useStore(
+    store,
+    (state) => permissionFor(state, sessionId) !== null || questionFor(state, sessionId) !== null,
+  )
+  // giveEditorFocus is the dock's hand-back: the last card left while it
+  // held the focus, so the editor that was hidden under it takes it again.
+  const giveEditorFocus = useCallback(() => setEditorFocus((tick) => tick + 1), [])
+  // stopRun is the dock's Stop: the composer that carried the turn's own is
+  // concealed with the card.
+  const composerApi = useMemo(() => createComposerApi(client), [client])
+  const stopRun = useCallback(() => {
+    if (sessionId === null) {
+      return
+    }
+    composerApi.cancel(sessionId).catch((cause: unknown) => toasts.push('error', errorText(cause)))
+  }, [composerApi, sessionId, toasts])
   return (
     <div className={styles.column}>
       <SessionConversation
@@ -172,6 +200,13 @@ export default function ConversationContainer({ client, store, storage }: Conver
         sent={sessionId === null ? null : (lastSent[sessionId] ?? null)}
         onDismissError={dismissError}
       />
+      <InteractionDock
+        sessionId={sessionId}
+        store={store}
+        resolver={resolver}
+        onCardClosed={giveEditorFocus}
+        onStop={stopRun}
+      />
       <ComposerContainer
         sessionId={sessionId}
         client={client}
@@ -181,6 +216,7 @@ export default function ConversationContainer({ client, store, storage }: Conver
         onSent={onSent}
         onRun={onRun}
         editorFocus={editorFocus}
+        concealed={concealed}
       />
     </div>
   )

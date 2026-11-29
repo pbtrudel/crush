@@ -1709,4 +1709,57 @@ describe('Composer', () => {
       urls.restore()
     }
   })
+
+  it('conceals itself without unmounting the editor', () => {
+    const storage = memoryStorage()
+    const view = render(<Composer {...props({ storage })} />)
+    const editor = screen.getByRole('textbox', { name: 'Message' })
+    typeText(editor, 'half a thought')
+    expect(editor.closest('[data-composer]')).toHaveAttribute('data-concealed', 'false')
+    view.rerender(<Composer {...props({ storage, concealed: true })} />)
+    const root = editor.closest('[data-composer]')
+    expect(root).toHaveAttribute('data-concealed', 'true')
+    // Out of the tab order and the accessibility tree, without an unmount.
+    expect(getComputedStyle(root as Element).display).toBe('none')
+    expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'Message', hidden: true })).toBe(editor)
+    expect(editor).toHaveTextContent('half a thought')
+    view.rerender(<Composer {...props({ storage })} />)
+    expect(root).toHaveAttribute('data-concealed', 'false')
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBe(editor)
+    expect(editor).toHaveTextContent('half a thought')
+  })
+
+  it('keeps the attachments and the undo history while concealed', async () => {
+    const storage = memoryStorage()
+    const view = render(<Composer {...props({ storage })} />)
+    const editor = screen.getByRole('textbox', { name: 'Message' })
+    await waitFor(() => expect(editor).toHaveAttribute('data-extras', extrasMarker))
+    typeText(editor, 'oops')
+    await userEvent.upload(screen.getByLabelText('Attach files'), new File(['x'], 'keep.txt'))
+    view.rerender(<Composer {...props({ storage, concealed: true })} />)
+    expect(within(editor.closest('[data-composer]') as HTMLElement).getByText('keep.txt')).toBeInTheDocument()
+    view.rerender(<Composer {...props({ storage })} />)
+    await act(async () => {
+      editorIn(editor).dispatchCommand(UNDO_COMMAND, undefined)
+    })
+    expect(readDraft(editorIn(editor)).parts).toEqual([])
+  })
+
+  it('takes no Enter while concealed', async () => {
+    const storage = memoryStorage()
+    const onSubmit = vi.fn(async () => true)
+    const view = render(<Composer {...props({ storage, onSubmit })} />)
+    const editor = screen.getByRole('textbox', { name: 'Message' })
+    typeText(editor, 'keep me')
+    view.rerender(<Composer {...props({ storage, onSubmit, concealed: true })} />)
+    pressKey(editor, 'Enter')
+    await act(async () => undefined)
+    expect(onSubmit).not.toHaveBeenCalled()
+    // Shown again, the same editor still sends what it held.
+    view.rerender(<Composer {...props({ storage, onSubmit })} />)
+    pressKey(editor, 'Enter')
+    await act(async () => undefined)
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+  })
 })

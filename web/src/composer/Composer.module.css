@@ -37,6 +37,11 @@
   --drop-border: var(--dsw-alias-state-business-primary);
 }
 
+/* A card stands in for the composer; the editor stays mounted under it. */
+.concealed {
+  display: none;
+}
+
 .form {
   display: flex;
   flex: 1 1 auto;

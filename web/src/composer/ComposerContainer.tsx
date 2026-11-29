@@ -49,6 +49,8 @@ export interface ComposerContainerProps {
   // editorFocus is a counter the conversation bumps after its error row
   // goes, so the editor takes the focus back instead of the body.
   editorFocus?: number
+  // concealed hides the composer while a card for the session shows.
+  concealed?: boolean
 }
 
 const noQueue: string[] = []
@@ -111,6 +113,7 @@ export default function ComposerContainer({
   onRun,
   pending: sharedPending,
   editorFocus = 0,
+  concealed = false,
 }: ComposerContainerProps) {
   const api = useMemo(() => createComposerApi(client), [client])
   const [ownPending] = useState(createPending)
@@ -694,6 +697,7 @@ export default function ComposerContainer({
         </>
       }
       above={above}
+      concealed={concealed}
       focusEditor={focusTick + editorFocus}
       onEscape={() => {
         if (showPlan) {
