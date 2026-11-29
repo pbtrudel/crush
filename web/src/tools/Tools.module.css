@@ -143,6 +143,14 @@
   cursor: pointer;
 }
 
+/* The side panel actions under a file row's body. */
+.panelActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
 .note {
   margin: 0;
   color: var(--dsw-alias-label-secondary);
