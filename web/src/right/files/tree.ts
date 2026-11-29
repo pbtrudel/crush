@@ -298,13 +298,15 @@ export function createFileTree(api: Pick<RightApi, 'listDirectory'>): FileTreeSt
       // before the tree can draw it. They are read in order from the root
       // down: read in parallel, a new child's answer could land before its
       // parent's fresh listing named it, and be dropped as a missing child.
-      // A folder that is gone is forgotten by that listing, so the answer
-      // says whether there is still something to reveal.
-      for (const dir of ['', ...chain.slice(0, -1)]) {
-        await readAfter(dir)
-      }
-      if (!store.get().expanded.includes(path)) {
-        return
+      // A folder that is gone is forgotten by that listing, with everything
+      // under it, so the loop stops there: a read below it would only
+      // answer 404, and the target is gone with it anyway.
+      const dirs = ['', ...chain.slice(0, -1)]
+      for (let index = 0; index < dirs.length; index++) {
+        await readAfter(dirs[index])
+        if (!store.get().expanded.includes(chain[index])) {
+          return
+        }
       }
       // The target itself is read now rather than queued: a read a forget
       // crossed is no answer for it, and would leave the folder loading.

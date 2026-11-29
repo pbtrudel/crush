@@ -74,6 +74,33 @@ describe('createFileTree', () => {
     expect(tree.get().levels['internal/fresh']?.state).toBe('ready')
   })
 
+  // The chain is read from the root down, so a fresh listing can drop a
+  // folder on the way: the folders below it went with it, and reading one
+  // would only answer 404.
+  it('stops a reveal at the first folder the fresh listing dropped', async () => {
+    const answers: Record<string, string[]> = {
+      '': ['internal'],
+      internal: ['parser'],
+      'internal/parser': ['deep'],
+    }
+    const listDirectory = vi.fn(async (path: string) => {
+      const names = answers[path]
+      if (names === undefined) {
+        throw new HttpError(404, 'not_found', 'server text')
+      }
+      return listing(path, names)
+    })
+    const tree = createFileTree({ listDirectory })
+    await tree.load('')
+    await tree.load('internal')
+    await tree.load('internal/parser')
+    answers[''] = []
+    await tree.reveal('internal/parser/deep')
+    expect(listDirectory.mock.calls.slice(3).map(([path]) => path), 'the root is the only read left').toEqual([''])
+    expect(tree.get().expanded, 'the gone folder took its expansion with it').toEqual([])
+    expect(tree.get().levels.internal).toBeUndefined()
+  })
+
   it('drops a reveal the fresh listing no longer names', async () => {
     const answers: Record<string, string[]> = { '': ['internal'], internal: ['parser'] }
     const listDirectory = vi.fn(async (path: string) => {
