@@ -66,6 +66,28 @@ func TestSecurePromptAnswerDelivers(t *testing.T) {
 	}
 }
 
+// TestSecurePromptAnswerPublishesTheFreshSet pins the web dialog's carry:
+// the answer route forgets the prompt and publishes the open set before it
+// answers, so an answered prompt cannot come back in the next frame and a
+// reload restores none of it.
+func TestSecurePromptAnswerPublishesTheFreshSet(t *testing.T) {
+	t.Parallel()
+	g, f := startTest(t)
+	c := dialStream(t, g, "")
+	_ = readFrame(t, c)
+	f.AddPinentryPrompt(pinentryReq("p1"))
+	_ = nextFrameOfType(t.Context(), t, c, frameSecurePrompt)
+	rsp, _ := doJSON(t, authedClient(t, g), http.MethodPost, g.URL()+"/api/pinentry/answer", `{"id":"p1","secret":"`+testSecret+`"}`)
+	rsp.Body.Close()
+	require.Equal(t, http.StatusNoContent, rsp.StatusCode)
+	require.Empty(t, g.pending.securePrompts(), "the answer forgets the prompt at once")
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	fr := nextFrameOfType(ctx, t, c, frameSecurePrompt)
+	require.JSONEq(t, `{"prompts":[]}`, string(fr.Payload), "the fresh set is published at once")
+	require.NotContains(t, bootstrapJSON(t, g), `"id":"p1"`, "a reload does not restore an answered prompt")
+}
+
 func TestSecurePromptAnsweredElsewhere409(t *testing.T) {
 	t.Parallel()
 	g, f := startTest(t)

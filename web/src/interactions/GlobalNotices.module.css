@@ -1,0 +1,38 @@
+/* Notices sit in the conversation column for every session: a security
+ * key waiting for a touch and (Task 13) an AWS SSO refresh. The surface
+ * is opaque; the inks are pinned by theme/interactionColors.test.ts. */
+.notices {
+  --notice-surface: var(--dsw-alias-bg-layer-1);
+  --notice-fg: var(--dsw-alias-label-primary);
+  --notice-secondary-fg: var(--dsw-alias-label-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 16px 8px;
+}
+
+[data-ds-theme='dark'] .notices {
+  --notice-surface: var(--dsw-alias-bg-layer-2);
+}
+
+.notice {
+  padding: 10px 14px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--notice-surface);
+  color: var(--notice-fg);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.message {
+  margin: 0;
+  color: var(--notice-secondary-fg);
+  overflow-wrap: anywhere;
+}

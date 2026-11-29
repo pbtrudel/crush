@@ -1,15 +1,39 @@
 import { act, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from './App'
 import type { ApiClient } from './api/http'
 import type { StreamClient } from './api/stream'
-import type { SessionRow } from './api/wire'
+import type { SecurePrompt, SessionRow } from './api/wire'
 import { useGateway, type Gateway } from './app/useGateway'
 import { createAppStore } from './store/app'
 import { memoryStorage } from './app/storage'
+import { setMediaQueryMatches } from './test/mediaQueries'
 
 vi.mock('./app/useGateway', () => ({ useGateway: vi.fn() }))
+
+const narrowQuery = '(max-width: 767px)'
+
+const gpgPrompt: SecurePrompt = {
+  source: 'pinentry',
+  id: 'g1',
+  kind: 'passphrase',
+  title: 'GPG passphrase',
+  message: 'Unlock',
+  details: [],
+  retry: '',
+}
+
+const touchPrompt: SecurePrompt = {
+  source: 'ssh',
+  id: 't1',
+  kind: 'touch',
+  title: 'Security key',
+  message: 'Confirm user presence for key ED25519-SK',
+  details: [],
+  retry: '',
+}
 
 function gateway(overrides: Partial<Gateway> = {}): Gateway {
   return {
@@ -125,5 +149,74 @@ describe('App', () => {
     // One Dismiss for the row, and it is the log's: no shell alert draws a
     // second one above the conversation.
     expect(screen.getAllByRole('button', { name: 'Dismiss' })).toEqual([dismiss])
+  })
+
+  it('puts the shell behind an open secure prompt', () => {
+    const store = createAppStore(memoryStorage())
+    vi.mocked(useGateway).mockReturnValue(gateway({ store }))
+    render(<App />)
+    act(() => {
+      store.applyFrame({ seq: 1, type: 'secure_prompt', payload: { prompts: [gpgPrompt] } })
+    })
+    expect(screen.getByRole('dialog', { name: 'GPG passphrase' })).toBeInTheDocument()
+    expect(screen.getByTestId('app-frame').closest('[data-shell]')).toHaveAttribute('inert')
+    // The toasts stay outside the inert shell, so their region keeps
+    // speaking while the dialog stands.
+    expect(screen.getByRole('region', { name: 'Notifications' }).closest('[inert]')).toBeNull()
+  })
+
+  it('gives the focus back to the opener when the dialog closes', async () => {
+    const store = createAppStore(memoryStorage())
+    vi.mocked(useGateway).mockReturnValue(gateway({ store }))
+    render(<App />)
+    const opener = screen.getByRole('button', { name: 'New Session' })
+    opener.focus()
+    expect(document.activeElement).toBe(opener)
+    act(() => {
+      store.applyFrame({ seq: 1, type: 'secure_prompt', payload: { prompts: [gpgPrompt] } })
+    })
+    // A button opener leaves the focus free for the field.
+    const field = screen.getByLabelText('Passphrase')
+    expect(document.activeElement).toBe(field)
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener))
+  })
+
+  // Ruling M7: a dialog takes the focus out of the drawer, so the drawer
+  // closes rather than keeping a key trap of its own behind it.
+  it('closes the mobile drawer when a dialog opens', async () => {
+    setMediaQueryMatches(narrowQuery, true)
+    const store = createAppStore(memoryStorage())
+    vi.mocked(useGateway).mockReturnValue(gateway({ store }))
+    render(<App />)
+    const frame = screen.getByTestId('app-frame')
+    await userEvent.click(screen.getByRole('button', { name: 'Open sidebar' }))
+    expect(frame).toHaveAttribute('data-drawer', 'true')
+    act(() => {
+      store.applyFrame({ seq: 1, type: 'secure_prompt', payload: { prompts: [gpgPrompt] } })
+    })
+    expect(screen.getByRole('dialog', { name: 'GPG passphrase' })).toBeInTheDocument()
+    expect(frame).toHaveAttribute('data-drawer', 'false')
+  })
+
+  // A touch frame is unrelated to the passphrase beside it: the half-typed
+  // secret stays in its field (Task 9 carry).
+  it('keeps a half-typed passphrase when a touch frame arrives', async () => {
+    const store = createAppStore(memoryStorage())
+    vi.mocked(useGateway).mockReturnValue(gateway({ store }))
+    render(<App />)
+    act(() => {
+      store.applyFrame({ seq: 1, type: 'secure_prompt', payload: { prompts: [gpgPrompt] } })
+    })
+    const field = screen.getByLabelText('Passphrase') as HTMLInputElement
+    await userEvent.type(field, 'half')
+    act(() => {
+      store.applyFrame({ seq: 2, type: 'secure_prompt', payload: { prompts: [{ ...gpgPrompt }, touchPrompt] } })
+    })
+    expect(field.value).toBe('half')
+    expect(screen.getByRole('region', { name: 'Security key' })).toHaveTextContent(
+      'Confirm user presence for key ED25519-SK',
+    )
   })
 })

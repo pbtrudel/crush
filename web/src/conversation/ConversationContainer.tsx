@@ -10,6 +10,7 @@ import { createPending, type Pending } from '../composer/pending'
 import { lastUserPrompt } from '../composer/recall'
 import { stopTurn } from '../composer/stop'
 import { createInteractionApi } from '../interactions/api'
+import GlobalNotices from '../interactions/GlobalNotices'
 import InteractionDock from '../interactions/InteractionDock'
 import { createResolver } from '../interactions/resolve'
 import {
@@ -195,6 +196,7 @@ export default function ConversationContainer({ client, store, storage }: Conver
         sent={sessionId === null ? null : (lastSent[sessionId] ?? null)}
         onDismissError={dismissError}
       />
+      <GlobalNotices store={store} />
       <InteractionDock
         sessionId={sessionId}
         store={store}

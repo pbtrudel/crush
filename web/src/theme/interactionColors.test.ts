@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import approvalCss from '../interactions/ApprovalCard.module.css?raw'
+import noticesCss from '../interactions/GlobalNotices.module.css?raw'
+import modalCss from '../interactions/Modal.module.css?raw'
 import questionCss from '../interactions/QuestionCard.module.css?raw'
 import diffCss from '../tools/DiffView.module.css?raw'
 import { contrast, rgbOf, vars } from './contrast'
@@ -171,5 +173,50 @@ describe('the diff inside a card', () => {
     expect(darkLocal.get('diff-del-fg')).toBe(
       'color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100))',
     )
+  })
+})
+
+describe('dialog and notice colours', () => {
+  const sheets: [string, string, [string, string][]][] = [
+    [
+      'modal',
+      modalCss,
+      [
+        ['modal-fg', 'modal-surface'],
+        ['modal-secondary-fg', 'modal-surface'],
+        ['modal-error-fg', 'modal-surface'],
+        ['modal-primary-fg', 'modal-primary-bg'],
+      ],
+    ],
+    [
+      'notices',
+      noticesCss,
+      [
+        ['notice-fg', 'notice-surface'],
+        ['notice-secondary-fg', 'notice-surface'],
+      ],
+    ],
+  ]
+  for (const [name, css, pairs] of sheets) {
+    const { lightLocal, darkLocal } = themes(css)
+    it(`keeps the ${name} inks at 4.5:1 in both themes`, () => {
+      expect(below(light, lightLocal, pairs)).toEqual([])
+      expect(below(dark, darkLocal, pairs)).toEqual([])
+    })
+  }
+
+  // A dialog and a notice are only legible if nothing behind them shows
+  // through, in either theme: both paint the theme's own layer token.
+  it('paints the dialog and the notices on opaque surfaces', () => {
+    const modal = themes(modalCss)
+    expect(modal.lightLocal.get('modal-surface')).toBe('var(--dsw-alias-bg-layer-1)')
+    expect(rgbOf(modal.lightLocal.get('modal-surface') ?? '', light)).toEqual([255, 255, 255])
+    expect(modal.darkLocal.get('modal-surface')).toBe('var(--dsw-alias-bg-layer-2)')
+    expect(rgbOf(modal.darkLocal.get('modal-surface') ?? '', dark)).toEqual([44, 44, 46])
+    const notices = themes(noticesCss)
+    expect(notices.lightLocal.get('notice-surface')).toBe('var(--dsw-alias-bg-layer-1)')
+    expect(rgbOf(notices.lightLocal.get('notice-surface') ?? '', light)).toEqual([255, 255, 255])
+    expect(notices.darkLocal.get('notice-surface')).toBe('var(--dsw-alias-bg-layer-2)')
+    expect(rgbOf(notices.darkLocal.get('notice-surface') ?? '', dark)).toEqual([44, 44, 46])
   })
 })

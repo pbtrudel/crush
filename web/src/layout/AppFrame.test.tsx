@@ -131,6 +131,27 @@ describe('AppFrame', () => {
     expect(main?.hasAttribute('inert')).toBe(false)
   })
 
+  // Ruling M7: a dialog covers the frame and takes the focus, so the
+  // drawer it may hold closes instead of keeping a key trap behind it.
+  it('closes the narrow drawer when a dialog covers the frame', async () => {
+    const user = userEvent.setup()
+    setMediaQueryMatches(narrowQuery, true)
+    const { rerender } = render(
+      <AppFrame sidebar={<p>sidebar</p>}>
+        <p>conversation</p>
+      </AppFrame>,
+    )
+    const frame = screen.getByTestId('app-frame')
+    await user.click(screen.getByRole('button', { name: 'Open sidebar' }))
+    expect(frame.getAttribute('data-drawer')).toBe('true')
+    rerender(
+      <AppFrame sidebar={<p>sidebar</p>} covered>
+        <p>conversation</p>
+      </AppFrame>,
+    )
+    expect(frame.getAttribute('data-drawer')).toBe('false')
+  })
+
   it('returns focus to the opener when the drawer close button is used', async () => {
     const user = userEvent.setup()
     setMediaQueryMatches(narrowQuery, true)

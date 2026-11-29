@@ -1,0 +1,230 @@
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { StrictMode, useRef, useState } from 'react'
+import { describe, expect, it, vi } from 'vitest'
+
+import Modal from './Modal'
+
+function Harness({ onEscape }: { onEscape?: () => void }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Open
+      </button>
+      {open ? (
+        <Modal labelledBy="t" onEscape={onEscape ?? (() => setOpen(false))}>
+          <h2 id="t">Unlock</h2>
+          <input aria-label="Passphrase" data-autofocus="" />
+          <button type="button" onClick={() => setOpen(false)}>
+            Close
+          </button>
+        </Modal>
+      ) : null}
+    </>
+  )
+}
+
+// A text entry opener stands for the composer: a key typed on the way in
+// must not land in the field the dialog just put under the focus.
+function TextOpenerHarness() {
+  const [open, setOpen] = useState(false)
+  const editor = useRef<HTMLInputElement>(null)
+  return (
+    <>
+      <input aria-label="Editor" ref={editor} />
+      <button
+        type="button"
+        onClick={() => {
+          editor.current?.focus()
+          setOpen(true)
+        }}
+      >
+        Open
+      </button>
+      {open ? (
+        <Modal labelledBy="t" onEscape={() => setOpen(false)}>
+          <h2 id="t">Unlock</h2>
+          <input aria-label="Passphrase" data-autofocus="" />
+        </Modal>
+      ) : null}
+    </>
+  )
+}
+
+// A modal whose opener goes away while it stands: the focus it gives back
+// has nowhere to return to but the editor.
+function VanishingOpenerHarness() {
+  const [open, setOpen] = useState(false)
+  const [opener, setOpener] = useState(true)
+  return (
+    <>
+      <div data-composer="">
+        <div role="textbox" contentEditable="true" aria-label="Message" />
+      </div>
+      {opener ? (
+        <button type="button" onClick={() => setOpen(true)}>
+          Open
+        </button>
+      ) : null}
+      {open ? (
+        <Modal labelledBy="t" onEscape={() => setOpen(false)}>
+          <h2 id="t">Unlock</h2>
+          <button type="button" onClick={() => setOpener(false)}>
+            Vanish
+          </button>
+          <button type="button" onClick={() => setOpen(false)}>
+            Close
+          </button>
+        </Modal>
+      ) : null}
+    </>
+  )
+}
+
+// One prompt replaced by the next in a single commit: the closing dialog's
+// hand-back must not pull the focus out of the one that took it.
+function PromptSwapHarness() {
+  const [open, setOpen] = useState(false)
+  const [id, setId] = useState('a')
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Open
+      </button>
+      {open ? (
+        <Modal key={id} labelledBy="t" onEscape={() => setOpen(false)}>
+          <h2 id="t">Prompt {id}</h2>
+          <button type="button" onClick={() => setId('b')}>
+            Swap
+          </button>
+          <input aria-label={`Field ${id}`} data-autofocus="" />
+        </Modal>
+      ) : null}
+    </>
+  )
+}
+
+describe('Modal', () => {
+  it('takes the focus, keeps Tab inside and gives the focus back', async () => {
+    render(<Harness />)
+    const opener = screen.getByRole('button', { name: 'Open' })
+    await userEvent.click(opener)
+    const dialog = screen.getByRole('dialog', { name: 'Unlock' })
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(document.activeElement).toBe(screen.getByLabelText('Passphrase'))
+    await userEvent.tab()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }))
+    await userEvent.tab()
+    expect(document.activeElement).toBe(screen.getByLabelText('Passphrase'))
+    await userEvent.tab({ shift: true })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }))
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener))
+  })
+
+  it('keeps the focus where it is when StrictMode remounts it', async () => {
+    render(
+      <StrictMode>
+        <Harness />
+      </StrictMode>,
+    )
+    const opener = screen.getByRole('button', { name: 'Open' })
+    await userEvent.click(opener)
+    // The first mount's cleanup queues its hand-back; a remount that found
+    // the focus already inside must not give it away.
+    expect(screen.getByRole('dialog', { name: 'Unlock' })).toBeInTheDocument()
+    expect(document.activeElement).toBe(screen.getByLabelText('Passphrase'))
+    expect(document.activeElement).not.toBe(opener)
+  })
+
+  it('focuses itself, not the field, when the opener writes text', async () => {
+    render(<TextOpenerHarness />)
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }))
+    const dialog = screen.getByRole('dialog', { name: 'Unlock' })
+    expect(document.activeElement).toBe(dialog)
+    expect(document.activeElement).not.toBe(screen.getByLabelText('Passphrase'))
+  })
+
+  it('keeps an Escape that ends a composition', () => {
+    const onEscape = vi.fn()
+    render(
+      <Modal labelledBy="t" onEscape={onEscape}>
+        <h2 id="t">Unlock</h2>
+      </Modal>,
+    )
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape', isComposing: true })
+    expect(onEscape).not.toHaveBeenCalled()
+  })
+
+  it('keeps an Escape that the key itself repeats', () => {
+    const onEscape = vi.fn()
+    render(
+      <Modal labelledBy="t" onEscape={onEscape}>
+        <h2 id="t">Unlock</h2>
+        <input aria-label="Passphrase" data-autofocus="" />
+      </Modal>,
+    )
+    fireEvent.keyDown(screen.getByLabelText('Passphrase'), { key: 'Escape', repeat: true })
+    expect(onEscape).not.toHaveBeenCalled()
+  })
+
+  // The frame's own window key handlers (the drawer's Tab trap, the
+  // toast region's Escape) sit above the modal; a Tab inside the dialog
+  // must not reach them (Ruling M7).
+  it('stops Tab and Escape where they bubble', () => {
+    const onEscape = vi.fn()
+    render(
+      <Modal labelledBy="t" onEscape={onEscape}>
+        <h2 id="t">Unlock</h2>
+        <input aria-label="Passphrase" data-autofocus="" />
+      </Modal>,
+    )
+    const seen = vi.fn()
+    window.addEventListener('keydown', seen)
+    try {
+      fireEvent.keyDown(screen.getByLabelText('Passphrase'), { key: 'x' })
+      expect(seen).toHaveBeenCalledTimes(1)
+      fireEvent.keyDown(screen.getByLabelText('Passphrase'), { key: 'Tab' })
+      fireEvent.keyDown(screen.getByLabelText('Passphrase'), { key: 'Escape' })
+      expect(seen).toHaveBeenCalledTimes(1)
+    } finally {
+      window.removeEventListener('keydown', seen)
+    }
+  })
+
+  it('gives the focus back to the editor when the opener is gone', async () => {
+    render(<VanishingOpenerHarness />)
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Vanish' }))
+    expect(screen.queryByRole('button', { name: 'Open' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    const editor = screen.getByRole('textbox', { name: 'Message' })
+    await vi.waitFor(() => expect(document.activeElement).toBe(editor))
+  })
+
+  it('leaves the focus to the next prompt when one replaces another', async () => {
+    render(<PromptSwapHarness />)
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }))
+    expect(document.activeElement).toBe(screen.getByLabelText('Field a'))
+    // A click that does not move the focus: the second prompt mounts under
+    // the field the first held.
+    fireEvent.click(screen.getByRole('button', { name: 'Swap' }))
+    const field = screen.getByLabelText('Field b')
+    // The closing dialog's hand-back is queued a microtask out; the guard
+    // is what decides who keeps the focus.
+    await act(async () => undefined)
+    expect(document.activeElement).toBe(field)
+    expect(screen.getByRole('dialog', { name: 'Prompt b' })).toBeInTheDocument()
+  })
+
+  it('reports a busy dialog', () => {
+    render(
+      <Modal labelledBy="t" busy>
+        <h2 id="t">Unlock</h2>
+      </Modal>,
+    )
+    expect(screen.getByRole('dialog', { name: 'Unlock' })).toHaveAttribute('aria-busy', 'true')
+  })
+})
