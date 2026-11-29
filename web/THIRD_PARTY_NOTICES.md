@@ -49,6 +49,9 @@ its header comment and lists what changed:
   (`packages/client/ui-sidebar-documentpreview/src/client/image/ImageBody.module.css`).
 - `web/src/right/preview/pan.ts`
   (`packages/client/ui-sidebar-documentpreview/src/client/image/pan.ts`).
+- `web/src/right/review/ReviewTab.module.css`
+  (`packages/client/ui-deliverables/src/client/ReviewTab.module.css` and
+  `packages/client/ui-deliverables/src/client/FileDiff.module.css`).
 
 MIT License
 

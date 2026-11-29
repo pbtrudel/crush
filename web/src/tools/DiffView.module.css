@@ -43,6 +43,31 @@
   gap: 4px;
 }
 
+/* The review tab's diff fills its pane and scrolls there: no height cap
+ * of its own. */
+.wholeView {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.whole {
+  flex: 1 1 auto;
+  max-height: none;
+  min-height: 0;
+}
+
+/* Wrapping lines break inside the card instead of scrolling it. */
+.wrapped .line {
+  width: auto;
+  white-space: pre-wrap;
+}
+
+.wrapped .text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* A row is as wide as its longest line and never narrower than the card,
  * so a row's wash covers all of it while a long line scrolls sideways
  * instead of wrapping. */

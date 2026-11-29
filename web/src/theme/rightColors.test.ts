@@ -6,8 +6,10 @@ import treeCss from '../right/files/FileTree.module.css?raw'
 import guideCss from '../right/GuideTab.module.css?raw'
 import imageCss from '../right/preview/ImagePreview.module.css?raw'
 import previewCss from '../right/preview/Preview.module.css?raw'
+import reviewCss from '../right/review/ReviewTab.module.css?raw'
 import columnCss from '../right/RightColumn.module.css?raw'
 import toggleCss from '../right/RightToggle.module.css?raw'
+import diffCss from '../tools/DiffView.module.css?raw'
 import { contrast, rgbOf } from './contrast'
 import { below, darkSheet, lightSheet, themes } from './sheetContrast'
 
@@ -105,6 +107,17 @@ pinned('the image preview', imageCss, [
   ['image-status-fg', 'image-surface'],
   ['image-toggle-fg', 'image-surface'],
   ['image-toggle-fg', 'image-toggle-on-bg'],
+])
+
+pinned('the review tab', reviewCss, [
+  ['review-fg', 'review-surface'],
+  ['review-secondary-fg', 'review-surface'],
+  ['review-meta-fg', 'review-surface'],
+  ['review-add-fg', 'review-surface'],
+  ['review-del-fg', 'review-surface'],
+  ['review-fg', 'review-tool-on-bg'],
+  ['review-secondary-fg', 'review-tool-on-bg'],
+  ['review-fg', 'review-field-bg'],
 ])
 
 // P4 non-text: the pressed fill is a whisper on the surface, so the toggle's
@@ -236,6 +249,79 @@ describe('the file tree error ink', () => {
     expect(darkLocal.get('tree-error-fg')).toBe(
       'color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100))',
     )
+  })
+})
+
+// The counts sit on the tab's own surface, and the light success and error
+// tokens are 2.28:1 and 4.50:1 on white: they are the mixes DiffView already
+// spends on an added and a removed row, so the two sheets agree by test.
+describe('the review counts', () => {
+  it('pins the mixes', () => {
+    const { lightLocal, darkLocal } = themes(reviewCss)
+    expect(lightLocal.get('review-add-fg')).toBe(
+      'color-mix(in srgb, var(--dsw-static-green-500) 45%, var(--dsw-static-green-900))',
+    )
+    expect(lightLocal.get('review-del-fg')).toBe(
+      'color-mix(in srgb, var(--dsw-static-red-600) 85%, var(--dsw-static-red-900))',
+    )
+    expect(darkLocal.get('review-add-fg')).toBe('var(--dsw-alias-state-success-primary)')
+    expect(darkLocal.get('review-del-fg')).toBe(
+      'color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100))',
+    )
+  })
+
+  it('reuses the inks DiffView mixes for its rows', () => {
+    const review = themes(reviewCss)
+    const diff = themes(diffCss)
+    for (const [theme, reviewLocal, diffLocal] of [
+      ['light', review.lightLocal, diff.lightLocal],
+      ['dark', review.darkLocal, diff.darkLocal],
+    ] as const) {
+      expect(reviewLocal.get('review-add-fg'), `${theme} added ink`).toBe(diffLocal.get('diff-add-fg'))
+      expect(reviewLocal.get('review-del-fg'), `${theme} removed ink`).toBe(diffLocal.get('diff-del-fg'))
+    }
+  })
+})
+
+// P4 for the review tab: the diff it draws is the chat's DiffView, whose
+// added and removed rows carry an ink on the wash each row paints. The chat
+// pins the same pairs; the review tab is a second reader of those rules, and
+// the control inks (the focus ring) are the tab's own non-text signals.
+describe('the review diff', () => {
+  pinned('the diff rows', diffCss, [
+    ['diff-add-fg', 'diff-add-bg'],
+    ['diff-del-fg', 'diff-del-bg'],
+  ])
+
+  it('paints the added rows on the card and the removed ones on a red wash', () => {
+    const { lightLocal, darkLocal } = themes(diffCss)
+    expect(lightLocal.get('diff-add-bg')).toBe('var(--dsw-alias-bg-layer-1)')
+    expect(lightLocal.get('diff-del-bg')).toBe(
+      'color-mix(in srgb, var(--dsw-static-red-400) 12%, var(--dsw-alias-bg-layer-2))',
+    )
+    expect(darkLocal.get('diff-add-bg')).toBe('var(--dsw-alias-bg-layer-1)')
+    expect(darkLocal.get('diff-del-bg')).toBe(
+      'color-mix(in srgb, var(--dsw-static-red-400) 12%, var(--dsw-alias-bg-layer-2))',
+    )
+  })
+
+  // The focus ring marks a control without words: WCAG 1.4.11 asks 3:1 of
+  // it, and the ring stands on the tab's own surface.
+  it('rings the tab’s controls at 3:1 in both themes', () => {
+    for (const selector of ['.tool:focus-visible', '.selector:focus-visible', '.retry:focus-visible']) {
+      expect(rule(reviewCss, selector, 'outline')).toBe('2px solid var(--dsw-alias-state-business-primary)')
+    }
+    const { lightLocal, darkLocal } = themes(reviewCss)
+    for (const [theme, sheet, local] of [
+      ['light', lightSheet, lightLocal],
+      ['dark', darkSheet, darkLocal],
+    ] as const) {
+      const surface = rgbOf(local.get('review-surface') ?? '', sheet)
+      expect(
+        contrast(rgbOf('var(--dsw-alias-state-business-primary)', sheet), surface),
+        `${theme} focus ring`,
+      ).toBeGreaterThanOrEqual(3)
+    }
   })
 })
 

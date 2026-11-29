@@ -2,6 +2,7 @@ import type { ComponentType } from 'react'
 
 import FilesTab from './files/FilesTab'
 import PreviewTab from './preview/PreviewTab'
+import ReviewTab from './review/ReviewTab'
 import type { RightServices } from './services'
 import type { TabKind, TabRecord } from './tabs'
 
@@ -21,4 +22,4 @@ export type TabBodies = Partial<Record<Exclude<TabKind, 'guide'>, ComponentType<
 // tabBodies draws every kind but the guide, which the panel draws itself.
 // The guide offers only the kinds listed here, and a saved tab of a kind
 // with no body says it cannot be shown.
-export const tabBodies: TabBodies = { files: FilesTab, preview: PreviewTab }
+export const tabBodies: TabBodies = { files: FilesTab, preview: PreviewTab, review: ReviewTab }

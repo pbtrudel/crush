@@ -1,0 +1,176 @@
+/* Adapted from DeepSeek Harness
+ * packages/client/ui-deliverables/src/client/ReviewTab.module.css and the
+ * header and status rules of FileDiff.module.css at
+ * 4b399c39a6d1479cd84ca591b4d7c88e24d38a96 (MIT; see
+ * web/THIRD_PARTY_NOTICES.md). Kept: the 38px header under the strip
+ * with the file selector, the counts in the code font pushing the 28px
+ * tools to the end, and the status line. Changed: the selector is a
+ * native select (DSH's is a menu); no split view, no compare rotation,
+ * no native-open actions; the counts reuse DiffView's AA mixes (the light
+ * success and error tokens are below AA on white); the inks are local
+ * properties pinned by theme/rightColors.test.ts. */
+.review {
+  --review-surface: var(--dsw-alias-bg-base);
+  --review-fg: var(--dsw-alias-label-primary);
+  --review-secondary-fg: var(--dsw-alias-label-secondary);
+  --review-meta-fg: var(--dsw-alias-label-tertiary);
+  --review-add-fg: color-mix(in srgb, var(--dsw-static-green-500) 45%, var(--dsw-static-green-900));
+  --review-del-fg: color-mix(in srgb, var(--dsw-static-red-600) 85%, var(--dsw-static-red-900));
+  --review-tool-on-bg: var(--dsw-alias-markdown-tag);
+  --review-field-bg: var(--dsw-specific-input-major);
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--review-surface);
+  color: var(--review-fg);
+}
+
+[data-ds-theme='dark'] .review {
+  --review-add-fg: var(--dsw-alias-state-success-primary);
+  --review-del-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100));
+}
+
+.header {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 6px;
+  align-items: center;
+  box-sizing: border-box;
+  height: 38px;
+  padding: 0 6px 0 8px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+}
+
+.selector {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 60%;
+  height: 28px;
+  padding: 0 6px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--review-field-bg);
+  color: var(--review-fg);
+  font: inherit;
+  font-size: 12px;
+}
+
+.selectorLabel {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The counts take the slack beside the selector, so the tools stay at the
+ * header's end; without them the label above does the pushing. */
+.counts {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  margin-right: auto;
+  color: var(--review-meta-fg);
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.added {
+  color: var(--review-add-fg);
+}
+
+.deleted {
+  color: var(--review-del-fg);
+}
+
+.tools {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  align-items: center;
+}
+
+.tool {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--review-secondary-fg);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.tool[aria-pressed='true'] {
+  background: var(--review-tool-on-bg);
+  color: var(--review-fg);
+}
+
+.tool[aria-disabled='true'] {
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .tool:hover:not([aria-disabled='true']) {
+    background: var(--review-tool-on-bg);
+    color: var(--review-fg);
+  }
+}
+
+.tool:focus-visible,
+.selector:focus-visible,
+.retry:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+
+.status {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: 0;
+  padding: 16px;
+  color: var(--review-secondary-fg);
+  font-size: 13px;
+}
+
+.statusText {
+  margin: 0;
+}
+
+.retry {
+  padding: 2px 8px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--review-fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.note {
+  margin: 0;
+  padding: 6px 16px 0;
+  color: var(--review-meta-fg);
+  font-size: 12px;
+}
+
+.body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  padding: 8px 10px 12px;
+}
