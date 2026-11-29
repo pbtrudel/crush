@@ -205,6 +205,30 @@ describe('ReviewTab', () => {
     expect(open).not.toHaveBeenCalled()
   })
 
+  // Ruling R13 and R9, folded in from Task 13's review: a file the session
+  // changed at <wd>/C:notes.txt maps to the relative path C:notes.txt, which
+  // the gateway reads as a volume and refuses. The absolute history path
+  // the list carries does not say so, so the refusal is read off the
+  // relative path the Open control would ask for.
+  it('never opens a top-level name the gateway refuses', async () => {
+    const open = vi.fn()
+    const services = rightServices(
+      fakeRightApi({
+        sessionFiles: vi.fn(async () => [
+          { path: '/repo/C:notes.txt', versions: 1, additions: 1, removals: 0, updated_at: 3 },
+        ]),
+      }),
+    )
+    render(
+      <ReviewTab tab={tabOf('')} sessionId="s1" services={services} open={open} retarget={vi.fn()} />,
+    )
+    const refused = await screen.findByRole('button', { name: 'Open C:notes.txt' })
+    expect(refused).toHaveAttribute('aria-disabled', 'true')
+    expect(refused).toHaveAttribute('title', 'This name cannot be opened in the side panel.')
+    await userEvent.click(refused)
+    expect(open).not.toHaveBeenCalled()
+  })
+
   // Task 12 carry: a target the list does not name has no changes to show.
   // Falling back to the first file would draw another file's diff under
   // this tab's name.

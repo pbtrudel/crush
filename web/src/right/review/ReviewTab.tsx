@@ -212,8 +212,13 @@ export default function ReviewTab({ tab, sessionId, services, open, retarget }: 
   const refreshLabel = refreshing ? 'Refreshing the changed files' : 'Refresh the changed files'
   const relative = selected === undefined ? null : workspaceRelative(selected.path, workingDir)
   // A name the gateway refuses is listed but opens nothing (Ruling R13),
-  // and a path outside the working directory has no preview either.
-  const refused = selected !== undefined && refusedName(selected.path)
+  // and a path outside the working directory has no preview either. The
+  // refusal reads the relative path when there is one, because that is the
+  // form the gateway checks: a top-level name starting with a letter and a
+  // colon is only refused there, while the absolute history path spells it
+  // inside the working directory. A path with no relative form is refused
+  // by its own spelling, such as a backslash.
+  const refused = selected !== undefined && refusedName(relative ?? selected.path)
   const openable = relative !== null && relative !== '' && !refused
   const reason = refused
     ? 'This name cannot be opened in the side panel.'
