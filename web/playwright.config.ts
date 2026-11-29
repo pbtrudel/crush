@@ -12,13 +12,4 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  // right-overlay.spec.ts mounts the real AppFrame from a Vite dev page: the
-  // sheet's hit-testing needs a browser and the @media rules jsdom never
-  // applies, and the app's own shell renders no side panel until Task 7.
-  webServer: {
-    command: 'npm run dev -- --host 127.0.0.1 --port 5199 --strictPort',
-    url: 'http://127.0.0.1:5199/e2e/harness/frame.html',
-    reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
-  },
 })

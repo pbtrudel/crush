@@ -308,3 +308,119 @@ for (const theme of ['light', 'dark'] as const) {
     await m4Scan(page, violations, `${theme} re-auth toast`)
   })
 }
+
+// openRightSession opens the m5 review session, whose side panel browses
+// the fixture workspace.
+async function openRightSession(page: Page, launchUrl: string) {
+  await page.goto(launchUrl)
+  await page.getByRole('navigation', { name: 'Sessions' }).getByText('Review the parser edit', { exact: true }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Review the parser edit' })).toBeVisible()
+}
+
+// openRightPanel opens the panel on the guide, which every scan starts
+// from.
+async function openRightPanel(page: Page) {
+  await page.getByRole('button', { name: 'Side panel' }).click()
+  await expect(page.getByRole('list', { name: 'Open a tab' })).toBeVisible()
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`the side panel’s tree, search and previews have no serious violations (${theme})`, async ({
+    page,
+    rightApp,
+  }) => {
+    const violations = await watchCsp(page)
+    await openRightSession(page, rightApp.launchUrl)
+    if (theme === 'dark') {
+      await darkTheme(page)
+    }
+    await openRightPanel(page)
+    expect(await seriousViolations(page)).toEqual([])
+
+    await page.getByRole('list', { name: 'Open a tab' }).getByRole('button', { name: /^Files/ }).click()
+    const tree = page.getByRole('tree', { name: 'Workspace files' })
+    await tree.getByRole('treeitem', { name: /^internal$/ }).click()
+    await tree.getByRole('treeitem', { name: /^parser$/ }).click()
+    await expect(tree.getByRole('treeitem', { name: /^parser\.go$/ })).toBeVisible()
+    expect(await seriousViolations(page)).toEqual([])
+
+    await page.getByRole('searchbox', { name: 'Search files' }).fill('guide')
+    const results = page.getByRole('tree', { name: 'Search results' })
+    await expect(results.getByRole('treeitem', { name: /^guide\.md$/ })).toBeVisible()
+    expect(await seriousViolations(page)).toEqual([])
+
+    await page.getByRole('button', { name: 'Split the side panel' }).click()
+    await page.getByRole('tab', { name: 'Files' }).click()
+    await results.getByRole('treeitem', { name: /^guide\.md$/ }).click()
+    await expect(page.getByRole('group', { name: 'Rendered guide.md' })).toBeVisible()
+    expect(await seriousViolations(page)).toEqual([])
+
+    await page.getByRole('searchbox', { name: 'Search files' }).fill('')
+    await tree.getByRole('treeitem', { name: /^parser\.go$/ }).click()
+    await expect(page.getByRole('group', { name: 'Contents of parser.go' })).toBeVisible()
+    expect(await seriousViolations(page)).toEqual([])
+
+    await tree.getByRole('treeitem', { name: /^assets$/ }).click()
+    await tree.getByRole('treeitem', { name: /^logo\.png$/ }).click()
+    await expect(page.getByRole('img', { name: 'logo.png' })).toBeVisible()
+    expect(await seriousViolations(page)).toEqual([])
+    expect(violations, `the ${theme} side panel broke the content security policy`).toEqual([])
+  })
+
+  test(`the review tab has no serious violations (${theme})`, async ({ page, rightApp }) => {
+    const violations = await watchCsp(page)
+    await openRightSession(page, rightApp.launchUrl)
+    if (theme === 'dark') {
+      await darkTheme(page)
+    }
+    await openRightPanel(page)
+    await page.getByRole('list', { name: 'Open a tab' }).getByRole('button', { name: /^Review/ }).click()
+    await expect(page.getByRole('combobox', { name: 'Changed file' })).toBeVisible()
+    await expect(page.locator('[data-kind="del"]').first()).toBeVisible()
+    expect(await seriousViolations(page)).toEqual([])
+    await page.getByRole('button', { name: 'Wrap lines' }).click()
+    expect(await seriousViolations(page)).toEqual([])
+    expect(violations, `the ${theme} review tab broke the content security policy`).toEqual([])
+  })
+
+  test(`a zoomed image preview has no serious violations (${theme})`, async ({ page, rightApp }) => {
+    const violations = await watchCsp(page)
+    await openRightSession(page, rightApp.launchUrl)
+    if (theme === 'dark') {
+      await darkTheme(page)
+    }
+    await openRightPanel(page)
+    await page.getByRole('list', { name: 'Open a tab' }).getByRole('button', { name: /^Files/ }).click()
+    const tree = page.getByRole('tree', { name: 'Workspace files' })
+    await tree.getByRole('treeitem', { name: /^assets$/ }).click()
+    await tree.getByRole('treeitem', { name: /^wide\.png$/ }).click()
+    const image = page.getByRole('img', { name: 'wide.png' })
+    await expect(image).toBeVisible()
+    await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(4000)
+
+    // Zoom at the image's middle, then drag it: both write the width and
+    // the scroll through a custom property and pointer listeners, never a
+    // style attribute the page's policy refuses.
+    const box = await image.boundingBox()
+    if (box === null) {
+      throw new Error('the image has no box')
+    }
+    const x = Math.round(box.x + box.width / 2)
+    const y = Math.round(box.y + box.height / 2)
+    await page.mouse.move(x, y)
+    await page.keyboard.down('Control')
+    for (let step = 0; step < 3; step++) {
+      await page.mouse.wheel(0, -120)
+    }
+    await page.keyboard.up('Control')
+    await expect(image).toHaveAttribute('data-fit', 'false')
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x - 60, y - 40, { steps: 4 })
+    await page.mouse.up()
+
+    await expect.poll(() => image.evaluate((element) => element.style.getPropertyValue('--image-zoom-width'))).not.toBe('')
+    expect(await seriousViolations(page)).toEqual([])
+    expect(violations, `the ${theme} zoomed image broke the content security policy`).toEqual([])
+  })
+}

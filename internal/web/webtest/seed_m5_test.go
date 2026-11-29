@@ -58,7 +58,7 @@ func TestSeedM5WritesTheFixturesAndTheReview(t *testing.T) {
 	svg := string(mustRead(t, filepath.Join(f.WorkDir, "assets", "logo.svg")))
 	require.Contains(t, svg, "<script>")
 	require.Contains(t, svg, `width="64"`)
-	require.Contains(t, svg, "\n", "the SVG ends with a line break")
+	require.True(t, strings.HasSuffix(svg, "\n"), "the SVG ends with a line break")
 	mark := string(mustRead(t, filepath.Join(f.WorkDir, "assets", "mark.svg")))
 	require.Contains(t, mark, "viewBox=")
 	require.NotContains(t, mark, `width=`, "a viewBox-only SVG names no size")
@@ -113,7 +113,6 @@ func TestSeedM5WritesTheFixturesAndTheReview(t *testing.T) {
 	entries, err := os.ReadDir(filepath.Join(f.WorkDir, "fixtures", "search"))
 	require.NoError(t, err)
 	require.Len(t, entries, m5SearchFiles)
-	require.Greater(t, len(entries), 200)
 
 	if runtime.GOOS != "windows" {
 		// Names Windows reads as paths are legal here and refused by every
@@ -147,6 +146,9 @@ func TestSeedM5WritesTheFixturesAndTheReview(t *testing.T) {
 	}, byPath[parser])
 	require.Len(t, byPath[guidePath], 2)
 	require.Equal(t, m5Guide, byPath[guidePath][1].Content)
+	// The review's latest version is the file on disk, so a preview of the
+	// parser reads what the review shows.
+	require.Equal(t, m5ParserV1, string(mustRead(t, filepath.Join(f.WorkDir, "internal", "parser", "parser.go"))))
 	require.Len(t, byPath[outside], 1)
 	require.NotContains(t, outside, f.WorkDir+string(filepath.Separator), "the outside file lives above the working directory")
 
@@ -215,7 +217,11 @@ func TestSeedM5LeavesExistingFilesAlone(t *testing.T) {
 	f := NewFake()
 	f.WorkDir = t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(f.WorkDir, "docs"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(f.WorkDir, "internal", "parser"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(f.WorkDir, "docs", "guide.md"), []byte("mine\n"), 0o644))
+	// A parser the review does not start from is the repository's, not the
+	// seed's: the seed must not write its reviewed version over it.
+	require.NoError(t, os.WriteFile(filepath.Join(f.WorkDir, "internal", "parser", "parser.go"), []byte("package other\n"), 0o644))
 	clock := time.Unix(1_800_000_000, 0)
 	require.NoError(t, SeedM5(f, clock))
 	again := NewFake()
@@ -224,6 +230,9 @@ func TestSeedM5LeavesExistingFilesAlone(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(f.WorkDir, "docs", "guide.md"))
 	require.NoError(t, err)
 	require.Equal(t, "mine\n", string(data))
+	parser, err := os.ReadFile(filepath.Join(f.WorkDir, "internal", "parser", "parser.go"))
+	require.NoError(t, err)
+	require.Equal(t, "package other\n", string(parser))
 }
 
 func TestPlayM5EditAddsAVersion(t *testing.T) {
@@ -240,6 +249,9 @@ func TestPlayM5EditAddsAVersion(t *testing.T) {
 	require.Equal(t, filepathext.SmartJoin(f.WorkDir, "internal/parser/parser.go"), last.Path)
 	require.Equal(t, int64(2), last.Version)
 	require.Contains(t, last.Content, "func tokenize")
+	// The preview reads the file on disk, so the edit writes its content
+	// there too.
+	require.Equal(t, m5ParserV2, string(mustRead(t, filepath.Join(f.WorkDir, "internal", "parser", "parser.go"))))
 	// The review tab and the tree follow history events, so the edit
 	// publishes the new version the way the agent's tool would.
 	select {

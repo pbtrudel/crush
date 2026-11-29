@@ -28,6 +28,12 @@ export interface InteractionsWebfake extends Webfake {
   pendingFile: string | null
 }
 
+// RightWebfake is an m5 fake; editFile is the file that makes it edit
+// the review session's parser again.
+export interface RightWebfake extends Webfake {
+  editFile: string
+}
+
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 const binary = join(tmpdir(), `webfake-e2e-${process.pid}`)
 const startTimeoutMs = 120_000
@@ -42,15 +48,16 @@ export interface LaunchOptions {
 interface RunningWebfake {
   app: Webfake
   // pendingFile is the file the fake waits for, or null when its own timer
-  // opens the M1 permission or starts the M2 stream.
+  // opens the M1 permission or starts the M2 stream, or when its scenario
+  // has nothing to wait for.
   pendingFile: string | null
   stop: () => Promise<void>
 }
 
 interface StartOptions {
   // scenario picks the seed; m1 is the default the shell specs use, m4 the
-  // interactions scenario.
-  scenario?: 'm1' | 'm2' | 'm3' | 'm4'
+  // interactions scenario and m5 the right sidebar's.
+  scenario?: 'm1' | 'm2' | 'm3' | 'm4' | 'm5'
   // pendingOnFile asks the fake to hold the M1 permission until the spec
   // writes the file, so the change never races a slow page load.
   pendingOnFile?: boolean
@@ -62,6 +69,8 @@ interface StartOptions {
   // laterOnFile holds the m4 "Approve later" request until the spec writes
   // the file.
   laterOnFile?: boolean
+  // editOnFile holds the m5 second edit until the spec writes the file.
+  editOnFile?: boolean
 }
 
 // buildWebfake compiles the fake gateway once per test process. It has to be a
@@ -104,7 +113,11 @@ function buildWebfake(): Promise<void> {
 // error.
 async function startWebfake(options: StartOptions = {}): Promise<RunningWebfake> {
   await buildWebfake()
-  const waits = options.pendingOnFile === true || options.streamOnFile === true || options.laterOnFile === true
+  const waits =
+    options.pendingOnFile === true ||
+    options.streamOnFile === true ||
+    options.laterOnFile === true ||
+    options.editOnFile === true
   const projectDir = mkdtempSync(join(tmpdir(), 'crush-e2e-project-'))
   const pendingDir = waits ? mkdtempSync(join(tmpdir(), 'webfake-pending-')) : null
   const pendingFile = pendingDir === null ? null : join(pendingDir, 'open')
@@ -123,7 +136,9 @@ async function startWebfake(options: StartOptions = {}): Promise<RunningWebfake>
     ...(options.env ?? {}),
   }
   if (pendingFile !== null) {
-    if (options.laterOnFile) {
+    if (options.editOnFile) {
+      env.WEBFAKE_M5_EDIT_ON_FILE = pendingFile
+    } else if (options.laterOnFile) {
       env.WEBFAKE_M4_PERMISSION_ON_FILE = pendingFile
     } else if (options.streamOnFile) {
       env.WEBFAKE_M2_STREAM_ON_FILE = pendingFile
@@ -206,6 +221,7 @@ export const test = base.extend<
     streamApp: StreamWebfake
     composerApp: Webfake
     launchInteractions: (options?: LaunchOptions) => Promise<InteractionsWebfake>
+    rightApp: RightWebfake
   },
   { app: Webfake; chatApp: Webfake }
 >({
@@ -265,6 +281,18 @@ export const test = base.extend<
     for (const fake of running) {
       await fake.stop()
     }
+  },
+  // rightApp is a fresh m5 gateway per test: a layout, a search or an
+  // edit changes what the next test would see.
+  rightApp: async ({}, use) => {
+    const running = await startWebfake({ scenario: 'm5', editOnFile: true })
+    const editFile = running.pendingFile
+    if (editFile === null) {
+      await running.stop()
+      throw new Error('webfake did not get an edit file')
+    }
+    await use({ ...running.app, editFile })
+    await running.stop()
   },
   // freshApp is a gateway started for one test, for a spec that has to see a
   // change happen on a page that is already open. Its M1 permission waits for

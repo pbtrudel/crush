@@ -105,6 +105,22 @@ func writeSparse(root, rel string, size int64) error {
 	return err
 }
 
+// writeReviewContent puts a review's latest version on disk, so a preview
+// reads what the review tab diffs. A file holding anything but the version
+// the review starts from is left alone: the fake may browse a real
+// directory, whose files a seed never overwrites.
+func writeReviewContent(root, rel, before, after string) error {
+	path := filepath.Join(root, filepath.FromSlash(rel))
+	current, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err == nil && string(current) != before {
+		return nil
+	}
+	return os.WriteFile(path, []byte(after), 0o644)
+}
+
 // pngFixture encodes a solid image of the given size, so a large preview
 // fixture costs no committed blob and no large file in the tree.
 func pngFixture(width, height int) ([]byte, error) {
@@ -199,6 +215,16 @@ func SeedM5(f *Fake, clock time.Time) error {
 	if err := writeSparse(f.WorkDir, "logs/huge.log", m5HugeBytes); err != nil {
 		return err
 	}
+	// The review's latest parser version is the one to preview: the edit's
+	// content sits on disk, not only in the history.
+	if err := writeReviewContent(
+		f.WorkDir,
+		"internal/parser/parser.go",
+		composerFiles["internal/parser/parser.go"],
+		m5ParserV1,
+	); err != nil {
+		return err
+	}
 	// A link out of the working directory: the tree lists it greyed, and
 	// every route refuses a path through it.
 	link := filepath.Join(f.WorkDir, "elsewhere")
@@ -273,9 +299,13 @@ func (f *Fake) seedReview(clock time.Time) {
 }
 
 // PlayM5Edit edits the parser again in the review session, the way a
-// running turn would: a new version and the file event the tab follows.
+// running turn would: a new version, the file event the tab follows and
+// the new content on disk, so a preview after a Reload reads it.
 func PlayM5Edit(f *Fake) {
 	parser := filepath.Join(f.WorkDir, "internal", "parser", "parser.go")
+	// The write is the tool's; a failure leaves the preview on the old
+	// content while the history still records the edit.
+	_ = os.WriteFile(parser, []byte(m5ParserV2), 0o644)
 	version, at := f.nextHistory(parser)
 	h := history.File{
 		ID: f.nextID("m5-h"), SessionID: ReviewSession, Path: parser, Content: m5ParserV2,
