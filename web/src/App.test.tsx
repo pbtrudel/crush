@@ -530,8 +530,9 @@ describe('sign-in', () => {
       })
     })
     const notifications = screen.getByRole('region', { name: 'Notifications' })
-    // The list was never read: the toast names the provider by its id.
-    expect(within(notifications).getByText('anthropic asked you to sign in again.')).toBeInTheDocument()
+    // No dialog has read the list, so the notice reads it first (Ruling
+    // M26): the toast names the provider the way the gateway does.
+    expect(await within(notifications).findByText('Anthropic asked you to sign in again.')).toBeInTheDocument()
     await userEvent.click(within(notifications).getByRole('button', { name: 'Sign in' }))
     const signIn = await screen.findByRole('dialog', { name: 'Sign in to Anthropic' })
     const secure = screen.getByRole('dialog', { name: 'GPG passphrase' })
@@ -576,7 +577,7 @@ describe('sign-in', () => {
       })
     })
     const notifications = screen.getByRole('region', { name: 'Notifications' })
-    await userEvent.click(within(notifications).getByRole('button', { name: 'Sign in' }))
+    await userEvent.click(await within(notifications).findByRole('button', { name: 'Sign in' }))
     const signIn = await screen.findByRole('dialog', { name: 'Sign in to Anthropic' })
     expect(signIn.closest('[inert]')).not.toBeNull()
     // The prompt closes; the sign-in that stood under it becomes the live

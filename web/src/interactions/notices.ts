@@ -1,10 +1,10 @@
 import type { Toasts } from '../app/toasts'
 import type { AppState, AppStore } from '../store/app'
 import type { Store } from '../store/store'
-import type { InteractionApi } from './api'
+import { interactionRequestMs, type InteractionApi } from './api'
 import { startFlow, waitingFlow } from './signin/OAuthFlow'
 import type { SignInLauncher } from './signin/launcher'
-import { firstOfferedMethod, knownTarget } from './signin/providers'
+import { firstOfferedMethod, knownTarget, offeredTargets, rememberProviders } from './signin/providers'
 
 export function reauthText(provider: string): string {
   return `${provider} asked you to sign in again.`
@@ -26,30 +26,75 @@ export function awsFailedText(error: string): string {
 // already read the list and the provider signs in with OAuth first
 // (Ruling M21), so the "Sign in" is one click rather than two. A flow that
 // already waits for the provider is resumed, never replaced (Ruling M22).
+// A notice that lands before any dialog has read the list reads it first,
+// so the toast names the provider and its click is one press (Ruling M26).
 // The end of an AWS SSO refresh is a toast too: done, or its failure text.
 export function forwardInteractionNotices(
   store: Store<AppState> & AppStore,
   toasts: Toasts,
   signIn: Pick<SignInLauncher, 'open'>,
-  api: Pick<InteractionApi, 'signInStart'>,
+  api: Pick<InteractionApi, 'signInStart' | 'signInProviders'>,
 ): () => void {
+  // held are the re-authentication notices a provider-list read is holding
+  // back, and reading says one is out. Ruling M26: a notice that lands
+  // before any dialog has read the list reads it first, so the toast names
+  // the provider and its click starts the flow in one press. The read is
+  // bounded like any answer to a waiting request; when it fails the id the
+  // gateway sent stands in for the name.
+  let held: string[] = []
+  let reading = false
+
+  const announce = (provider: string) => {
+    toasts.push('error', reauthText(knownTarget(provider)?.name || provider), {
+      label: 'Sign in',
+      run: () => {
+        const target = knownTarget(provider)
+        if (target !== null && waitingFlow(store.get().signIn, target) !== null) {
+          signIn.open(provider)
+          return
+        }
+        if (target !== null && firstOfferedMethod(target) === 'oauth') {
+          signIn.open(provider, startFlow(api, store, target))
+          return
+        }
+        signIn.open(provider)
+      },
+    })
+  }
+
+  const release = () => {
+    reading = false
+    const queued = held
+    held = []
+    for (const provider of queued) {
+      announce(provider)
+    }
+  }
+
+  const readList = () => {
+    reading = true
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), interactionRequestMs)
+    api
+      .signInProviders(controller.signal)
+      .then((list) => rememberProviders(offeredTargets(list)))
+      .catch(() => undefined)
+      .finally(() => {
+        clearTimeout(timer)
+        release()
+      })
+  }
+
   const check = () => {
     for (const { provider } of store.takeNotices('reauth')) {
-      toasts.push('error', reauthText(knownTarget(provider)?.name || provider), {
-        label: 'Sign in',
-        run: () => {
-          const target = knownTarget(provider)
-          if (target !== null && waitingFlow(store.get().signIn, target) !== null) {
-            signIn.open(provider)
-            return
-          }
-          if (target !== null && firstOfferedMethod(target) === 'oauth') {
-            signIn.open(provider, startFlow(api, store, target))
-            return
-          }
-          signIn.open(provider)
-        },
-      })
+      if (reading || knownTarget(provider) === null) {
+        held.push(provider)
+        if (!reading) {
+          readList()
+        }
+        continue
+      }
+      announce(provider)
     }
     for (const { error } of store.takeNotices('aws_sso_result')) {
       if (error === '') {

@@ -17,6 +17,12 @@ export function firstOfferedMethod(target: SignInTarget): string | undefined {
   return target.methods.find((method) => offeredMethods.includes(method))
 }
 
+// offeredTargets is the part of a list the dialog can sign in to: a
+// provider that offers at least one method it can run.
+export function offeredTargets(list: SignInTarget[]): SignInTarget[] {
+  return list.filter((target) => target.methods.some((method) => offeredMethods.includes(method)))
+}
+
 let known: SignInTarget[] | null = null
 
 // rememberProviders keeps the list a dialog just read.

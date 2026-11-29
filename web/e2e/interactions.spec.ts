@@ -120,7 +120,7 @@ async function openSignIn(page: Page): Promise<void> {
   await expect(page.getByRole('dialog', { name: 'Sign in to a provider' })).toBeVisible()
 }
 
-// promptFile is the path a per-test webfake watches: the spec writes it once
+// triggerPath is a per-test file a webfake watches: the spec writes it once
 // the page is ready, so a one-shot event cannot race the connection.
 function triggerPath(name: string): string {
   return test.info().outputPath(name)
@@ -507,9 +507,12 @@ test.describe('sign-in', () => {
     await pastReflex(page)
     await page.getByRole('button', { name: 'Cancel' }).click()
     await expect(page.getByRole('dialog', { name: 'Sign in to a provider' })).toBeVisible()
-    await expect(page.getByRole('button', { name: /^xAI/ })).toBeVisible()
+    // The list hands the focus back to the provider it came from, so Escape
+    // still reaches the dialog the person never left.
+    const row = page.getByRole('button', { name: /^xAI/ })
+    await expect(row).toBeFocused()
     await pastReflex(page)
-    await page.getByRole('button', { name: 'Close', exact: true }).click()
+    await page.keyboard.press('Escape')
     await expect(page.getByRole('dialog')).toHaveCount(0)
   })
 
@@ -527,13 +530,10 @@ test.describe('sign-in', () => {
     })
     await page.goto(app.launchUrl)
     await openSession(page, 'Compose a prompt')
-    // The tab knows the provider's name and its first method only once it
-    // has read the sign-in list, which the toast's one-click start needs.
-    await openSignIn(page)
-    await pastReflex(page)
-    await page.keyboard.press('Escape')
+    // No dialog has read the sign-in list in this tab, so the notice reads
+    // it before the toast (Ruling M26): the name and the one-press start
+    // both need it.
     await expect(page.getByRole('dialog')).toHaveCount(0)
-    await expect(toasts(page)).not.toContainText('asked you to sign in again.')
     writeFileSync(reauthFile, 'open')
     await expect(toasts(page)).toContainText('OpenAI asked you to sign in again.')
     await toasts(page).getByRole('button', { name: 'Sign in' }).click()
@@ -547,6 +547,36 @@ test.describe('sign-in', () => {
     )
     // The click started the flow; nothing else did.
     expect(starts, 'the toast click did not start exactly one flow').toHaveLength(1)
+  })
+
+  // Ruling M22: a toast clicked while its provider's flow already waits
+  // resumes that flow instead of starting a second one.
+  test('resumes the waiting flow from the re-auth toast', async ({ page, launchInteractions }) => {
+    const reauthFile = triggerPath('reauth')
+    const app = await launchInteractions({ env: { WEBFAKE_REAUTH_ON_FILE: reauthFile } })
+    const starts: string[] = []
+    page.on('request', (request) => {
+      if (request.url().endsWith('/api/auth/provider/oauth/start')) {
+        starts.push(request.postData() ?? '')
+      }
+    })
+    await page.goto(app.launchUrl)
+    await openSession(page, 'Compose a prompt')
+    await openSignIn(page)
+    await page.getByRole('button', { name: /^OpenAI/ }).click()
+    const waiting = page.getByText('Finish the sign-in on the provider\'s page.')
+    await expect(waiting).toBeVisible()
+    expect(starts, 'the pick did not start the flow').toHaveLength(1)
+
+    writeFileSync(reauthFile, 'open')
+    await expect(toasts(page)).toContainText('OpenAI asked you to sign in again.')
+    // The toast sits outside the inert shell, so the mouse reaches it while
+    // the dialog stands.
+    await toasts(page).getByRole('button', { name: 'Sign in' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Sign in to OpenAI' })
+    await expect(dialog).toContainText('Finish the sign-in on the provider\'s page.')
+    await expect(dialog.getByRole('button', { name: 'Start the sign-in' })).toHaveCount(0)
+    expect(starts, 'the toast click replaced the waiting flow').toHaveLength(1)
   })
 
   test('follows an AWS SSO refresh', async ({ page, launchInteractions }) => {

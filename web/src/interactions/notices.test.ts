@@ -49,6 +49,7 @@ const bootstrap = {
 function api(): InteractionApi {
   return {
     signInStart: vi.fn(async () => ({ flow_id: 'f1', provider: 'openai', state: 'waiting', kind: 'browser' })),
+    signInProviders: vi.fn(async () => targets),
   } as unknown as InteractionApi
 }
 
@@ -66,6 +67,7 @@ beforeEach(() => {
 
 describe('forwardInteractionNotices', () => {
   it('turns a re-authentication into a toast that opens the sign-in', () => {
+    rememberProviders(targets)
     const store = createAppStore(memoryStorage())
     const toasts = createToasts()
     const signIn = { open: vi.fn() }
@@ -74,7 +76,7 @@ describe('forwardInteractionNotices', () => {
     const [toast] = toasts.get()
     expect(toast).toMatchObject({
       tone: 'error',
-      text: reauthText('anthropic'),
+      text: reauthText('Anthropic'),
       action: { label: 'Sign in' },
     })
     toast.action?.run()
@@ -153,13 +155,42 @@ describe('forwardInteractionNotices', () => {
     stop()
   })
 
-  it('opens the provider without a flow while the list is unknown', () => {
+  // Ruling M26: a notice for a provider the tab has not listed yet reads
+  // the list first, so the toast names it and its click starts the flow in
+  // one press.
+  it('reads the list before naming a provider it does not know', async () => {
     const store = createAppStore(memoryStorage())
     const toasts = createToasts()
     const signIn = { open: vi.fn() }
     const client = api()
     const stop = forwardInteractionNotices(store, toasts, signIn, client)
     reauth(store, 'openai')
+    expect(toasts.get(), 'the toast outran the list').toEqual([])
+    await vi.waitFor(() => expect(toasts.get()).toHaveLength(1))
+    expect(client.signInProviders).toHaveBeenCalledTimes(1)
+    expect(toasts.get()).toMatchObject([{ tone: 'error', text: reauthText('OpenAI') }])
+    toasts.get()[0].action?.run()
+    expect(client.signInStart).toHaveBeenCalledWith('openai')
+    expect(signIn.open).toHaveBeenCalledTimes(1)
+    stop()
+  })
+
+  // A list that cannot be read keeps the current behaviour: the id the
+  // gateway sent stands in for the name, and the dialog offers its Start.
+  it('names the raw id when the list cannot be read', async () => {
+    const store = createAppStore(memoryStorage())
+    const toasts = createToasts()
+    const signIn = { open: vi.fn() }
+    const client = {
+      signInStart: vi.fn(async () => ({ flow_id: 'f1', provider: 'openai', state: 'waiting', kind: 'browser' })),
+      signInProviders: vi.fn(async () => {
+        throw new Error('offline')
+      }),
+    } as unknown as InteractionApi
+    const stop = forwardInteractionNotices(store, toasts, signIn, client)
+    reauth(store, 'openai')
+    await vi.waitFor(() => expect(toasts.get()).toHaveLength(1))
+    expect(toasts.get()).toMatchObject([{ tone: 'error', text: reauthText('openai') }])
     toasts.get()[0].action?.run()
     expect(client.signInStart).not.toHaveBeenCalled()
     expect(signIn.open).toHaveBeenCalledWith('openai')
@@ -168,11 +199,11 @@ describe('forwardInteractionNotices', () => {
 
   // StrictMode runs the shell's effect twice: the queue is what makes the
   // two runs safe, so the notice is toasted once.
-  it('toasts a queued re-authentication once when the effect mounts twice', () => {
+  it('toasts a queued re-authentication once when the effect mounts twice', async () => {
     const store = createAppStore(memoryStorage())
     const toasts = createToasts()
     const signIn = { open: vi.fn() }
-    reauth(store, 'copilot')
+    reauth(store, 'openai')
     function Notices() {
       useEffect(() => forwardInteractionNotices(store, toasts, signIn, api()), [])
       return null
@@ -180,12 +211,16 @@ describe('forwardInteractionNotices', () => {
     act(() => {
       render(createElement(StrictMode, null, createElement(Notices)))
     })
-    expect(toasts.get()).toMatchObject([{ tone: 'error', text: reauthText('copilot') }])
+    // The list is read for the unknown provider, so the toast lands after
+    // it answers; the second mount must not toast it again.
+    await vi.waitFor(() => expect(toasts.get()).toHaveLength(1))
+    expect(toasts.get()).toMatchObject([{ tone: 'error', text: reauthText('OpenAI') }])
   })
 
   // A bootstrap re-applied while the tab reconnects repeats no news: the
   // notice was handed over once and the queue is empty.
   it('says one re-authentication once when the bootstrap is applied again', () => {
+    rememberProviders(targets)
     const store = createAppStore(memoryStorage())
     const toasts = createToasts()
     const stop = forwardInteractionNotices(store, toasts, { open: vi.fn() }, api())

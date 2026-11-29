@@ -13,7 +13,7 @@ import { announceSignIn, signedInText } from './completion'
 import KeyForm from './KeyForm'
 import OAuthFlow, { startFlow, waitingFlow, type FlowStart } from './OAuthFlow'
 import type { SignInLauncher, SignInRequest } from './launcher'
-import { firstOfferedMethod, offeredMethods, rememberProviders } from './providers'
+import { firstOfferedMethod, offeredTargets, rememberProviders } from './providers'
 import { abandonStart } from './start'
 import styles from './SignInDialog.module.css'
 
@@ -76,6 +76,11 @@ export default function SignInDialog({ api, store, launcher, request }: SignInDi
   // picked says the form came from the person's click or Enter, not from
   // the provider the launcher asked for.
   const picked = useRef(false)
+  // returning is the provider whose view a Back or a Cancel just left. A
+  // list that shows again focuses that provider's own row, so the focus
+  // never falls to the body under a dialog that is still open (Escape and
+  // Tab keep reaching it).
+  const returning = useRef<string | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -84,7 +89,7 @@ export default function SignInDialog({ api, store, launcher, request }: SignInDi
         if (controller.signal.aborted) {
           return
         }
-        const offered = list.filter((target) => target.methods.some((method) => offeredMethods.includes(method)))
+        const offered = offeredTargets(list)
         rememberProviders(offered)
         setTargets(offered)
         setNote(null)
@@ -155,14 +160,25 @@ export default function SignInDialog({ api, store, launcher, request }: SignInDi
   // that is already starting focuses the dialog itself, so a key pressed
   // on the way in lands nowhere and Escape still reaches the dialog.
   useEffect(() => {
+    const dialog = document.getElementById(titleId)?.closest('[role="dialog"]') ?? null
+    if (!(dialog instanceof HTMLElement) || dialog.closest('[inert]') !== null) {
+      return
+    }
     if (view.kind === 'list') {
+      // The list a view came back to focuses the provider it came from; a
+      // list that simply appears is the Modal's to focus.
+      const left = returning.current
+      returning.current = null
+      if (left === null) {
+        return
+      }
+      const row = [...dialog.querySelectorAll<HTMLElement>('[data-provider]')].find(
+        (node) => node.getAttribute('data-provider') === left,
+      )
+      ;(row ?? dialog).focus()
       return
     }
     if (!picked.current && openerWritesText.current) {
-      return
-    }
-    const dialog = document.getElementById(titleId)?.closest('[role="dialog"]') ?? null
-    if (!(dialog instanceof HTMLElement) || dialog.closest('[inert]') !== null) {
       return
     }
     const target = dialog.querySelector<HTMLElement>('[data-autofocus]') ?? dialog
@@ -195,6 +211,13 @@ export default function SignInDialog({ api, store, launcher, request }: SignInDi
   const pick = (target: SignInTarget) => {
     picked.current = true
     setView(openView(target))
+  }
+
+  // back leaves a view for the list and names the provider the list has to
+  // focus.
+  const back = (target: SignInTarget) => {
+    returning.current = target.id
+    setView({ kind: 'list' })
   }
 
   // The switch leaves the method on screen for the other one: a waiting
@@ -251,7 +274,7 @@ export default function SignInDialog({ api, store, launcher, request }: SignInDi
           api={api}
           titleId={titleId}
           onDone={() => done(view.target)}
-          onBack={() => setView({ kind: 'list' })}
+          onBack={() => back(view.target)}
         />
       ) : null}
       {view.kind === 'oauth' ? (
@@ -264,7 +287,7 @@ export default function SignInDialog({ api, store, launcher, request }: SignInDi
           start={view.start}
           stopRef={oauthStop}
           onDone={(state) => done(view.target, state)}
-          onBack={() => setView({ kind: 'list' })}
+          onBack={() => back(view.target)}
         />
       ) : null}
       {view.kind === 'list' ? (
@@ -285,6 +308,7 @@ export default function SignInDialog({ api, store, launcher, request }: SignInDi
                   <button
                     type="button"
                     className={styles.provider}
+                    data-provider={target.id}
                     onClick={() => pick(target)}
                     onKeyDown={onButtonKey}
                   >

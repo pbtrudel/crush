@@ -168,8 +168,8 @@ async function m4Scan(page: Page, violations: string[], surface: string) {
   expect(violations, `the ${surface} broke the content security policy`).toEqual([])
 }
 
-// triggerPath is a per-test file the fake watches, so a scan can decide
-// when a one-shot event lands.
+// m4Trigger is a per-test file the fake watches, so a scan can decide when
+// a one-shot event lands.
 function m4Trigger(name: string): string {
   return test.info().outputPath(name)
 }

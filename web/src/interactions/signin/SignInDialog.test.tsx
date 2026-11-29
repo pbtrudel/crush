@@ -397,6 +397,71 @@ describe('SignInDialog', () => {
     expect(document.activeElement).not.toBe(field)
   })
 
+  // A Back from a form returns the list the focus, on the provider the
+  // person left: otherwise it falls to the body and Escape, which the
+  // dialog's own key handler owns, reaches nothing.
+  it('returns the focus to the provider after Back from a key form', async () => {
+    const { launcher } = setup({})
+    await userEvent.click(await screen.findByRole('button', { name: 'OpenRouter' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }))
+    const row = screen.getByRole('button', { name: 'OpenRouter' })
+    expect(document.activeElement).toBe(row)
+    tick(600)
+    await userEvent.keyboard('{Escape}')
+    expect(launcher.get()).toBeNull()
+  })
+
+  it('returns the focus to the provider after an OAuth cancel', async () => {
+    const signInStart = vi.fn(async () => ({
+      flow_id: 'f1',
+      provider: 'openai',
+      state: 'waiting' as const,
+      kind: 'browser',
+      user_code: '',
+      verification_url: 'https://example.test/start',
+      expires_at: 0,
+      code_entry: false,
+      provider_name: 'OpenAI',
+      error: '',
+      model_applied: false,
+    }))
+    const signInCancel = vi.fn(async () => undefined)
+    const { launcher } = setup({ signInStart, signInCancel })
+    await userEvent.click(await screen.findByRole('button', { name: 'OpenAI' }))
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument())
+    tick(600)
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    const row = screen.getByRole('button', { name: 'OpenAI' })
+    expect(document.activeElement).toBe(row)
+    await userEvent.keyboard('{Escape}')
+    expect(launcher.get()).toBeNull()
+  })
+
+  // A dialog that stands under another one is inert and cannot take the
+  // keyboard back when its list reappears.
+  it('leaves the focus alone while it is inert', async () => {
+    const store = createAppStore(memoryStorage())
+    const toasts = createToasts()
+    const launcher = createSignInLauncher()
+    launcher.open(null)
+    const request = launcher.get() as SignInRequest
+    render(
+      <div {...inert}>
+        <ToastContext.Provider value={toasts}>
+          <SignInDialog
+            api={{ signInProviders: async () => targets } as InteractionApi}
+            store={store}
+            launcher={launcher}
+            request={request}
+          />
+        </ToastContext.Provider>
+      </div>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'OpenRouter' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(document.activeElement).not.toBe(screen.getByRole('button', { name: 'OpenRouter' }))
+  })
+
   it('adds no live region of its own', async () => {
     const { view } = setup({})
     await screen.findByRole('button', { name: 'OpenRouter' })
