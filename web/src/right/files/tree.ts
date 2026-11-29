@@ -20,8 +20,10 @@ export interface FileTreeStore extends Store<FileTreeState> {
   load(path: string): Promise<void>
   toggle(path: string): void
   // reveal opens every folder on the way to path, and path itself, and
-  // reads the ones not read yet.
-  reveal(path: string): void
+  // reads its folders again so one created since its parent was read is
+  // drawn. Its answer settles once those reads have landed; a folder the
+  // fresh listing no longer names is dropped from the tree by then.
+  reveal(path: string): Promise<void>
   refresh(): Promise<void>
 }
 
@@ -279,7 +281,7 @@ export function createFileTree(api: Pick<RightApi, 'listDirectory'>): FileTreeSt
         }
       }
     },
-    reveal: (path) => {
+    reveal: async (path) => {
       if (path === '') {
         return
       }
@@ -290,12 +292,19 @@ export function createFileTree(api: Pick<RightApi, 'listDirectory'>): FileTreeSt
       if (opened.length > 0) {
         store.set({ expanded: [...expanded, ...opened] })
       }
-      for (const dir of ['', ...chain]) {
-        const level = store.get().levels[dir]
-        if (level === undefined || level.state === 'error') {
-          void load(dir)
-        }
+      // The folders above the target are read again, not only the levels
+      // nobody read yet: a folder created after its parent was read is in
+      // no stored listing, and the parent's fresh listing must name it
+      // before the tree can draw it. A folder that is gone is forgotten by
+      // that listing, so the answer says whether there is still something
+      // to reveal.
+      await Promise.all(['', ...chain.slice(0, -1)].map(readAfter))
+      if (!store.get().expanded.includes(path)) {
+        return
       }
+      // The target itself is read now rather than queued: a read a forget
+      // crossed is no answer for it, and would leave the folder loading.
+      await load(path)
     },
     refresh: async () => {
       const state = store.get()

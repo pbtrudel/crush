@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 
 import { HttpError } from '../../api/http'
 import { isComposingKey } from '../../composer/editor/keymap'
@@ -120,12 +120,33 @@ export default function FilesTab({ sessionId, services, open }: TabBodyProps) {
     open('preview', path)
   }
 
+  // serveFocus spends a reveal's focus request: the tree that served it
+  // says so, because the search field unmounts and mounts it again, and a
+  // fresh mount would otherwise serve the old request once more.
+  const serveFocus = useCallback(() => setFocusRequest(null), [])
+  const requests = useRef(0)
+  // dropRequest drops the request id, unless a newer one has replaced it.
+  const dropRequest = (id: number) =>
+    setFocusRequest((current) => (current !== null && current.id === id ? null : current))
+
   // A folder in the results is shown where it lives: the search clears and
   // the tree opens down to it, with the focus on its row.
   const revealFolder = (path: string) => {
     setQuery('')
-    tree.reveal(path)
-    setFocusRequest((current) => ({ path, id: (current?.id ?? 0) + 1 }))
+    requests.current += 1
+    const id = requests.current
+    setFocusRequest({ path, id })
+    void tree.reveal(path).then(
+      () => {
+        // A folder the fresh listing no longer names never draws a row:
+        // the request it made goes, or a later listing would pull the
+        // focus to it.
+        if (!tree.get().expanded.includes(path)) {
+          dropRequest(id)
+        }
+      },
+      () => dropRequest(id),
+    )
   }
 
   // Escape clears a field that holds something, and is marked handled so
@@ -188,7 +209,9 @@ export default function FilesTab({ sessionId, services, open }: TabBodyProps) {
             label={searching ? 'Search results' : 'Workspace files'}
             selectedPath={opened}
             query={searching ? trimmed : ''}
+            results={searching}
             focusRequest={focusRequest}
+            onFocusServed={serveFocus}
             onToggle={searching ? revealFolder : tree.toggle}
             onOpen={openFile}
             onRetry={(path) => void tree.load(path)}

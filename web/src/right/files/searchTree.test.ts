@@ -65,4 +65,28 @@ describe('matchRanges', () => {
     ])
     expect(matchRanges('parser.go', 'parser.go!')).toEqual([])
   })
+
+  // A query with a slash matched the relative path at the gateway, and the
+  // row draws the name: the part of the path's match that lies in the name
+  // is what gets marked, and a row whose own path does not hold the match
+  // keeps no mark.
+  it('maps a path match onto the name it covers', () => {
+    expect(matchRanges('parser.go', 'parser/pars', 'internal/parser/parser.go')).toEqual([[0, 4]])
+    expect(matchRanges('parser', 'internal/parser', 'internal/parser')).toEqual([[0, 6]])
+    expect(matchRanges('internal', 'parser/pars', 'internal')).toEqual([])
+    expect(matchRanges('docs', 'parser/pars', 'docs/a.md')).toEqual([])
+  })
+
+  // The gateway lowers text the way Go does, one character at a time, and
+  // the mark only draws what it matched: a name that lowers to a different
+  // length cannot be mapped back (İ lowers to i plus a combining dot here),
+  // so it is left unmarked, and a letter Go keeps as it is (ſ) is not read
+  // as another (s).
+  it('folds case the way the gateway does', () => {
+    expect(matchRanges('Parser', 'parser')).toEqual([[0, 6]])
+    expect(matchRanges('İstanbul', 'istanbul')).toEqual([])
+    expect(matchRanges('İstanbul', 'İ')).toEqual([])
+    expect(matchRanges('ſong', 's')).toEqual([])
+    expect(matchRanges('ſong', 'ſ')).toEqual([[0, 1]])
+  })
 })

@@ -30,7 +30,13 @@ function renderTab(
   files: Record<string, DirListing> = answers,
   searchFiles = vi.fn(emptySearch),
 ) {
-  const listDirectory = vi.fn(async (path: string) => files[path])
+  const listDirectory = vi.fn(async (path: string) => {
+    const answer = files[path]
+    if (answer === undefined) {
+      throw new HttpError(404, 'not_found', 'server text')
+    }
+    return answer
+  })
   const services = rightServices(fakeRightApi({ listDirectory, searchFiles }))
   const open = vi.fn()
   const tab = (
@@ -251,6 +257,123 @@ describe('FilesTab', () => {
     expect(screen.getByRole('tree', { name: 'Workspace files' })).toBeInTheDocument()
     await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: /^internal/ })))
     expect(screen.getByRole('treeitem', { name: /^internal/ })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  // The reveal's focus request is the owner's: once served it is spent, so
+  // the search field's own round trip (type, Escape) cannot pull the focus
+  // back to the row on the tree's next mount.
+  it('does not pull the focus back to a revealed row after the field is used', async () => {
+    const searchFiles = vi.fn(async (query: string) => ({
+      query,
+      matches: [{ path: 'internal', type: 'directory' as const }],
+      truncated: false,
+    }))
+    renderTab(false, answers, searchFiles)
+    const field = searchField()
+    await userEvent.type(field, 'inter')
+    await userEvent.click(await screen.findByRole('treeitem', { name: /^internal/ }))
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: /^internal/ })))
+    await userEvent.click(field)
+    await userEvent.type(field, 'x')
+    expect(screen.queryByRole('tree', { name: 'Workspace files' })).toBeNull()
+    act(() => {
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(await screen.findByRole('tree', { name: 'Workspace files' })).toBeInTheDocument()
+    expect(document.activeElement, 'the field keeps the focus').toBe(field)
+  })
+
+  // A reveal whose row arrives with a later answer is served once, and the
+  // spent request never moves the focus again.
+  it('focuses a revealed row once a later answer names it', async () => {
+    let releaseRoot: (value: DirListing) => void = () => undefined
+    let rootReads = 0
+    const files: Record<string, DirListing> = {
+      '': { path: '', entries: [{ name: 'internal', type: 'directory', size: 0, ignored: false }], truncated: false },
+      internal: { path: 'internal', entries: [], truncated: false },
+    }
+    const listDirectory = vi.fn((path: string) => {
+      if (path === '') {
+        rootReads += 1
+        if (rootReads === 1) {
+          return new Promise<DirListing>((resolve) => {
+            releaseRoot = resolve
+          })
+        }
+      }
+      const answer = files[path]
+      return answer === undefined
+        ? Promise.reject(new HttpError(404, 'not_found', 'server text'))
+        : Promise.resolve(answer)
+    })
+    const searchFiles = vi.fn(async (query: string) => ({
+      query,
+      matches: [{ path: 'internal', type: 'directory' as const }],
+      truncated: false,
+    }))
+    const services = rightServices(fakeRightApi({ listDirectory, searchFiles }))
+    render(
+      <FilesTab
+        tab={{ id: 't1', kind: 'files', target: '' }}
+        sessionId="s1"
+        services={services}
+        open={vi.fn()}
+        retarget={vi.fn()}
+      />,
+    )
+    const field = searchField()
+    await userEvent.type(field, 'inter')
+    await userEvent.click(await screen.findByRole('treeitem', { name: /^internal/ }))
+    // Nothing is drawn for the folder yet: the root is still read. The
+    // person goes back to the field while the reveal waits.
+    expect(screen.queryByRole('treeitem', { name: /^internal/ })).toBeNull()
+    await userEvent.click(field)
+    await vi.waitFor(() => expect(document.activeElement).toBe(field))
+    releaseRoot(files[''])
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: /^internal/ })))
+    // The request is spent: the field's own round trip keeps the focus.
+    await userEvent.click(field)
+    await userEvent.type(field, 'x')
+    act(() => {
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(await screen.findByRole('treeitem', { name: /^internal/ })).toBeInTheDocument()
+    expect(document.activeElement, 'the spent request never moves the focus back').toBe(field)
+  })
+
+  // A folder the fresh listing no longer names never draws a row, so the
+  // reveal drops its request: a later refresh that names the folder again
+  // must not pull the focus there.
+  it('drops a reveal the fresh listing no longer names', async () => {
+    const files: Record<string, DirListing> = {
+      '': { path: '', entries: [{ name: 'internal', type: 'directory', size: 0, ignored: false }], truncated: false },
+      internal: {
+        path: 'internal',
+        entries: [{ name: 'parser.go', type: 'file', size: 1, ignored: false }],
+        truncated: false,
+      },
+    }
+    const searchFiles = vi.fn(async (query: string) => ({
+      query,
+      matches: [{ path: 'internal/ghost', type: 'directory' as const }],
+      truncated: false,
+    }))
+    renderTab(false, files, searchFiles)
+    await userEvent.type(searchField(), 'gho')
+    await userEvent.click(await screen.findByRole('treeitem', { name: /^ghost/ }))
+    await vi.waitFor(() => expect(screen.queryByRole('treeitem', { name: /^ghost/ })).toBeNull())
+    // The folder appears later, after the request was dropped.
+    files.internal.entries = [...files.internal.entries, { name: 'ghost', type: 'directory', size: 0, ignored: false }]
+    files['internal/ghost'] = {
+      path: 'internal/ghost',
+      entries: [{ name: 'a.go', type: 'file', size: 1, ignored: false }],
+      truncated: false,
+    }
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh the file tree' }))
+    expect(await screen.findByRole('treeitem', { name: /^ghost/ })).toBeInTheDocument()
+    expect(document.activeElement, 'the stale request is gone').toBe(
+      screen.getByRole('button', { name: 'Refresh the file tree' }),
+    )
   })
 
   it('clears the search on Escape and marks the key handled', async () => {

@@ -50,6 +50,47 @@ describe('createFileTree', () => {
     expect(listDirectory).toHaveBeenCalledTimes(1)
   })
 
+  // A folder created after its parent was read is in no stored listing, so
+  // a reveal reads the chain again; a folder the fresh listing does not
+  // name is dropped, with its expansion.
+  it('reads the chain again so a folder created since its parent appears', async () => {
+    const answers: Record<string, string[]> = { '': ['internal'], internal: ['parser'] }
+    const listDirectory = vi.fn(async (path: string) => {
+      const names = answers[path]
+      if (names === undefined) {
+        throw new HttpError(404, 'not_found', 'server text')
+      }
+      return listing(path, names)
+    })
+    const tree = createFileTree({ listDirectory })
+    await tree.load('')
+    await tree.load('internal')
+    answers.internal = ['parser', 'fresh']
+    answers['internal/fresh'] = []
+    await tree.reveal('internal/fresh')
+    expect(tree.get().expanded).toEqual(['internal', 'internal/fresh'])
+    const level = tree.get().levels.internal
+    expect(level?.state === 'ready' ? level.entries.map((entry) => entry.name) : []).toEqual(['parser', 'fresh'])
+    expect(tree.get().levels['internal/fresh']?.state).toBe('ready')
+  })
+
+  it('drops a reveal the fresh listing no longer names', async () => {
+    const answers: Record<string, string[]> = { '': ['internal'], internal: ['parser'] }
+    const listDirectory = vi.fn(async (path: string) => {
+      const names = answers[path]
+      if (names === undefined) {
+        throw new HttpError(404, 'not_found', 'server text')
+      }
+      return listing(path, names)
+    })
+    const tree = createFileTree({ listDirectory })
+    await tree.load('')
+    await tree.load('internal')
+    await tree.reveal('internal/ghost')
+    expect(tree.get().expanded, 'the folder that is not there is dropped').toEqual(['internal'])
+    expect(tree.get().levels['internal/ghost']).toBeUndefined()
+  })
+
   // A directory in the search results is shown where it lives: every
   // folder on its way opens, and is read if nobody read it yet.
   it('reveals a directory: every folder on its way opens and is read', async () => {

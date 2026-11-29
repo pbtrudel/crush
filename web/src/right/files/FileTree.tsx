@@ -14,9 +14,14 @@ export interface FileTreeProps {
   selectedPath: string | null
   // query marks the part of each name a search matched.
   query?: string
+  // results draws a search answer: its rows open only from act, so a
+  // stray arrow never reveals a folder and clears the search (Ruling R20).
+  results?: boolean
   // focusRequest asks for the row of path to take the focus as soon as it
-  // is drawn; each id is served once.
+  // is drawn. onFocusServed reports that it was served, so the owner can
+  // spend the request: a tree that mounts again must not serve it twice.
   focusRequest?: { path: string; id: number } | null
+  onFocusServed(): void
   onToggle(path: string): void
   onOpen(path: string): void
   onRetry(path: string): void
@@ -71,10 +76,11 @@ function parentRow(rows: TreeRow[], at: number): TreeRow | undefined {
   return undefined
 }
 
-// marked splits a name around the query's occurrences. The parts are
-// React text, never markup: a name from the repository is never parsed.
-function marked(name: string, query: string): ReactNode {
-  const ranges = matchRanges(name, query)
+// marked splits a name around the query's occurrences; path is where the
+// name stands, which a query holding a slash matches. The parts are React
+// text, never markup: a name from the repository is never parsed.
+function marked(path: string, name: string, query: string): ReactNode {
+  const ranges = matchRanges(name, query, path)
   if (ranges.length === 0) {
     return name
   }
@@ -105,7 +111,9 @@ export default function FileTree({
   label,
   selectedPath,
   query = '',
+  results = false,
   focusRequest = null,
+  onFocusServed,
   onToggle,
   onOpen,
   onRetry,
@@ -119,16 +127,16 @@ export default function FileTree({
   // to and where it sat, so a row that is gone can hand the keyboard to
   // that directory or to its neighbour.
   const held = useRef<{ key: string; dir: string; at: number } | null>(null)
-  // served is the last focus request handled, so a re-render with the
-  // same request never pulls the focus back.
-  const served = useRef<number | null>(null)
   const found = rows.findIndex((row) => row.key === current)
   const stop = found === -1 ? 0 : found
 
   // A requested row takes the focus as soon as it is drawn: a reveal that
-  // opened folders reads them, so the row may arrive a render later.
+  // opened folders reads them, so the row may arrive a render later. The
+  // owner is told the request is spent, because this tree is unmounted and
+  // mounted again by the search field, and a fresh mount would serve the
+  // same request a second time.
   useEffect(() => {
-    if (focusRequest === null || served.current === focusRequest.id) {
+    if (focusRequest === null) {
       return
     }
     const row = rows.find((entry) => entry.path === focusRequest.path && entry.kind !== 'loading')
@@ -136,10 +144,10 @@ export default function FileTree({
     if (row === undefined || node === undefined) {
       return
     }
-    served.current = focusRequest.id
     setCurrent(row.key)
     node.focus()
-  }, [focusRequest, rows])
+    onFocusServed()
+  }, [focusRequest, onFocusServed, rows])
 
   useEffect(() => {
     const was = held.current
@@ -219,14 +227,16 @@ export default function FileTree({
         reach(rows[rows.length - 1])
         break
       case 'ArrowRight':
-        if (row.kind === 'directory' && !inert(row) && !row.expanded) {
-          onToggle(row.path)
-        } else if (row.kind === 'directory' && row.expanded && rows[at + 1]?.level === row.level + 1) {
+        // In the search results the arrows only move: Right goes to the
+        // first child, and a folder is revealed only by act (Ruling R20).
+        if (row.kind === 'directory' && row.expanded && rows[at + 1]?.level === row.level + 1) {
           reach(rows[at + 1])
+        } else if (!results && row.kind === 'directory' && !inert(row) && !row.expanded) {
+          onToggle(row.path)
         }
         break
       case 'ArrowLeft':
-        if (row.kind === 'directory' && row.expanded && !inert(row)) {
+        if (!results && row.kind === 'directory' && row.expanded && !inert(row)) {
           onToggle(row.path)
         } else {
           reach(parentRow(rows, at))
@@ -295,7 +305,9 @@ export default function FileTree({
             <span className={styles.icon} aria-hidden="true">
               {directory ? (row.expanded ? '▾' : '▸') : ''}
             </span>
-            <span className={styles.name}>{quiet || row.kind === 'error' ? row.name : marked(row.name, query)}</span>
+            <span className={styles.name}>
+              {quiet || row.kind === 'error' ? row.name : marked(row.path, row.name, query)}
+            </span>
           </div>
         )
       })}

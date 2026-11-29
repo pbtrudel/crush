@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import FileTree from './FileTree'
+import { buildSearchTree } from './searchTree'
 import { visibleRows } from './rows'
 import type { Level } from './tree'
 
@@ -46,7 +47,7 @@ const refused: Record<string, Level> = {
 }
 
 function handlers() {
-  return { onToggle: vi.fn(), onOpen: vi.fn(), onRetry: vi.fn() }
+  return { onFocusServed: vi.fn(), onToggle: vi.fn(), onOpen: vi.fn(), onRetry: vi.fn() }
 }
 
 function tree(shown: Record<string, Level>, expanded: string[], own = handlers()) {
@@ -259,9 +260,7 @@ describe('FileTree', () => {
         label="Search results"
         selectedPath={null}
         query="read"
-        onToggle={vi.fn()}
-        onOpen={vi.fn()}
-        onRetry={vi.fn()}
+        {...handlers()}
       />,
     )
     expect([...container.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['READ'])
@@ -276,16 +275,64 @@ describe('FileTree', () => {
         label="Search results"
         selectedPath={null}
         query="zzz"
-        onToggle={vi.fn()}
-        onOpen={vi.fn()}
-        onRetry={vi.fn()}
+        {...handlers()}
       />,
     )
     expect(container.querySelectorAll('mark')).toHaveLength(0)
   })
 
+  // Ruling R20: in the search results the arrows only move. Left goes to
+  // the parent row, Right to the first child, and only Enter, Space or a
+  // click reveals a folder, so a stray arrow never clears the search.
+  it('only moves with the arrows in the search results', () => {
+    const own = handlers()
+    const results = visibleRows(
+      buildSearchTree([
+        { path: 'internal/pkg', type: 'directory' },
+        { path: 'internal/pkg/file.go', type: 'file' },
+        { path: 'build', type: 'directory' },
+      ]),
+    )
+    render(<FileTree rows={results} label="Search results" selectedPath={null} query="pkg" results {...own} />)
+
+    const build = item('build')
+    build.focus()
+    fireEvent.keyDown(build, { key: 'ArrowRight' })
+    expect(own.onToggle, 'a closed result folder is not revealed by an arrow').not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(build)
+    fireEvent.keyDown(build, { key: 'ArrowLeft' })
+    expect(document.activeElement, 'Left leaves a top-level row where it is').toBe(build)
+
+    const dir = item('pkg')
+    dir.focus()
+    fireEvent.keyDown(dir, { key: 'ArrowLeft' })
+    expect(own.onToggle, 'Left never closes a result folder').not.toHaveBeenCalled()
+    expect(document.activeElement, 'Left goes to the parent row').toBe(item('internal'))
+    fireEvent.keyDown(document.activeElement as Element, { key: 'ArrowRight' })
+    expect(document.activeElement, 'Right goes to the first child').toBe(dir)
+
+    fireEvent.keyDown(dir, { key: 'Enter' })
+    expect(own.onToggle, 'act reveals it').toHaveBeenLastCalledWith('internal/pkg')
+  })
+
+  // A mark follows the row it belongs to: with a query holding a slash the
+  // gateway matched the path, so the name is marked where the path matched.
+  it('marks a name a path query matched', () => {
+    const results = visibleRows(buildSearchTree([{ path: 'parser/parser.go', type: 'file' }]))
+    const { container } = render(
+      <FileTree
+        rows={results}
+        label="Search results"
+        selectedPath={null}
+        query="parser/pars"
+        {...handlers()}
+      />,
+    )
+    expect([...container.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['pars'])
+  })
+
   it('moves the focus to a requested row once it is drawn', () => {
-    const props = { onToggle: vi.fn(), onOpen: vi.fn(), onRetry: vi.fn() }
+    const props = { onFocusServed: vi.fn(), onToggle: vi.fn(), onOpen: vi.fn(), onRetry: vi.fn() }
     const request = { path: 'internal/parser.go', id: 1 }
     const { rerender } = render(
       <FileTree
@@ -297,6 +344,7 @@ describe('FileTree', () => {
       />,
     )
     expect(document.activeElement).toBe(document.body)
+    expect(props.onFocusServed).not.toHaveBeenCalled()
     rerender(
       <FileTree
         rows={visibleRows({ levels, expanded: ['internal'] })}
@@ -307,16 +355,18 @@ describe('FileTree', () => {
       />,
     )
     expect(document.activeElement).toBe(item('parser.go'))
+    expect(props.onFocusServed, 'the owner is told the request is spent').toHaveBeenCalledTimes(1)
+    // The owner clears the request: nothing pulls the focus back later.
     item('README.md').focus()
     rerender(
       <FileTree
         rows={visibleRows({ levels, expanded: ['internal'] })}
         label="Workspace files"
         selectedPath={null}
-        focusRequest={request}
+        focusRequest={null}
         {...props}
       />,
     )
-    expect(document.activeElement, 'a request is served once').toBe(item('README.md'))
+    expect(document.activeElement, 'a spent request never moves the focus').toBe(item('README.md'))
   })
 })
