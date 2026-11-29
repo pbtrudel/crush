@@ -30,6 +30,9 @@ function tookError(event: ErrorEvent) {
     return
   }
   if (error !== undefined) {
+    // The runner prints what it is handed; jsdom would print it again as
+    // its own default, so the event is marked handled here too.
+    event.preventDefault()
     process.emit('uncaughtException', error)
   }
 }
