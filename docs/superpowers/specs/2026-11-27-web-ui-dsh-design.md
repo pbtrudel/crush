@@ -297,8 +297,9 @@ fresh.
   the plan card in this tab; the terminal's mode does not change.
 - M4's interaction cards hide the composer, not unmount it, so a draft and
   its attachments stay while a card is open.
-- Lexical core and the plain-text binding load at first paint; the undo
-  history, the trigger detection and the trigger menu are lazy chunks, and
+- Lexical core, the plain-text binding and the trigger detection load at
+  first paint; the undo history, the trigger key listener and menu keys,
+  and the trigger menu component are lazy chunks, and
   `web/scripts/budget.mjs` fails if their marker strings leave the lazy
   chunks.
 - The client caps an attachment at 5 MiB per file, 31 MiB in total and 20

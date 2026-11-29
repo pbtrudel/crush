@@ -149,7 +149,7 @@ func readMention(dir *os.Root, realRoot, rel, sent string) (message.Attachment, 
 	// refuses an absolute symlink even when it stays inside the
 	// workspace, so the original link would be skipped as missing; the
 	// resolved path is a real file there, and a link swapped after the
-	// check cannot redirect this read.
+	// check cannot lead this read outside the working directory.
 	target, err := filepath.Rel(realRoot, resolved)
 	if err != nil {
 		return message.Attachment{}, mentionMissing, nil
