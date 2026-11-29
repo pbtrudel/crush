@@ -66,9 +66,11 @@ function keepLive(bySession: Record<string, DockLayout>, live: ReadonlySet<strin
 // both keeps the last writer).
 export function createRightLayouts(storage: Storage): RightLayouts {
   const store = createStore<RightLayoutsState>({ bySession: readLayouts(storage) })
-  // changed lists the sessions this page has written. Its value, not a
-  // stored one, is what a merge keeps for them.
-  const changed = new Set<string>()
+  // unsaved lists the sessions whose last write storage refused: their
+  // value lives in this page only until a later write carries it. A
+  // successful write clears it, so a value this page saved long ago is
+  // never re-asserted over a newer one the other tab wrote (R13).
+  const unsaved = new Set<string>()
   return {
     ...store,
     layoutFor: (sessionId) => layoutOf(store.get(), sessionId),
@@ -81,11 +83,22 @@ export function createRightLayouts(storage: Storage): RightLayouts {
       // The change replaces its one session and leaves the others as they
       // are, so nothing else re-renders even when storage is refusing.
       const memory = replaceNewest(store.get().bySession, sessionId, next)
-      changed.add(sessionId)
       store.set({ bySession: memory })
       // The write starts from what is stored now, so a session the other
-      // tab wrote since this one read survives; only this session changes.
-      writeLayouts(storage, replaceNewest(readLayouts(storage), sessionId, next))
+      // tab wrote since this one read survives; this session changes, and
+      // the ones an earlier refused write left behind go with it.
+      const written = replaceNewest(readLayouts(storage), sessionId, next)
+      for (const pending of unsaved) {
+        const layout = memory[pending]
+        if (layout !== undefined) {
+          written[pending] = layout
+        }
+      }
+      if (writeLayouts(storage, capped(written))) {
+        unsaved.clear()
+      } else {
+        unsaved.add(sessionId)
+      }
     },
     prune: (liveIds) => {
       // A list with no session says nothing about which sessions still
@@ -94,29 +107,40 @@ export function createRightLayouts(storage: Storage): RightLayouts {
         return
       }
       const live = new Set(liveIds)
+      // A session that is gone cannot be retried: the prune is the news
+      // that it will never come back.
+      for (const pending of [...unsaved]) {
+        if (!live.has(pending)) {
+          unsaved.delete(pending)
+        }
+      }
       const current = store.get().bySession
       const memory = keepLive(current, live)
-      // The write starts from storage, so a session only the other tab
-      // knows survives; a session this page changed keeps this page's value,
-      // which also retries a write storage refused earlier.
-      const stored = readLayouts(storage)
-      let written: Record<string, DockLayout> = stored
-      for (const [sessionId, layout] of Object.entries(current)) {
-        if (!changed.has(sessionId)) {
+      const raw = readLayouts(storage)
+      const stored = keepLive(raw, live)
+      if (memory !== current) {
+        store.set({ bySession: memory })
+      }
+      // A prune with nothing to say writes nothing: a session only the
+      // other tab knows survives, and a value this page saved already
+      // stays as stored, so a newer one the other tab wrote wins.
+      if (stored === raw && unsaved.size === 0) {
+        return
+      }
+      let written = stored
+      for (const pending of unsaved) {
+        const layout = current[pending]
+        if (layout === undefined) {
           continue
         }
         if (written === stored) {
           written = { ...stored }
         }
-        written[sessionId] = layout
+        written[pending] = layout
       }
       // Two tabs' sessions together can pass the cap; the newest win.
-      written = capped(keepLive(written, live))
-      if (memory !== current) {
-        store.set({ bySession: memory })
-      }
-      if (written !== stored) {
-        writeLayouts(storage, written)
+      if (writeLayouts(storage, capped(written))) {
+        unsaved.clear()
       }
     },
   }

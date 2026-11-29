@@ -228,3 +228,94 @@ describe('createRightLayouts', () => {
     expect(seen).toHaveLength(1)
   })
 })
+
+describe('createRightLayouts writes', () => {
+  // R13: the other tab is the last writer for a session; a page that has
+  // already saved its own value must not put it back when it prunes.
+  it('leaves a newer value another tab wrote for a session it saved', () => {
+    const storage = memoryStorage()
+    const first = createRightLayouts(storage)
+    first.update('s1', (layout) => setOpen(layout, true))
+    first.update('s2', (layout) => setOpen(layout, true))
+
+    const second = createRightLayouts(storage)
+    second.update('s1', (layout) => openTab(layout, 'preview', 'a.md'))
+    const newer = second.layoutFor('s1')
+
+    // The person switches session: s2 is gone, so the prune rewrites the
+    // map, and s1 must be what the other tab left there.
+    first.prune(['s1'])
+    expect(readLayouts(storage).s1, 'the other tab’s newer value stays').toEqual(newer)
+    expect(Object.keys(readLayouts(storage))).toEqual(['s1'])
+  })
+
+  it('leaves storage alone when a prune drops nothing and nothing is unsaved', () => {
+    const storage = memoryStorage()
+    const layouts = createRightLayouts(storage)
+    layouts.update('s1', (layout) => setOpen(layout, true))
+    let writes = 0
+    const setItem = storage.setItem.bind(storage)
+    storage.setItem = (key: string, value: string) => {
+      writes++
+      setItem(key, value)
+    }
+    layouts.prune(['s1'])
+    expect(writes, 'a prune with nothing to say writes nothing').toBe(0)
+  })
+
+  it('retries an unsaved layout when it prunes', () => {
+    const storage = memoryStorage()
+    const layouts = createRightLayouts(storage)
+    const setItem = storage.setItem.bind(storage)
+    storage.setItem = () => {
+      throw new DOMException('full', 'QuotaExceededError')
+    }
+    layouts.update('s1', (layout) => openTab(layout, 'files', ''))
+    expect(readLayouts(storage)).toEqual({})
+
+    storage.setItem = setItem
+    // Every session is still live: the prune drops nothing, yet the
+    // refused write is worth another try.
+    layouts.prune(['s1'])
+    expect(readLayouts(storage).s1).toEqual(layouts.layoutFor('s1'))
+  })
+
+  it('carries an unsaved layout with the next write', () => {
+    const storage = memoryStorage()
+    const layouts = createRightLayouts(storage)
+    const setItem = storage.setItem.bind(storage)
+    storage.setItem = () => {
+      throw new DOMException('full', 'QuotaExceededError')
+    }
+    layouts.update('s1', (layout) => openTab(layout, 'files', ''))
+
+    storage.setItem = setItem
+    layouts.update('s2', (layout) => openTab(layout, 'review', ''))
+    expect(Object.keys(readLayouts(storage)).sort()).toEqual(['s1', 's2'])
+    expect(readLayouts(storage).s1).toEqual(layouts.layoutFor('s1'))
+  })
+
+  it('stops retrying a layout once a write carries it', () => {
+    const storage = memoryStorage()
+    const layouts = createRightLayouts(storage)
+    const setItem = storage.setItem.bind(storage)
+    storage.setItem = () => {
+      throw new DOMException('full', 'QuotaExceededError')
+    }
+    layouts.update('s1', (layout) => setOpen(layout, true))
+    layouts.update('s2', (layout) => setOpen(layout, true))
+    storage.setItem = setItem
+    layouts.update('s1', (layout) => openTab(layout, 'files', ''))
+    expect(readLayouts(storage).s1).toEqual(layouts.layoutFor('s1'))
+
+    // The other tab moves on; the prune writes (s2 is gone), and this
+    // page's saved value is no longer re-asserted over it, because the
+    // write that carried it succeeded.
+    const second = createRightLayouts(storage)
+    second.update('s1', (layout) => setOpen(layout, false))
+    const newer = second.layoutFor('s1')
+    layouts.prune(['s1'])
+    expect(readLayouts(storage).s1, 'the other tab’s value stays').toEqual(newer)
+    expect(Object.keys(readLayouts(storage))).toEqual(['s1'])
+  })
+})

@@ -144,12 +144,15 @@ export function readLayouts(storage: Storage): Record<string, DockLayout> {
   return out
 }
 
-// writeLayouts saves every layout. A full or blocked storage keeps the
-// layouts for the page only.
-export function writeLayouts(storage: Storage, bySession: Record<string, DockLayout>): void {
+// writeLayouts saves every layout and answers whether storage took it. A
+// full or blocked storage keeps the layouts for the page only, and the
+// caller hears so through the answer.
+export function writeLayouts(storage: Storage, bySession: Record<string, DockLayout>): boolean {
   try {
     storage.setItem(rightLayoutsKey, JSON.stringify({ v: 1, bySession }))
+    return true
   } catch {
     // The page keeps its layouts; the next write tries again.
+    return false
   }
 }
