@@ -69,6 +69,15 @@ function files(page: Page): Locator {
   return page.getByRole('listbox', { name: 'Files' })
 }
 
+// fileReady waits until the selected Files row names the file and is
+// live. Rows from the previous query stay on screen, disabled, while a
+// refined query loads, and Enter is only taken by a live row.
+async function fileReady(page: Page, name: string): Promise<void> {
+  const selected = files(page).getByRole('option', { selected: true })
+  await expect(selected).toContainText(name)
+  await expect(selected).not.toHaveAttribute('aria-disabled', 'true')
+}
+
 function replyStatus(page: Page): Locator {
   return page.getByRole('status', { name: 'Reply status' })
 }
@@ -265,13 +274,13 @@ test('mentions a nested file and the file with a space with @', async ({ page, c
   await openSession(page, 'Compose a prompt')
   // The query names one file exactly, so the first option is known.
   await type(page, 'Fix @parser.go')
-  await expect(files(page).getByRole('option').first()).toContainText('parser.go')
+  await fileReady(page, 'parser.go')
   await page.keyboard.press('Enter')
   const mention = editor(page).locator('[data-chip="mention"]')
   await expect(mention).toHaveText('@internal/parser/parser.go')
   // "notes" is only in docs/parser notes.md, the name with a space.
   await page.keyboard.type(' and @notes')
-  await expect(files(page).getByRole('option').first()).toContainText('parser notes.md')
+  await fileReady(page, 'parser notes.md')
   await page.keyboard.press('Enter')
   await expect(editor(page).locator('[data-chip="mention"]')).toHaveCount(2)
   await expect(editor(page).locator('[data-chip="mention"]').last()).toHaveText('@docs/parser notes.md')
@@ -552,7 +561,7 @@ test('keeps a mention chip whole under edits', async ({ page, composerApp }) => 
   const pickMention = async () => {
     await clearDraft(page)
     await page.keyboard.type('@parser.go')
-    await expect(files(page).getByRole('option').first()).toContainText('parser.go')
+    await fileReady(page, 'parser.go')
     await page.keyboard.press('Enter')
     await expect(chip).toHaveText(label)
     await expect(chip).toHaveAttribute('spellcheck', 'false')
@@ -695,7 +704,7 @@ test('snaps a clicked caret to the chip edge nearest the click', async ({ page, 
   const build = async () => {
     await clearDraft(page)
     await page.keyboard.type('ab @parser.go')
-    await expect(files(page).getByRole('option').first()).toContainText('parser.go')
+    await fileReady(page, 'parser.go')
     await page.keyboard.press('Enter')
     await page.keyboard.type('cd')
     await expect(editor(page)).toHaveText(`ab ${label} cd`)
@@ -747,7 +756,7 @@ test('moves a word across a chip', async ({ page, composerApp }) => {
   const build = async () => {
     await clearDraft(page)
     await page.keyboard.type('ab @parser.go')
-    await expect(files(page).getByRole('option').first()).toContainText('parser.go')
+    await fileReady(page, 'parser.go')
     await page.keyboard.press('Enter')
     await page.keyboard.type('cd')
     await expect(editor(page)).toHaveText(`ab ${label} cd`)
@@ -850,7 +859,7 @@ test('keeps a chip while an IME composes beside it', async ({ page, composerApp 
   await openSession(page, 'Compose a prompt')
   await editor(page).click()
   await page.keyboard.type('@parser.go')
-  await expect(files(page).getByRole('option').first()).toContainText('parser.go')
+  await fileReady(page, 'parser.go')
   await page.keyboard.press('Enter')
   const chip = editor(page).locator('[data-chip="mention"]')
   await expect(chip).toHaveText('@internal/parser/parser.go')
