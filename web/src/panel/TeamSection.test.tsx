@@ -84,7 +84,7 @@ describe('the Shared tasks section', () => {
     expect(field).toHaveFocus()
     await userEvent.type(field, 'rebase first')
     await userEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(panel.api.messageTeammate).toHaveBeenCalledWith('s1', 'alice', 'rebase first', expect.any(AbortSignal))
+    expect(panel.api.messageTeammate).toHaveBeenCalledWith('s1', 'alice', 'rebase first')
     expect(panel.toasts.get().map((toast) => toast.text)).toEqual(['Sent to alice.'])
     expect(screen.queryByRole('textbox', { name: 'Message to alice' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Message alice' })).toHaveFocus()
@@ -117,7 +117,7 @@ describe('the Shared tasks section', () => {
     expect(screen.getByRole('button', { name: 'Interrupt alice' }), 'the arm runs out').toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Interrupt alice' }))
     await user.click(screen.getByRole('button', { name: 'Confirm interrupting alice' }))
-    expect(panel.api.interruptTeammate).toHaveBeenCalledWith('s1', 'alice', expect.any(AbortSignal))
+    expect(panel.api.interruptTeammate).toHaveBeenCalledWith('s1', 'alice')
     expect(panel.toasts.get().map((toast) => toast.text)).toContain('Interrupted alice.')
   })
 })
@@ -239,29 +239,6 @@ describe('the message field’s keys', () => {
 })
 
 describe('the teammate actions', () => {
-  it('says nothing about a message the caller aborted', async () => {
-    const panel = mount()
-    vi.mocked(panel.api.messageTeammate).mockRejectedValueOnce(
-      new DOMException('The operation was aborted.', 'AbortError'),
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Message alice' }))
-    await userEvent.type(screen.getByRole('textbox', { name: 'Message to alice' }), 'hi')
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(panel.toasts.get()).toEqual([])
-    expect(screen.getByRole('textbox', { name: 'Message to alice' })).toHaveValue('hi')
-  })
-
-  it('says nothing about an interrupt the caller aborted', async () => {
-    const panel = mount()
-    vi.mocked(panel.api.interruptTeammate).mockRejectedValueOnce(
-      new DOMException('The operation was aborted.', 'AbortError'),
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Interrupt alice' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Confirm interrupting alice' }))
-    expect(panel.api.interruptTeammate).toHaveBeenCalledWith('s1', 'alice', expect.any(AbortSignal))
-    expect(panel.toasts.get()).toEqual([])
-  })
-
   it('words a refusal in the gateway’s own sentence', async () => {
     const panel = mount()
     vi.mocked(panel.api.interruptTeammate).mockRejectedValueOnce(
@@ -324,22 +301,6 @@ describe('a send in flight', () => {
     observer.restore()
   })
 
-  it('aborts the message when its form goes', async () => {
-    const panel = mount()
-    let sent: AbortSignal | undefined
-    vi.mocked(panel.api.messageTeammate).mockImplementationOnce((_session, _member, _text, signal) => {
-      sent = signal
-      return new Promise<void>(() => undefined)
-    })
-    await userEvent.click(screen.getByRole('button', { name: 'Message alice' }))
-    await userEvent.type(screen.getByRole('textbox', { name: 'Message to alice' }), 'hi')
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(sent?.aborted).toBe(false)
-    act(() => panel.store.set({ team: boardWith(1, []) }))
-    await act(async () => undefined)
-    expect(sent?.aborted).toBe(true)
-  })
-
   it('reports a send that resolves after the form went, and leaves the focus alone', async () => {
     const panel = mount()
     let finish: () => void = () => undefined
@@ -361,6 +322,36 @@ describe('a send in flight', () => {
     expect(panel.toasts.get().map((toast) => toast.text)).toContain('Sent to alice.')
     expect(heading, 'the closed form left the keyboard where it was').toHaveFocus()
   })
+
+  // Ruling R20: the UI never aborts a send, so a section that goes lets it
+  // finish -- the toast outlives the panel, and nothing else follows it.
+  it('lets a send finish after the section is gone', async () => {
+    const panel = panelServices()
+    act(() => panel.store.set({ team: board }))
+    let finish: () => void = () => undefined
+    vi.mocked(panel.api.messageTeammate).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }),
+    )
+    const { unmount } = render(
+      <SessionPanel panel={panel} dismiss={() => undefined} presentation="docked" sections={[teamSection]} />,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Message alice' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Message to alice' }), 'hi')
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    unmount()
+    expect(document.activeElement).toBe(document.body)
+    const complaints = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    act(() => finish())
+    await act(async () => undefined)
+    expect(panel.api.messageTeammate).toHaveBeenCalledWith('s1', 'alice', 'hi')
+    expect(panel.toasts.get().map((toast) => toast.text), 'the send still says so').toEqual(['Sent to alice.'])
+    expect(document.activeElement, 'nothing takes the keyboard').toBe(document.body)
+    expect(complaints, 'no state is set after the section went').not.toHaveBeenCalled()
+    complaints.mockRestore()
+  })
 })
 
 // One arm for the whole section, keyed by row, as DSH's job stop does
@@ -375,7 +366,7 @@ describe('one arm at a time', () => {
     expect(screen.getByRole('button', { name: 'Interrupt alice' }), 'the other arm went').toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Confirm interrupting bob' }))
     expect(panel.api.interruptTeammate).toHaveBeenCalledTimes(1)
-    expect(panel.api.interruptTeammate).toHaveBeenCalledWith('s1', 'bob', expect.any(AbortSignal))
+    expect(panel.api.interruptTeammate).toHaveBeenCalledWith('s1', 'bob')
   })
 
   it('drops the arm when the teammate stops running', async () => {
@@ -389,21 +380,6 @@ describe('one arm at a time', () => {
     act(() => panel.store.set({ team: boardOf([{ name: 'alice' }]) }))
     await act(async () => undefined)
     expect(screen.getByRole('button', { name: 'Interrupt alice' }), 'the arm did not come back').toBeInTheDocument()
-  })
-
-  it('aborts the stop when its row goes', async () => {
-    const panel = mountWith(boardOf([{ name: 'alice' }, { name: 'bob' }]))
-    let asked: AbortSignal | undefined
-    vi.mocked(panel.api.interruptTeammate).mockImplementationOnce((_session, _member, signal) => {
-      asked = signal
-      return new Promise<void>(() => undefined)
-    })
-    await userEvent.click(await screen.findByRole('button', { name: 'Interrupt alice' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Confirm interrupting alice' }))
-    expect(asked?.aborted).toBe(false)
-    act(() => panel.store.set({ team: boardOf([{ name: 'bob' }]) }))
-    await act(async () => undefined)
-    expect(asked?.aborted).toBe(true)
   })
 
   it('does not repeat a stop that is in flight', async () => {
@@ -425,6 +401,25 @@ describe('one arm at a time', () => {
     act(() => panel.store.set({ team: boardOf([{ name: 'alice', status: 'inactive' }]) }))
     await act(async () => undefined)
     expect(screen.getByRole('button', { name: 'Message alice' })).toHaveFocus()
+  })
+
+  // Ruling R20: a pending stop does not stick when the member never reads
+  // stopped -- the arm comes back after twoPressFailMs so it can be tried
+  // again.
+  it('lets a pending stop expire', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const panel = mount()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    vi.mocked(panel.api.interruptTeammate).mockImplementationOnce(() => new Promise<void>(() => undefined))
+    await user.click(screen.getByRole('button', { name: 'Interrupt alice' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm interrupting alice' }))
+    expect(screen.getByRole('button', { name: 'Interrupt alice' })).toHaveAttribute('aria-disabled', 'true')
+    act(() => vi.advanceTimersByTime(4100))
+    expect(screen.getByRole('button', { name: 'Interrupt alice' }), 'the stop is offered again').not.toHaveAttribute(
+      'aria-disabled',
+    )
+    await user.click(screen.getByRole('button', { name: 'Interrupt alice' }))
+    expect(screen.getByRole('button', { name: 'Confirm interrupting alice' })).toBeInTheDocument()
   })
 
   it('shows a failed interrupt for a moment, then the button again', async () => {

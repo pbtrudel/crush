@@ -26,12 +26,13 @@ interface Phase {
 
 // useTwoPress is DSH's two-press stop (ui-jobs JobsSection at the pin): one
 // arm for the whole section, keyed by row, so arming a row disarms any
-// other. The arm runs out after twoPressMs, a failed one clears after
-// twoPressFailMs, and a pending one waits for its action -- as DSH waits for
-// the row's own frame -- so a second press cannot repeat a stop that is
-// still in flight. stoppable is the set of rows that can still act: a row
-// that leaves it (a teammate that stops running, a job that settles) is
-// disarmed.
+// other. The arm runs out after twoPressMs, and the row then shows what its
+// second press did: a stop that is still pending or one that failed keeps
+// its phase for twoPressFailMs. DSH waits for the row's own frame to end a
+// pending one; ours also comes back on its own, so a member the team frame
+// never marks stopped can be tried again (Ruling R20). stoppable is the set
+// of rows that can still act: a row that leaves it (a teammate that stops
+// running, a job that settles) is disarmed.
 export function useTwoPress(stoppable: ReadonlySet<string>): TwoPress {
   const [phase, setPhase] = useState<Phase | undefined>(undefined)
 
@@ -41,9 +42,6 @@ export function useTwoPress(stoppable: ReadonlySet<string>): TwoPress {
     }
     if (!stoppable.has(phase.key)) {
       setPhase(undefined)
-      return
-    }
-    if (phase.state === 'pending') {
       return
     }
     const timer = window.setTimeout(

@@ -30,7 +30,6 @@ import {
   type TaskState,
 } from './team'
 import { useTwoPress, type TwoPress, type TwoPressState } from './twoPress'
-import { isAbort } from './useJobs'
 
 const dotStates: Record<TaskState, string> = {
   in_progress: 'running',
@@ -195,17 +194,16 @@ function stopName(name: string, state: TwoPressState): string {
 }
 
 // interruptMember asks the gateway to stop a teammate and answers whether it
-// did: a refusal is the gateway's own sentence, and an ask the caller
-// aborted says nothing, so neither is taken for a stop.
-async function interruptMember(panel: SessionPanelServices, name: string, signal: AbortSignal): Promise<boolean> {
+// did. A refusal is the gateway's own sentence, in a toast; the ask is never
+// aborted by the UI, so the toast lands even after the row or the panel has
+// gone (Ruling R20).
+async function interruptMember(panel: SessionPanelServices, name: string): Promise<boolean> {
   try {
-    await panel.api.interruptTeammate(panel.sessionId, name, signal)
+    await panel.api.interruptTeammate(panel.sessionId, name)
     panel.toasts.push('info', `Interrupted ${name}.`)
     return true
   } catch (cause) {
-    if (!isAbort(cause)) {
-      panel.toasts.push('error', errorText(cause))
-    }
+    panel.toasts.push('error', errorText(cause))
     return false
   }
 }
@@ -225,10 +223,6 @@ function MemberRow({ member, panel, headingId, interrupt }: MemberRowProps) {
   const [focusMessage, setFocusMessage] = useState(0)
   const messageButton = useRef<HTMLButtonElement>(null)
   const interruptButton = useRef<HTMLButtonElement>(null)
-  // The row's own requests go when it goes: a form or a stop nobody is
-  // looking at any more must not resolve into a toast.
-  const [requests] = useState(() => new AbortController())
-  useEffect(() => () => requests.abort(), [requests])
   useEffect(() => {
     if (focusMessage > 0) {
       land(messageButton.current)
@@ -288,14 +282,14 @@ function MemberRow({ member, panel, headingId, interrupt }: MemberRowProps) {
             aria-label={stopName(member.name, state)}
             aria-disabled={state === 'pending' ? true : undefined}
             onClick={() =>
-              interrupt.press(member.name, () => interruptMember(panel, member.name, requests.signal))
+              interrupt.press(member.name, () => interruptMember(panel, member.name))
             }
           >
             {stopLabel(state)}
           </button>
         ) : null}
       </div>
-      {composing ? <MessageForm member={member} panel={panel} onDone={close} requests={requests} /> : null}
+      {composing ? <MessageForm member={member} panel={panel} onDone={close} /> : null}
     </li>
   )
 }
@@ -303,18 +297,16 @@ function MemberRow({ member, panel, headingId, interrupt }: MemberRowProps) {
 interface MessageFormProps {
   member: TeamMember
   panel: PanelSectionProps['panel']
-  // requests is the row's signal: the form's asks ride it, so a form that
-  // goes takes them with it.
-  requests: AbortController
   onDone(): void
 }
 
-function MessageForm({ member, panel, requests, onDone }: MessageFormProps) {
+function MessageForm({ member, panel, onDone }: MessageFormProps) {
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const hintId = useId()
-  // open turns false when the form goes: a send that lands afterwards says
-  // what it did, and moves nothing.
+  // open turns false when the form goes. The send is not aborted -- it is
+  // under way, and the toast that follows outlives the panel (Ruling R20) --
+  // but a form that is gone sets no state and moves no keyboard.
   const open = useRef(true)
   useEffect(
     () => () => {
@@ -331,7 +323,7 @@ function MessageForm({ member, panel, requests, onDone }: MessageFormProps) {
     }
     setSending(true)
     panel.api
-      .messageTeammate(panel.sessionId, member.name, text, requests.signal)
+      .messageTeammate(panel.sessionId, member.name, text)
       .then(() => {
         panel.toasts.push('info', `Sent to ${member.name}.`)
         if (open.current) {
@@ -339,9 +331,7 @@ function MessageForm({ member, panel, requests, onDone }: MessageFormProps) {
         }
       })
       .catch((cause: unknown) => {
-        if (!isAbort(cause)) {
-          panel.toasts.push('error', errorText(cause))
-        }
+        panel.toasts.push('error', errorText(cause))
         if (open.current) {
           setSending(false)
         }
