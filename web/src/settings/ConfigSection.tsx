@@ -192,7 +192,18 @@ function ConfigBody(props: SettingsSectionProps) {
               <SettingsButton
                 label="Reload configuration"
                 onClick={() =>
-                  perform(reloadRefusal, () => services.api.reloadConfig(), 'Configuration reloaded.')
+                  perform(
+                    reloadRefusal,
+                    async () => {
+                      await services.api.reloadConfig()
+                      // The post answered 204: the files the notice named were
+                      // read and applied, so the tab drops the notice itself
+                      // rather than wait for a config_changed frame the
+                      // connection can drop.
+                      services.store.set({ configStale: false })
+                    },
+                    'Configuration reloaded.',
+                  )
                 }
               >
                 Reload

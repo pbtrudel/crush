@@ -78,6 +78,18 @@ describe('Config settings', () => {
     expect(services.toasts.get().map((toast) => toast.text)).toEqual(['Configuration reloaded.'])
   })
 
+  // A reload that answered 204 read the files the notice named: the tab
+  // clears the notice itself, rather than waiting for a config_changed frame
+  // the connection can drop (client/server mode).
+  it('drops the stale notice when its own reload answers', async () => {
+    const { services } = mount({ stale: true })
+    await screen.findByRole('group', { name: 'Configuration' })
+    expect(screen.getByText('A config file changed on disk. Reload to apply it.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Reload configuration' }))
+    expect(services.store.get().configStale).toBe(false)
+    expect(screen.queryByText('A config file changed on disk. Reload to apply it.')).toBeNull()
+  })
+
   // Ruling R24: the section's own sentence first, the gateway's after it.
   it('words a refused reload itself', async () => {
     const { api, services } = mount()
