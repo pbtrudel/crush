@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest'
 
 import golden from '../../../internal/web/testdata/frames.golden.json'
-import { bootstrapSchema, parseFrame, type Bootstrap, type ParsedFrame } from '../api/wire'
+import { bootstrapSchema, parseFrame, teamStateSchema, type Bootstrap, type ParsedFrame } from '../api/wire'
 import { memoryStorage } from '../app/storage'
 import {
   backgroundErrorCodes,
   connectionNotice,
   createAppStore,
   emptySessionData,
+  emptyTeam,
   isUnread,
   isUnreadRow,
+  maxChildErrors,
   maxEndedShellRuns,
   maxKnownChildren,
   maxNotices,
@@ -1180,7 +1182,8 @@ describe('subagent sessions', () => {
     expect(store.get().watchedChildren).toEqual([])
     expect(store.get().knownChildren).toEqual([])
     expect(store.get().refusedChildren).toEqual([child.id])
-    expect(store.get().error?.code).toBe('unknown_session')
+    expect(store.get().childErrors[child.id]?.code).toBe('unknown_session')
+    expect(store.get().error, "a child's refusal never takes the open session's slot").toBeNull()
   })
 
   it('lifts a refusal once a run frame names the child', () => {
@@ -1213,7 +1216,10 @@ describe('subagent sessions', () => {
     store.applyBootstrap(bootstrapPayload([top]))
     store.applyFrame(frame('web_error', { session_id: 'a9$$tc-9', code: 'unknown_session', error: 'no' }, 6))
     expect(store.get().refusedChildren).toEqual([])
-    expect(store.get().error?.code).toBe('unknown_session')
+    // The id names a child, so its failure lives under that id, not in the
+    // slot the session on screen owns.
+    expect(store.get().childErrors['a9$$tc-9']?.code).toBe('unknown_session')
+    expect(store.get().error).toBeNull()
   })
 
   it('forgets the oldest child it knew past the cap', () => {
@@ -1293,9 +1299,9 @@ describe('a refusal about a subagent session', () => {
     store.applyFrame(
       frame('web_error', { session_id: child.id, code: 'snapshot_failed', error: 'the session could not be read' }, 6),
     )
-    expect(store.get().error?.code).toBe('snapshot_failed')
+    expect(store.get().childErrors[child.id]?.code).toBe('snapshot_failed')
     store.applyFrame(snapshot(child.id, [msg('c1', 'child says', child.id)], 's1'))
-    expect(store.get().error).toBeNull()
+    expect(store.get().childErrors).toEqual({})
   })
 
   it('leaves an error about another session alone', () => {
@@ -1947,5 +1953,73 @@ describe('shell runs', () => {
     const before = shellRunFor(store.get(), 's1')
     store.applyFrame(chunk('r2', 'out\n', 1, 's2'))
     expect(shellRunFor(store.get(), 's1')).toBe(before)
+  })
+})
+
+describe('the panel state', () => {
+  it('keeps the run list from the bootstrap and from every run frame', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrapPayload([top], [agentRunOf(child.id)]))
+    expect(store.get().agentRuns.map((run) => run.session_id)).toEqual([child.id])
+    store.applyFrame(runFrame([]))
+    expect(store.get().agentRuns).toEqual([])
+    store.applyFrame(runFrame([agentRunOf('a2$$tc-2'), agentRunOf('team-m-1', 'teammate')]))
+    expect(store.get().agentRuns.map((run) => run.kind)).toEqual(['subagent', 'teammate'])
+  })
+
+  it('keeps the team from the bootstrap and from every team frame', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrapPayload([top]))
+    expect(store.get().team).toEqual(emptyTeam)
+    const team = { team_id: 't', members: [], tasks: [{ id: 'k', revision: 1, subject: 'Ship', status: 'pending' }] }
+    store.applyFrame(frame('team_state', teamStateSchema.parse(team), 8))
+    expect(store.get().team.tasks.map((task) => task.subject)).toEqual(['Ship'])
+    store.applyBootstrap(bootstrapSchema.parse({ ...bootstrapPayload([top]), team }))
+    expect(store.get().team.team_id).toBe('t')
+  })
+
+  it("gives a watched child's error its own home", () => {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrapPayload([top]))
+    store.watchChild(child.id)
+    store.applyFrame(frame('web_error', { session_id: 's1', code: 'prompt_failed', error: 'the open one' }, 6))
+    store.applyFrame(frame('web_error', { session_id: child.id, code: 'prompt_failed', error: 'the child' }, 7))
+    expect(store.get().error?.error).toBe('the open one')
+    expect(store.get().childErrors[child.id]?.error).toBe('the child')
+    expect(store.get().failures[child.id]).toBe(1)
+  })
+
+  it('keeps the newest child errors only', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrapPayload([top]))
+    for (let index = 0; index <= maxChildErrors; index += 1) {
+      store.applyFrame(frame('web_error', { session_id: `m${index}$$tc`, code: 'prompt_failed', error: 'x' }, 6))
+    }
+    const kept = Object.keys(store.get().childErrors)
+    expect(kept).toHaveLength(maxChildErrors)
+    expect(kept).not.toContain('m0$$tc')
+    expect(kept).toContain(`m${maxChildErrors}$$tc`)
+  })
+
+  it('forgets a deleted child’s error', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrapPayload([top]))
+    store.applyFrame(frame('web_error', { session_id: child.id, code: 'prompt_failed', error: 'x' }, 6))
+    store.forgetSession(child.id)
+    expect(store.get().childErrors).toEqual({})
+  })
+
+  it('moves the systems and config revisions on their frames', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrapPayload([top]))
+    const before = store.get()
+    store.applyFrame(frame('lsp_event', { type: 'updated', payload: {} }, 9))
+    store.applyFrame(frame('mcp_event', { type: 'updated', payload: {} }, 10))
+    expect(store.get().systemsRevision).toBe(before.systemsRevision + 2)
+    store.applyFrame(frame('config_stale', { type: 'updated', payload: { changed: ['/repo/crushrc'] } }, 11))
+    expect(store.get().configStale).toBe(true)
+    store.applyFrame(frame('config_changed', { type: 'updated', payload: {} }, 12))
+    expect(store.get().configStale).toBe(false)
+    expect(store.get().configRevision).toBe(before.configRevision + 1)
   })
 })

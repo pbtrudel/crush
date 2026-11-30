@@ -152,7 +152,8 @@ describe('forwardGlobalErrors', () => {
     const stop = forwardGlobalErrors(store, toasts)
     store.applyFrame({ seq: 1, type: 'web_error', payload: { session_id: 'm1$c1', code: 'prompt_failed', error: 'The prompt could not run.' } })
     expect(toasts.get()).toEqual([])
-    expect(store.get().error?.session_id).toBe('m1$c1')
+    // A subagent's failure keeps to its own id, where its agent row reads it.
+    expect(store.get().childErrors['m1$c1']?.session_id).toBe('m1$c1')
     stop()
   })
 

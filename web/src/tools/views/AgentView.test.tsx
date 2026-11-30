@@ -346,7 +346,7 @@ describe('the agent view', () => {
 
     act(() => chat.applyFrame(childSnapshot([childCall])))
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(chat.get().error).toBeNull()
+    expect(chat.get().childErrors).toEqual({})
 
     // Closing and opening again shows the transcript, not the old refusal.
     await userEvent.click(header)

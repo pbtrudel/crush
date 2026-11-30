@@ -17,6 +17,7 @@ import type {
   SessionStatus,
   SessionStatusPayload,
   SignInState,
+  TeamState,
   WebError,
   WireMessage,
 } from '../api/wire'
@@ -74,6 +75,14 @@ export const maxShellOutput = 256 * 1024
 // a slow network delayed.
 export const maxEndedShellRuns = 32
 
+// emptyTeam is the board of a workspace with no team, one value so an
+// empty board keeps its identity.
+export const emptyTeam: TeamState = { team_id: '', members: [], tasks: [] }
+
+// maxChildErrors bounds the subagent errors the tab keeps: a run of
+// failing subagents keeps its newest.
+export const maxChildErrors = 32
+
 export interface AppState {
   connection: ConnectionState
   bootstrap: Bootstrap | null
@@ -117,10 +126,10 @@ export interface AppState {
   // the child's last turn is still being written.
   childStatuses: Record<string, SessionStatus>
   lastSeen: Record<string, number>
-  // error is the failure the session on screen shows as its end-of-log row,
-  // or a watched subagent's, which its agent row names. A global failure and
-  // a failure of another top-level session are notices instead, so neither
-  // can take the slot the open session's row reads.
+  // error is the failure the session on screen shows as its end-of-log row.
+  // A global failure and a failure of another top-level session are notices
+  // instead, and a subagent's is childErrors', so none of them can take the
+  // slot the open session's row reads.
   error: WebError | null
   // notices are the announcements waiting for the toaster, oldest first.
   notices: Notice[]
@@ -164,6 +173,22 @@ export interface AppState {
   // first. A start answer that arrives behind its own end frame names one
   // of these and is ignored (Ruling M5).
   endedShellRuns: string[]
+  // agentRuns is the gateway's run list: every subagent and teammate run
+  // that started, and a finished one for two minutes after it ended.
+  agentRuns: AgentRun[]
+  // team is the Agent Team roster and board, as the gateway last sent it.
+  team: TeamState
+  // childErrors holds each subagent session's last failure, by its id. A
+  // child's error never takes the slot the session on screen owns (the M4
+  // carry on Ruling M13); its tool row and its panel row read it here.
+  childErrors: Record<string, WebError>
+  // systemsRevision moves on every lsp_event and mcp_event frame: Settings
+  // reads its server lists again when it does.
+  systemsRevision: number
+  // configRevision moves on every config_changed frame; configStale says a
+  // config file changed on disk since the last reload (config_stale).
+  configRevision: number
+  configStale: boolean
 }
 
 export const emptySessionData: SessionData = {
@@ -186,11 +211,12 @@ export const unknownSessionCode = 'unknown_session'
 // Notice is something the tab announces once and forgets: a toast's
 // content waiting for the toaster. A global error and a background
 // session's error are notices, so they never take the slot the session on
-// screen's inline row reads. A watched subagent's error does stay in that
-// slot, where its parent's agent row shows it. A re-authentication request
-// and an AWS SSO result are one-off news and join the same queue. A shell
-// command that could not start has no row to land in, so its sentence is
-// news for the session's toast alone (Ruling M13).
+// screen's inline row reads. A watched subagent's error is neither: it
+// lives in childErrors under its own id, where its parent's agent row
+// reads it. A re-authentication request and an AWS SSO result are one-off
+// news and join the same queue. A shell command that could not start has no
+// row to land in, so its sentence is news for the session's toast alone
+// (Ruling M13).
 export type Notice =
   | { kind: 'error'; error: WebError }
   | { kind: 'reauth'; provider: string }
@@ -274,6 +300,12 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
     awsSsoRefresh: 0,
     shellRuns: {},
     endedShellRuns: [],
+    agentRuns: [],
+    team: emptyTeam,
+    childErrors: {},
+    systemsRevision: 0,
+    configRevision: 0,
+    configStale: false,
   })
   // persistSeen writes lastSeen through after an action. Only a new reference
   // is durable: markSeen and pruneSeen hand back their input when they
@@ -529,6 +561,8 @@ export function reduceBootstrap(state: AppState, payload: Bootstrap): AppState {
     permissionMode: payload.permission_mode,
     inputMode: payload.input_mode,
     planReadySessionId: payload.plan_ready_session_id,
+    agentRuns: payload.agent_runs,
+    team: payload.team ?? emptyTeam,
     // The interactions the gateway still holds, so a reload keeps the card
     // it would otherwise have missed. A test fixture may cast a bootstrap
     // without these, so each falls back to nothing open.
@@ -580,7 +614,7 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
         generation,
         // A child's snapshot is its own answer, so a refusal about that
         // session is stale now; the tab shows it on the parent's tool row.
-        error: childEntity && state.error?.session_id === id ? null : state.error,
+        childErrors: childEntity ? withoutEntry(state.childErrors, id) : state.childErrors,
         childStatuses: childEntity
           ? { ...state.childStatuses, [id]: snapshot.busy ? 'running' : 'idle' }
           : state.childStatuses,
@@ -703,9 +737,26 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
       }
     }
     case 'agent_runs': {
-      // The run registry names the session of every subagent that started.
-      const patch = knownPatch(state, childRuns(frame.payload as AgentRun[]))
-      return patch === null ? state : { ...state, ...patch }
+      // The run registry names the session of every subagent that started,
+      // and the panel lists the runs themselves.
+      const runs = frame.payload as AgentRun[]
+      const patch = knownPatch(state, childRuns(runs))
+      return { ...state, ...(patch ?? {}), agentRuns: runs }
+    }
+    case 'team_state': {
+      return { ...state, team: frame.payload as TeamState }
+    }
+    case 'lsp_event':
+    case 'mcp_event': {
+      // A server was added, removed or changed its state: Settings reads the
+      // bootstrap's server lists again when this moves.
+      return { ...state, systemsRevision: state.systemsRevision + 1 }
+    }
+    case 'config_changed': {
+      return { ...state, configRevision: state.configRevision + 1, configStale: false }
+    }
+    case 'config_stale': {
+      return { ...state, configStale: true }
     }
     case 'web_error': {
       const error = frame.payload as WebError
@@ -715,15 +766,21 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
       const failures = countFailure(state.failures, error.session_id)
       // A subagent's id joins its parent message and call ids with "$$".
       const child = state.watchedChildren.includes(error.session_id) || error.session_id.includes('$')
-      if (!child && error.session_id !== state.selectedSessionId) {
-        // A top-level session the tab is not showing: its failure is a
-        // toast or nothing, never the slot the session on screen owns.
-        return backgroundErrorCodes.has(error.code)
-          ? { ...state, failures, notices: pushNotice(state.notices, { kind: 'error', error }) }
-          : state
-      }
-      if (error.code !== unknownSessionCode || !state.watchedChildren.includes(error.session_id)) {
+      if (!child) {
+        if (error.session_id !== state.selectedSessionId) {
+          // A top-level session the tab is not showing: its failure is a
+          // toast or nothing, never the slot the session on screen owns.
+          return backgroundErrorCodes.has(error.code)
+            ? { ...state, failures, notices: pushNotice(state.notices, { kind: 'error', error }) }
+            : state
+        }
         return { ...state, error, failures }
+      }
+      // A subagent's failure lives under its own id: its tool row and its
+      // panel row show it, and the open session's row keeps its own.
+      const childErrors = withChildError(state.childErrors, error)
+      if (error.code !== unknownSessionCode || !state.watchedChildren.includes(error.session_id)) {
+        return { ...state, childErrors, failures }
       }
       // The gateway does not have the child's session (yet). The watch has to
       // go, or the later frame that announces the child could never take it
@@ -734,7 +791,7 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
       delete sessionData[error.session_id]
       return {
         ...state,
-        error,
+        childErrors,
         failures,
         sessionData,
         watchedChildren: state.watchedChildren.filter((id) => id !== error.session_id),
@@ -1165,6 +1222,7 @@ function dropSession(state: AppState, sessionID: string): AppState {
     selectedSessionId,
     lastSeen: withoutKey(state.lastSeen, sessionID),
     failures: withoutKey(state.failures, sessionID),
+    childErrors: withoutEntry(state.childErrors, sessionID),
     // A run of a deleted session has no row to end in, and its card could
     // never leave the screen.
     shellRuns: runsOfOtherSessions(state.shellRuns, sessionID),
@@ -1269,6 +1327,28 @@ function withoutKey(seen: Record<string, number>, sessionID: string): Record<str
     if (id !== sessionID) {
       next[id] = value
     }
+  }
+  return next
+}
+
+// withoutEntry drops one key from any record, keeping the input when the
+// key was absent.
+function withoutEntry<T>(record: Record<string, T>, key: string): Record<string, T> {
+  if (!(key in record)) {
+    return record
+  }
+  const next = { ...record }
+  delete next[key]
+  return next
+}
+
+// withChildError records a child's newest failure, moved to the end so the
+// cap drops the oldest first.
+function withChildError(errors: Record<string, WebError>, error: WebError): Record<string, WebError> {
+  const next = { ...withoutEntry(errors, error.session_id), [error.session_id]: error }
+  const keys = Object.keys(next)
+  for (const key of keys.slice(0, Math.max(0, keys.length - maxChildErrors))) {
+    delete next[key]
   }
   return next
 }

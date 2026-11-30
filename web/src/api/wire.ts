@@ -27,13 +27,19 @@ export const sessionRowSchema = sessionSchema.extend({ status: sessionStatusSche
 export type SessionRow = z.infer<typeof sessionRowSchema>
 
 // agentRunSchema types one live agent run, which is how the gateway reports
-// the subagents that run outside the session list (internal/agentrun). Only
-// the fields the tab reads are pinned; the rest passes through.
+// the subagents and teammates that run outside the session list
+// (internal/agentrun). A finished run stays listed for two minutes. Times
+// are the registry's RFC 3339 strings, '' when absent.
 export const agentRunSchema = z
   .object({
+    id: z.string().optional().default(''),
     session_id: z.string().optional().default(''),
     parent_session_id: z.string().optional().default(''),
     kind: z.string().optional().default(''),
+    name: z.string().optional().default(''),
+    status: z.string().optional().default(''),
+    started_at: z.string().optional().default(''),
+    finished_at: z.string().optional().default(''),
   })
   .passthrough()
 export type AgentRun = z.infer<typeof agentRunSchema>
@@ -109,6 +115,53 @@ export function rowsOf<T extends ZodTypeAny>(schema: T) {
     return out
   })
 }
+
+// teamMemberSchema is one Agent Team member (internal/agentteam.Member).
+// A teammate's parent_session_id is the Lead session it works for.
+export const teamMemberSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    role: z.string().optional().default(''),
+    description: z.string().optional().default(''),
+    role_name: z.string().optional().default(''),
+    model: z.string().optional().default(''),
+    session_id: z.string().optional().default(''),
+    parent_session_id: z.string().optional().default(''),
+    status: z.string().optional().default(''),
+    failed: z.boolean().optional().default(false),
+  })
+  .passthrough()
+export type TeamMember = z.infer<typeof teamMemberSchema>
+
+// teamTaskSchema is one shared task (internal/web.TeamTask). session_id is
+// the Lead session whose team owns it.
+export const teamTaskSchema = z
+  .object({
+    id: z.string(),
+    revision: z.number(),
+    subject: z.string(),
+    description: z.string().optional().default(''),
+    status: z.string(),
+    owner_id: z.string().optional().default(''),
+    owner_name: z.string().optional().default(''),
+    blocked_by: z.array(z.string()).optional().default([]),
+    ready: z.boolean().optional().default(false),
+    session_id: z.string().optional().default(''),
+  })
+  .passthrough()
+export type TeamTask = z.infer<typeof teamTaskSchema>
+
+// teamStateSchema is the team_state payload and the bootstrap's team. A row
+// the tab cannot read is dropped, never the whole board.
+export const teamStateSchema = z
+  .object({
+    team_id: z.string().optional().default(''),
+    members: rowsOf(teamMemberSchema).optional().default([]),
+    tasks: rowsOf(teamTaskSchema).optional().default([]),
+  })
+  .passthrough()
+export type TeamState = z.infer<typeof teamStateSchema>
 
 // permissionRequestSchema is one tool asking to run. session_id names the
 // session that asked, a subagent's own when one did; root_session_id is the
@@ -229,6 +282,7 @@ export const bootstrapSchema = z
     lsp: z.record(z.string(), serverInfoSchema),
     mcp: z.record(z.string(), serverInfoSchema),
     agent_runs: agentRunsSchema,
+    team: teamStateSchema.optional(),
     // The interactions waiting for the person when the tab connects.
     permissions: rowsOf(permissionRequestSchema).optional().default([]),
     questions: rowsOf(questionBatchSchema).optional().default([]),
@@ -318,7 +372,7 @@ export const payloadSchemas: Record<string, ZodTypeAny> = {
   session_follow: z.object({ session_id: z.string() }).passthrough(),
   input_mode_changed: z.object({ mode: z.enum(['plan', 'code']) }).passthrough(),
   plan_ready: z.object({ session_id: z.string() }).passthrough(),
-  team_state: z.object({ team_id: z.string() }).passthrough(),
+  team_state: teamStateSchema,
   agent_runs: agentRunsSchema,
   model_changed: modelInfoSchema,
   gateway_closing: z.object({ reason: z.string() }).passthrough(),

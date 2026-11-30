@@ -89,16 +89,13 @@ function useChildStatus(store: ChatStore | null, sessionID: string): SessionStat
   )
 }
 
-// useChildError answers the gateway's last web_error while it concerns this
-// child. The tab shows an error only for the session on screen, so an error
-// about a subagent session is named on its row or nowhere.
+// useChildError answers the gateway's last web_error about this child. A
+// child's failure lives under its own id (childErrors), so the open
+// session's error row never carries it.
 function useChildError(store: ChatStore | null, sessionID: string): WebError | null {
   return useSyncExternalStore(
     store === null ? noSubscribe : store.subscribe,
-    () => {
-      const error = store?.get().error
-      return error !== null && error !== undefined && error.session_id === sessionID ? error : null
-    },
+    () => store?.get().childErrors[sessionID] ?? null,
     noError,
   )
 }
