@@ -213,6 +213,13 @@ func Encode(ev any) (*pubsub.Payload, bool) {
 		}), true
 	case pubsub.Event[proto.ConfigChanged]:
 		return envelope(pubsub.PayloadTypeConfigChanged, e), true
+	case app.ConfigReloadedMsg:
+		// A reload re-read the files, so the frame is the one a browser
+		// clears its stale notice on, whichever side reloaded.
+		return envelope(pubsub.PayloadTypeConfigChanged, pubsub.Event[proto.ConfigChanged]{
+			Type:    pubsub.UpdatedEvent,
+			Payload: proto.ConfigChanged{},
+		}), true
 	case app.ConfigStaleMsg:
 		return envelope(pubsub.PayloadTypeConfigStale, pubsub.Event[proto.ConfigStale]{
 			Type: pubsub.UpdatedEvent,

@@ -1,17 +1,28 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useSyncExternalStore } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { HttpError } from '../api/http'
 import type { ConfigInfo } from './api'
 import { configSection } from './ConfigSection'
+import { SettingsContext } from './launcher'
+import type { SettingsSectionDef } from './sections'
+import type { SettingsServices } from './services'
+import SettingsHost from './SettingsHost'
+import SettingsTrigger from './SettingsTrigger'
 import { fakeSettingsApi, settingsServices } from './testing'
 
 const Config = configSection.Body
 
 // needsInit 'unknown' leaves project_needs_init out, the way the gateway does
-// when its read could not answer (Ruling R14).
-function mount({ needsInit = true, stale = false }: { needsInit?: boolean | 'unknown'; stale?: boolean } = {}) {
+// when its read could not answer (Ruling R14). dialog mounts the section the
+// way the shell does, behind the trigger.
+function mount({
+  needsInit = true,
+  stale = false,
+  dialog = false,
+}: { needsInit?: boolean | 'unknown'; stale?: boolean; dialog?: boolean } = {}) {
   const api = fakeSettingsApi()
   vi.mocked(api.config).mockResolvedValue({
     agent_teams: false,
@@ -22,12 +33,35 @@ function mount({ needsInit = true, stale = false }: { needsInit?: boolean | 'unk
     { name: 'old-skill', description: '', disabled: true },
   ])
   const services = settingsServices({ api })
-  services.launcher.open('config')
+  // The dialog case opens from the trigger, the way the person does: the
+  // Modal hands the keyboard back to the opener it saw.
+  if (!dialog) {
+    services.launcher.open('config')
+  }
   if (stale) {
     services.store.set({ configStale: true })
   }
-  render(<Config services={services} />)
+  if (dialog) {
+    render(<Harness services={services} />)
+  } else {
+    render(<Config services={services} />)
+  }
   return { api, services }
+}
+
+// Harness renders the trigger and, while the launcher is open, the dialog,
+// the way App does: closing Settings is what hands the keyboard back.
+function Harness({ services }: { services: SettingsServices }) {
+  const request = useSyncExternalStore(services.launcher.subscribe, services.launcher.get)
+  const sections: SettingsSectionDef[] = [{ id: 'config', label: 'Config', Body: Config }]
+  return (
+    <SettingsContext.Provider value={services.launcher}>
+      <SettingsTrigger />
+      {request === null ? null : (
+        <SettingsHost key={request.id} services={services} request={request} sections={sections} />
+      )}
+    </SettingsContext.Provider>
+  )
 }
 
 afterEach(() => vi.useRealTimers())
@@ -65,6 +99,40 @@ describe('Config settings', () => {
     expect(api.setAgentTeams).toHaveBeenCalledWith(true)
     await vi.waitFor(() => expect(screen.getByRole('checkbox', { name: 'Agent Teams' })).toBeChecked())
     expect(services.toasts.get().map((toast) => toast.text)).toEqual(['Agent Teams on.'])
+  })
+
+  // A press starts one run: the button is aria-disabled and ignores the
+  // presses that land while the request is out (Task 15 fix round 1).
+  it('asks for one initialization however many presses it takes', async () => {
+    const { api, services } = mount()
+    let finish: (sessionId: string) => void = () => undefined
+    vi.mocked(api.initProject).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    const button = await screen.findByRole('button', { name: 'Initialize project' })
+    await userEvent.click(button)
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.click(button)
+    expect(api.initProject, 'the second press waits for the first').toHaveBeenCalledTimes(1)
+    await act(async () => finish('s-init'))
+    expect(services.store.get().selectedSessionId).toBe('s-init')
+  })
+
+  // WCAG 2.5.3: the visible label is the name, and the row's description is
+  // the control's description (Task 15 fix round 1).
+  it('names the Agent Teams switch by its visible label and describes it', async () => {
+    mount()
+    const toggle = await screen.findByRole('checkbox', { name: 'Agent Teams' })
+    expect(toggle).toHaveAccessibleDescription(
+      'Let the agent lead a team of teammates. Saved in the global config.',
+    )
+    const label = toggle.closest('label')
+    expect(label).not.toBeNull()
+    expect(label).toHaveTextContent('Agent Teams')
+    expect(label, 'the state text is outside the label').not.toHaveTextContent('Off')
   })
 
   it('initializes the project in a new session and shows it', async () => {
@@ -135,6 +203,18 @@ describe('Config settings', () => {
     expect(services.toasts.get().map((toast) => toast.text)).toEqual([
       'Web mode is stopping. Run /web in the terminal to start it again.',
     ])
+  })
+
+  // Ruling R27: once the detach is accepted the dialog has nothing left to
+  // show, so it closes and the shell carries on.
+  it('closes Settings once web mode is stopped', async () => {
+    const { services } = mount({ dialog: true })
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(services.launcher.get(), 'the trigger opens it').not.toBeNull()
+    await userEvent.click(await screen.findByRole('button', { name: 'Stop web mode' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm stopping web mode' }))
+    await vi.waitFor(() => expect(services.launcher.get()).toBeNull())
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Settings' })).toHaveFocus())
   })
 
   it('names a failed read and a refused detach', async () => {

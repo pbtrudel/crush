@@ -4,7 +4,13 @@ import type { SkillInfo } from '../composer/api'
 import { useTwoPress, type TwoPressState } from '../panel/twoPress'
 import { useStore } from '../store/store'
 import type { ConfigInfo } from './api'
-import { refusalText, SettingRow, SettingsButton, SettingsGroup } from './Section'
+import {
+  refusalText,
+  SettingRow,
+  SettingsButton,
+  SettingsGroup,
+  useRowDescription,
+} from './Section'
 import type { SettingsSectionDef, SettingsSectionProps } from './sections'
 import styles from './Settings.module.css'
 
@@ -82,6 +88,24 @@ function projectText(needsInit: boolean | undefined): string {
     : 'This project is initialized. Running it again writes the project notes anew.'
 }
 
+// TeamsToggle is the Agent Teams switch. The visible label is the control's
+// name, and the row's description is its description: a name that shared the
+// visible text with nothing (an On/Off state, say) would fail WCAG 2.5.3.
+function TeamsToggle({ checked, onChange }: { checked: boolean; onChange(): void }) {
+  const descriptionId = useRowDescription()
+  return (
+    <label>
+      <input
+        type="checkbox"
+        checked={checked}
+        aria-describedby={descriptionId}
+        onChange={onChange}
+      />{' '}
+      Agent Teams
+    </label>
+  )
+}
+
 function stopText(state: TwoPressState): string {
   if (state === 'armed') {
     return 'Stop now'
@@ -129,8 +153,14 @@ function ConfigBody(props: SettingsSectionProps) {
       .finally(() => setRefresh((count) => count + 1))
   }
   // initialize opens the session the project notes are written in, which is
-  // where the person wants to be next.
+  // where the person wants to be next. One press starts one run: the button
+  // is aria-disabled and ignores the presses that land while it is out.
+  const [initializing, setInitializing] = useState(false)
   const initialize = () => {
+    if (initializing) {
+      return
+    }
+    setInitializing(true)
     services.api
       .initProject()
       .then((sessionId) => {
@@ -139,6 +169,7 @@ function ConfigBody(props: SettingsSectionProps) {
         services.launcher.close()
       })
       .catch((cause: unknown) => services.toasts.push('error', refusalText(initRefusal, cause)))
+      .finally(() => setInitializing(false))
   }
   return (
     <>
@@ -171,26 +202,27 @@ function ConfigBody(props: SettingsSectionProps) {
               title="Agent Teams"
               description="Let the agent lead a team of teammates. Saved in the global config."
             >
-              <label>
-                <input
-                  type="checkbox"
-                  aria-label="Agent Teams"
-                  checked={config.agent_teams}
-                  onChange={() =>
-                    perform(
-                      teamsRefusal,
-                      () => services.api.setAgentTeams(!config.agent_teams),
-                      config.agent_teams ? 'Agent Teams off.' : 'Agent Teams on.',
-                    )
-                  }
-                />{' '}
-                {config.agent_teams ? 'On' : 'Off'}
-              </label>
+              <TeamsToggle
+                checked={config.agent_teams}
+                onChange={() =>
+                  perform(
+                    teamsRefusal,
+                    () => services.api.setAgentTeams(!config.agent_teams),
+                    config.agent_teams ? 'Agent Teams off.' : 'Agent Teams on.',
+                  )
+                }
+              />
+              <span aria-hidden="true">{config.agent_teams ? 'On' : 'Off'}</span>
             </SettingRow>
             <SettingRow title="Project" description={projectText(config.project_needs_init)}>
-              <SettingsButton label="Initialize project" onClick={initialize}>
+              <button
+                type="button"
+                className={styles.button}
+                aria-disabled={initializing ? true : undefined}
+                onClick={initialize}
+              >
                 Initialize project
-              </SettingsButton>
+              </button>
             </SettingRow>
           </>
         )}
@@ -258,6 +290,10 @@ function ConfigBody(props: SettingsSectionProps) {
                   return false
                 }
                 services.toasts.push('info', detachDone)
+                // The dialog has nothing left to show once the gateway stops
+                // (Ruling R27): closing it hands the keyboard back through
+                // land(), and the shell's stopped line carries on.
+                services.launcher.close()
                 return true
               })
             }

@@ -150,6 +150,17 @@ func TestBootstrapCarriesConfigStaleness(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return !g.buildBootstrap(t.Context()).ConfigStale
 	}, time.Second, 10*time.Millisecond, "a config_changed frame clears it")
+
+	// A reload the terminal ran reaches the same place: the app announces it
+	// and the gateway maps it to config_changed (Task 15 fix round 1).
+	fake.Emit(app.ConfigStaleMsg{Changed: []string{"/repo/crushrc"}})
+	require.Eventually(t, func() bool {
+		return g.buildBootstrap(t.Context()).ConfigStale
+	}, time.Second, 10*time.Millisecond)
+	fake.Emit(app.ConfigReloadedMsg{})
+	require.Eventually(t, func() bool {
+		return !g.buildBootstrap(t.Context()).ConfigStale
+	}, time.Second, 10*time.Millisecond, "a terminal reload clears it too")
 }
 
 func historyFile(id, sessionID, path string, version int64) history.File {

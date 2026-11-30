@@ -1,4 +1,4 @@
-import { useId, useRef, type ReactNode } from 'react'
+import { createContext, useContext, useId, useRef, type ReactNode } from 'react'
 
 import { errorText } from '../app/toasts'
 import { land, topDialog, useFocusLeave } from '../interactions/focus'
@@ -12,20 +12,40 @@ export interface SettingRowProps {
   children?: ReactNode
 }
 
+// RowDescription carries the id of the row's description to its controls, so
+// a control can be described by the line beside it rather than by a name of
+// its own.
+const RowDescription = createContext<string | null>(null)
+
+// useRowDescription answers the id of the description of the row the calling
+// control is in, for aria-describedby.
+export function useRowDescription(): string | undefined {
+  return useContext(RowDescription) ?? undefined
+}
+
 // SettingRow is one line of a section: its title and description on the
 // start side, its controls on the end side.
 export function SettingRow({ title, description, error = null, children }: SettingRowProps) {
   const titleId = useId()
+  const descriptionId = useId()
   return (
     <div className={styles.setting} role="group" aria-labelledby={titleId}>
       <div className={styles.settingText}>
         <span id={titleId} className={styles.settingTitle}>
           {title}
         </span>
-        {description === undefined ? null : <p className={styles.settingDescription}>{description}</p>}
+        {description === undefined ? null : (
+          <p id={descriptionId} className={styles.settingDescription}>
+            {description}
+          </p>
+        )}
         {error === null ? null : <p className={styles.settingError}>{error}</p>}
       </div>
-      {children === undefined ? null : <div className={styles.controls}>{children}</div>}
+      {children === undefined ? null : (
+        <RowDescription.Provider value={descriptionId}>
+          <div className={styles.controls}>{children}</div>
+        </RowDescription.Provider>
+      )}
     </div>
   )
 }

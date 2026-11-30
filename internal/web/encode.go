@@ -194,7 +194,7 @@ func configStaleness(ev any) (stale, known bool) {
 	switch ev.(type) {
 	case app.ConfigStaleMsg:
 		return true, true
-	case pubsub.Event[proto.ConfigChanged]:
+	case app.ConfigReloadedMsg, pubsub.Event[proto.ConfigChanged]:
 		return false, true
 	}
 	return false, false
