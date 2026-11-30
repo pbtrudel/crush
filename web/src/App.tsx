@@ -16,6 +16,9 @@ import SignInDialog from './interactions/signin/SignInDialog'
 import SignInWatch from './interactions/signin/SignInWatch'
 import { SignInContext, createSignInLauncher } from './interactions/signin/launcher'
 import AppFrame from './layout/AppFrame'
+import { createPanelApi } from './panel/api'
+import { SessionPanelContext, type SessionPanelServices } from './panel/control'
+import { createPanelVisibility } from './panel/visibility'
 import { createRightApi } from './right/api'
 import { RightPanelContext, type RightDismissReason, type RightPanelControl } from './right/control'
 import { openTab, setOpen } from './right/dock'
@@ -23,7 +26,16 @@ import { createFileTree } from './right/files/tree'
 import { createRightLayouts, layoutOf } from './right/layouts'
 import RightColumn from './right/RightColumn'
 import type { RightServices } from './right/services'
+import { createSettingsApi } from './settings/api'
+import { SettingsContext, createSettingsLauncher } from './settings/launcher'
+import SettingsHost from './settings/SettingsHost'
+import type { SettingsServices } from './settings/services'
+import SettingsTrigger from './settings/SettingsTrigger'
+import { createShortcutsLauncher } from './shortcuts/launcher'
+import ShortcutsHost, { useShortcutKeys } from './shortcuts/ShortcutsHost'
 import SidebarContainer from './sidebar/SidebarContainer'
+import { createFontStore, useApplyFonts } from './theme/fonts'
+import { createThemeStore } from './theme/preference'
 import { permissionCount, questionFor, secureDialogPrompt, type AppState, type AppStore } from './store/app'
 import { useStore, type Store } from './store/store'
 
@@ -83,7 +95,16 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
   // open.
   const files = useMemo(() => createFileTree(rightApi), [rightApi])
   const services = useMemo<RightServices>(() => ({ api: rightApi, store, files }), [files, rightApi, store])
+  // The session panel: its client, the docking preference every session
+  // shares, and the services its toggle, host and sections read.
+  const panelApi = useMemo(() => createPanelApi(client), [client])
+  const [panelVisibility] = useState(() => createPanelVisibility(storage))
   const sessionId = useStore(store, (state) => state.selectedSessionId)
+  const panelServices = useMemo<SessionPanelServices | null>(
+    () =>
+      sessionId === null ? null : { sessionId, store, api: panelApi, visibility: panelVisibility, toasts },
+    [panelApi, panelVisibility, sessionId, store, toasts],
+  )
   const workingDir = useStore(store, (state) => state.bootstrap?.working_dir ?? '')
   const rightOpen = useStore(layouts, (state) => sessionId !== null && layoutOf(state, sessionId).open)
   // focusPending moves the keyboard to what a button just opened; the
@@ -147,43 +168,96 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
     () => forwardInteractionNotices(store, toasts, launcher, interactions),
     [store, toasts, launcher, interactions],
   )
+  // Settings: its client, its launcher, and the services its dialog and
+  // sections read. The trigger and host are first paint; the dialog itself
+  // is a chunk of its own.
+  // The theme and the font sizes are the browser's own: Settings writes
+  // them, the frame paints the theme, and the root carries the sizes.
+  const [theme] = useState(() => createThemeStore(storage))
+  const [fonts] = useState(() => createFontStore(storage))
+  useApplyFonts(fonts)
+  const [settingsLauncher] = useState(createSettingsLauncher)
+  const settingsRequest = useSyncExternalStore(settingsLauncher.subscribe, settingsLauncher.get)
+  // The shortcuts reference: Mod+/ opens it from anywhere, and the Settings
+  // section reaches the same launcher.
+  const [shortcuts] = useState(createShortcutsLauncher)
+  const shortcutsOpen = useSyncExternalStore(shortcuts.subscribe, shortcuts.get)
+  useShortcutKeys(shortcuts)
+  const settingsApi = useMemo(() => createSettingsApi(client), [client])
+  const settings = useMemo<SettingsServices>(
+    () => ({
+      api: settingsApi,
+      store,
+      launcher: settingsLauncher,
+      signIn: launcher,
+      storage,
+      toasts,
+      theme,
+      fonts,
+      shortcuts,
+    }),
+    [fonts, launcher, settingsApi, settingsLauncher, shortcuts, storage, store, theme, toasts],
+  )
   const securePrompt = useStore(store, secureDialogPrompt)
-  const modal = securePrompt !== null || signInRequest !== null
+  const modal =
+    securePrompt !== null || signInRequest !== null || settingsRequest !== null || shortcutsOpen !== null
   // React 18 does not know the inert attribute, so it goes through as an
   // unknown string attribute: any value other than undefined means inert.
   const inert = modal ? { inert: '' } : {}
   const signInInert = securePrompt !== null ? { inert: '' } : {}
+  // Settings sits under a sign-in it opened, under a secure prompt, and
+  // under the shortcuts reference.
+  const settingsInert =
+    securePrompt !== null || signInRequest !== null || shortcutsOpen !== null ? { inert: '' } : {}
+  // The reference sits over Settings, under a sign-in and a secure prompt.
+  const shortcutsInert = securePrompt !== null || signInRequest !== null ? { inert: '' } : {}
   return (
     <SignInContext.Provider value={launcher}>
-      <RightPanelContext.Provider value={control}>
-        <div data-shell="" {...inert}>
-          <AppFrame
-            covered={modal}
-            sidebar={<SidebarContainer client={client} store={store} />}
-            status={<ConnectionStatus store={store} />}
-            requests={requests}
-            right={
-              sessionId !== null && rightOpen ? (
-                <RightColumn
-                  key={sessionId}
-                  sessionId={sessionId}
-                  layouts={layouts}
-                  services={services}
-                  focusPending={focusPending}
-                  onFocused={onFocused}
-                  onCollapse={collapse}
-                  dismissal={dismissal}
-                />
-              ) : undefined
-            }
-            onRightDismiss={collapse}
-          >
-            <ConversationContainer client={client} store={store} storage={storage} />
-          </AppFrame>
-        </div>
-      </RightPanelContext.Provider>
+      <SettingsContext.Provider value={settingsLauncher}>
+        <RightPanelContext.Provider value={control}>
+          <SessionPanelContext.Provider value={panelServices}>
+            <div data-shell="" {...inert}>
+              <AppFrame
+                covered={modal}
+                theme={theme}
+                sidebar={<SidebarContainer client={client} store={store} />}
+                foot={<SettingsTrigger />}
+                status={<ConnectionStatus store={store} />}
+                requests={requests}
+                right={
+                  sessionId !== null && rightOpen ? (
+                    <RightColumn
+                      key={sessionId}
+                      sessionId={sessionId}
+                      layouts={layouts}
+                      services={services}
+                      focusPending={focusPending}
+                      onFocused={onFocused}
+                      onCollapse={collapse}
+                      dismissal={dismissal}
+                    />
+                  ) : undefined
+                }
+                onRightDismiss={collapse}
+              >
+                <ConversationContainer client={client} store={store} storage={storage} />
+              </AppFrame>
+            </div>
+          </SessionPanelContext.Provider>
+        </RightPanelContext.Provider>
+      </SettingsContext.Provider>
       <Toaster toasts={toasts} />
       <SignInWatch store={store} />
+      {settingsRequest !== null ? (
+        <div {...settingsInert}>
+          <SettingsHost key={settingsRequest.id} services={settings} request={settingsRequest} />
+        </div>
+      ) : null}
+      {shortcutsOpen !== null ? (
+        <div {...shortcutsInert}>
+          <ShortcutsHost key={shortcutsOpen} launcher={shortcuts} />
+        </div>
+      ) : null}
       {signInRequest !== null ? (
         <div {...signInInert}>
           {/* A re-open is a new request: keying on its id starts every

@@ -687,12 +687,20 @@ func (app *App) ReloadConfig(ctx context.Context) error {
 		}
 		go app.LSPManager.TrackConfigured(lspCtx)
 	}
+	// The files were read again: every surface's stale notice goes, whether
+	// the terminal or a tab asked for the reload.
+	app.SendEvent(ConfigReloadedMsg{})
 	return nil
 }
 
 // configStalePollInterval is how often the app checks the tracked config
 // files for edits made outside Crush.
 const configStalePollInterval = 2 * time.Second
+
+// ConfigReloadedMsg is sent when a reload read the config files again. The
+// stale notice it clears belongs to every surface: the terminal's, and the
+// browser's through the frames the gateway pumps (Task 15 fix round 1).
+type ConfigReloadedMsg struct{}
 
 // ConfigStaleMsg is sent when config files changed on disk since the last
 // load. Crush keeps the config it loaded at startup, so an external edit

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/charmbracelet/crush/internal/agent/notify"
+	"github.com/charmbracelet/crush/internal/app"
 	"github.com/charmbracelet/crush/internal/history"
 	"github.com/charmbracelet/crush/internal/message"
 	"github.com/charmbracelet/crush/internal/pinentry"
@@ -184,4 +185,17 @@ func entities[T any](xs []T) []json.RawMessage {
 		}
 	}
 	return out
+}
+
+// configStaleness maps the two config signals to a tab's staleness: a
+// config_stale event means the files on disk changed, and a config_changed
+// event means a reload applied them. Every other event is neither.
+func configStaleness(ev any) (stale, known bool) {
+	switch ev.(type) {
+	case app.ConfigStaleMsg:
+		return true, true
+	case app.ConfigReloadedMsg, pubsub.Event[proto.ConfigChanged]:
+		return false, true
+	}
+	return false, false
 }

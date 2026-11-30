@@ -514,6 +514,34 @@ func (w *AppWorkspace) teamController() (agent.TeamController, error) {
 	return tc, nil
 }
 
+// -- Background jobs --
+
+// BackgroundJobs answers every background job this process keeps. The
+// manager belongs to the process, so only the in-process workspace can
+// answer: a client/server workspace runs its jobs in the server.
+func (w *AppWorkspace) BackgroundJobs() []shell.BackgroundShellInfo {
+	return shell.GetBackgroundShellManager().Jobs()
+}
+
+// BackgroundJobOutput answers what a job has written so far, and whether
+// the manager still keeps it.
+func (w *AppWorkspace) BackgroundJobOutput(id string) (stdout, stderr string, ok bool) {
+	job, ok := shell.GetBackgroundShellManager().Get(id)
+	if !ok {
+		return "", "", false
+	}
+	stdout, stderr, _, _ = job.GetOutput()
+	return stdout, stderr, true
+}
+
+// KillBackgroundJob stops a job on the person's behalf, the way job_kill
+// stops one for the model. The job leaves the list at once; its
+// completion still reaches the session that started it, so the agent
+// learns the job ended.
+func (w *AppWorkspace) KillBackgroundJob(ctx context.Context, id string) error {
+	return shell.GetBackgroundShellManager().Kill(ctx, id)
+}
+
 // -- Config (read-only) --
 
 func (w *AppWorkspace) Config() *config.Config {

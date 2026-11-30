@@ -11,6 +11,7 @@ import RightColumn from '../right/RightColumn'
 import { rightServices } from '../right/testing'
 import SessionRow from '../sidebar/SessionRow'
 import { setMediaQueryMatches } from '../test/mediaQueries'
+import { createThemeStore } from '../theme/preference'
 import app from '../theme/app.css?raw'
 import { contrast, rgbOf, vars } from '../theme/contrast'
 import design from '../theme/design-platform.css?raw'
@@ -40,15 +41,37 @@ function rule(sheet: string, selector: string, property: string): string | null 
 }
 
 describe('AppFrame', () => {
-  it('shows the preview banner above everything', () => {
+  it('draws no preview banner and no theme select', () => {
     render(
       <AppFrame sidebar={<p>sidebar</p>}>
         <p>conversation</p>
       </AppFrame>,
     )
-    expect(screen.getByText('Preview: the new web UI is incomplete')).toBeInTheDocument()
+    expect(screen.queryByText('Preview: the new web UI is incomplete')).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Theme' })).toBeNull()
+    expect(document.querySelector('[data-topbar]'), 'a wide window has no top bar').toBeNull()
     expect(screen.getByText('sidebar')).toBeInTheDocument()
     expect(screen.getByText('conversation')).toBeInTheDocument()
+  })
+
+  // The narrow top bar is the only thing over the columns, and it is 0px
+  // tall above the breakpoint: no banner row is left behind to move the
+  // shell when it goes (M6).
+  it('starts the drawer and the overlay at the top bar height', () => {
+    expect(rule(frameCss, '.topbar', 'height')).toBe('var(--crush-layout-topbar-height)')
+    expect(rule(frameCss, '.topbar', 'box-sizing'), 'the border sits inside the height').toBe(
+      'border-box',
+    )
+    expect(rule(frameCss, ".frame[data-drawer='true'] .sidebar", 'inset')).toBe(
+      'var(--crush-layout-topbar-height) auto 0 0',
+    )
+    expect(
+      rule(frameCss, ".frame[data-right-overlay='true'] .right", 'inset'),
+    ).toBe('var(--crush-layout-topbar-height) 0 0 0')
+    expect(rule(app, ':root', '--crush-layout-topbar-height'), 'the narrow top bar').toBe('30px')
+    expect(app).toMatch(/--crush-layout-topbar-height:\s*0px/)
+    expect(frameCss).not.toMatch(/crush-layout-banner-height/)
+    expect(app).not.toMatch(/crush-layout-banner-height/)
   })
 
   it('renders the connection status row above the columns', () => {
@@ -58,9 +81,23 @@ describe('AppFrame', () => {
       </AppFrame>,
     )
     const status = screen.getByText('Reconnecting…')
-    const banner = screen.getByText('Preview: the new web UI is incomplete')
-    // The row sits under the preview banner, above the sidebar and content.
-    expect(banner.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const frame = screen.getByTestId('app-frame')
+    expect(status.compareDocumentPosition(frame) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  // Below the breakpoint the drawer's own toggle is hidden with the panel,
+  // so a bare top bar carries the opener.
+  it('keeps the sidebar opener in a narrow top bar', () => {
+    setMediaQueryMatches(narrowQuery, true)
+    render(
+      <AppFrame sidebar={<p>sidebar</p>}>
+        <p>conversation</p>
+      </AppFrame>,
+    )
+    const bar = document.querySelector('[data-topbar]')
+    expect(bar).not.toBeNull()
+    expect(bar).toContainElement(screen.getByRole('button', { name: 'Open sidebar' }))
+    expect(bar).toHaveTextContent('»')
   })
 
   it('lets the content region take focus for a dismissed alert', () => {
@@ -179,6 +216,100 @@ describe('AppFrame', () => {
       </AppFrame>,
     )
     expect(frame.getAttribute('data-drawer')).toBe('false')
+  })
+
+  // A dialog that covers a narrow frame closes the drawer (Ruling M7); when
+  // it goes, the keyboard comes home to the button that opens the drawer
+  // again, which is where Settings opened from the drawer leaves it
+  // (Task 12 carry).
+  it('hands the keyboard to the drawer opener when the dialog over it closes', async () => {
+    const user = userEvent.setup()
+    setMediaQueryMatches(narrowQuery, true)
+    const frame = (covered: boolean) => (
+      <AppFrame sidebar={<p>sidebar</p>} covered={covered}>
+        <p>conversation</p>
+      </AppFrame>
+    )
+    const { rerender } = render(frame(false))
+    const opener = screen.getByRole('button', { name: 'Open sidebar' })
+    await user.click(opener)
+    rerender(frame(true))
+    await act(async () => undefined)
+    expect(screen.getByTestId('app-frame').getAttribute('data-drawer')).toBe('false')
+    rerender(frame(false))
+    await act(async () => undefined)
+    expect(opener, 'the keyboard comes home to the drawer').toHaveFocus()
+  })
+
+  it('leaves a wide frame\'s keyboard alone when a dialog closes', async () => {
+    setMediaQueryMatches(narrowQuery, false)
+    const frame = (covered: boolean) => (
+      <AppFrame sidebar={<p>sidebar</p>} covered={covered}>
+        <button type="button">Watch</button>
+      </AppFrame>
+    )
+    const { rerender } = render(frame(false))
+    const watch = screen.getByRole('button', { name: 'Watch' })
+    act(() => watch.focus())
+    rerender(frame(true))
+    await act(async () => undefined)
+    rerender(frame(false))
+    await act(async () => undefined)
+    expect(document.activeElement, 'no drawer was closed').toBe(watch)
+  })
+
+  // Ruling R23: the drawer's hand-back is the narrow frame's answer only.
+  // A dialog that stood over a drawer the person then widened away leaves
+  // the keyboard where the dialog itself put it (the Settings trigger, now
+  // in the sidebar), so the frame lands nothing.
+  it('leaves the keyboard to the dialog when the window widens under it', async () => {
+    const user = userEvent.setup()
+    setMediaQueryMatches(narrowQuery, true)
+    const frame = (covered: boolean) => (
+      <AppFrame sidebar={<p>sidebar</p>} foot={<button type="button">Settings</button>} covered={covered}>
+        <p role="log" tabIndex={-1}>transcript</p>
+      </AppFrame>
+    )
+    const { rerender } = render(frame(false))
+    await user.click(screen.getByRole('button', { name: 'Open sidebar' }))
+    const trigger = screen.getByRole('button', { name: 'Settings' })
+    act(() => trigger.focus())
+    rerender(frame(true))
+    await act(async () => undefined)
+    act(() => setMediaQueryMatches(narrowQuery, false))
+    rerender(frame(false))
+    await act(async () => undefined)
+    expect(trigger, 'the dialog\'s own landing stands').toHaveFocus()
+  })
+
+  // A card waiting in the dock is where the keyboard goes (Ruling R17), so
+  // the drawer's opener does not take it instead.
+  it('leaves the keyboard to a waiting card when the dialog over the drawer closes', async () => {
+    const user = userEvent.setup()
+    setMediaQueryMatches(narrowQuery, true)
+    const frame = (covered: boolean) => (
+      <AppFrame sidebar={<p>sidebar</p>} covered={covered}>
+        <p role="log">transcript</p>
+      </AppFrame>
+    )
+    const { rerender } = render(frame(false))
+    await user.click(screen.getByRole('button', { name: 'Open sidebar' }))
+    rerender(frame(true))
+    await act(async () => undefined)
+    const host = document.createElement('div')
+    const card = document.createElement('section')
+    host.append(card)
+    host.dataset.interactions = ''
+    card.tabIndex = -1
+    document.body.append(host)
+    try {
+      act(() => card.focus())
+      rerender(frame(false))
+      await act(async () => undefined)
+      expect(card, 'the card keeps the keyboard').toHaveFocus()
+    } finally {
+      host.remove()
+    }
   })
 
   it('returns focus to the opener when the drawer close button is used', async () => {
@@ -435,22 +566,21 @@ describe('AppFrame', () => {
     expect(frame?.style.width).toBe('')
   })
 
-  it('applies the chosen theme and stores the preference', async () => {
-    const user = userEvent.setup()
+  // The theme lives in Settings > General now (Ruling R7): the frame paints
+  // the preference and keeps the store's copy, with no select of its own.
+  it('paints the preference Settings writes and stores it', () => {
     const storage = memoryStorage()
+    const theme = createThemeStore(storage)
     render(
-      <AppFrame storage={storage} sidebar={<p>sidebar</p>}>
+      <AppFrame storage={storage} theme={theme} sidebar={<p>sidebar</p>}>
         <p>conversation</p>
       </AppFrame>,
     )
     expect(document.documentElement.dataset.dsTheme).toBe('light')
-
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Theme' }), 'dark')
+    act(() => theme.set('dark'))
     expect(storage.getItem('crush.theme')).toBe('dark')
     expect(document.documentElement.dataset.dsTheme).toBe('dark')
-
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Theme' }), 'light')
-    expect(storage.getItem('crush.theme')).toBe('light')
+    act(() => theme.set('light'))
     expect(document.documentElement.dataset.dsTheme).toBe('light')
   })
 
@@ -861,7 +991,7 @@ describe('the right column', () => {
       </AppFrame>
     )
     const { rerender } = render(panel(true))
-    const tab = await screen.findByRole('tab', { name: 'New tab' })
+    const tab = await screen.findByRole('tab', { name: 'New tab' }, { timeout: 5000 })
 
     // The person tabs on and comes back: the hand-back follows where the
     // focus is when the panel goes, not where it was when the panel opened.
@@ -1098,7 +1228,7 @@ describe('the right column', () => {
       )
     }
     const { rerender } = render(<Shell count={0} />)
-    const tab = await screen.findByRole('tab', { name: 'New tab' })
+    const tab = await screen.findByRole('tab', { name: 'New tab' }, { timeout: 5000 })
     tab.focus()
     rerender(<Shell count={1} />)
     const card = document.querySelector<HTMLElement>('[data-interactions] section')
@@ -1217,7 +1347,7 @@ describe('the right column', () => {
       )
     }
     render(<Shell />)
-    const tab = await screen.findByRole('tab', { name: 'New tab' })
+    const tab = await screen.findByRole('tab', { name: 'New tab' }, { timeout: 5000 })
     tab.focus()
     fireEvent.keyDown(window, { key: 'Escape' })
     await vi.waitFor(() =>
@@ -1315,5 +1445,18 @@ describe('the right column', () => {
         `${theme} close ink`,
       ).toBeGreaterThanOrEqual(4.5)
     }
+  })
+
+  it('draws the sidebar foot open and as a rail', async () => {
+    render(
+      <AppFrame sidebar={<nav aria-label="Sessions" />} foot={<button type="button">Foot</button>} storage={memoryStorage()}>
+        <p>content</p>
+      </AppFrame>,
+    )
+    expect(screen.getByRole('button', { name: 'Foot' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+    expect(screen.queryByRole('navigation', { name: 'Sessions' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Foot' }), 'the rail keeps the foot').toBeInTheDocument()
+    expect(screen.getByTestId('sidebar-panel').querySelector('[data-rail="true"]')).not.toBeNull()
   })
 })

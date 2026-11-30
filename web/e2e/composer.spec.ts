@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 
-import { expect, test as base } from './support/webfake'
+import { expect, hideSessionPanel, test as base } from './support/webfake'
 
 // CspWatch is the violations one page reported: the browser's console
 // message for each refusal, whether it came from a real console report or
@@ -111,6 +111,8 @@ async function send(page: Page, text: string) {
   await type(page, text)
   await page.keyboard.press('Enter')
 }
+
+test.beforeEach(({ page }) => hideSessionPanel(page))
 
 test('sends a prompt, follows the reply and announces its end', async ({ page, composerApp }) => {
   await page.goto(composerApp.launchUrl)

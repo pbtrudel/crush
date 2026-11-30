@@ -61,6 +61,7 @@ const bootstrap = bootstrapSchema.parse({
   sessions: [row()],
   model: { id: 'm1', name: 'Model', provider: 'fake', context_window: 1, agent_ready: true },
   agent_ready: true,
+  config_stale: false,
   permission_mode: 'ask',
   input_mode: 'code',
   lsp: {},

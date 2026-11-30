@@ -1,18 +1,13 @@
 # Web mode
 
-> **Note:** The web UI is being rebuilt. The M1 shell has landed: `crush
-> --web`, `/web`, the `WEB` badge and the gateway all work, and the tab now
-> serves the rebuilt shell (the sessions sidebar, the conversation and the
-> connection status) instead of a placeholder notice.
-> Everything the rest of this document says about the old tab is history: the
-> holodeck stage, the chronoline, the file drawer, the display settings and
-> the pin/browse toggle were removed with the old UI. Display settings are
-> gone for good, so `options.web_display` no longer exists and a config that
-> still sets it is read and ignored.
+Web mode serves a running Crush to a browser tab. The terminal stays open
+next to the tab, and either side can drive the work: prompts, permission
+requests, questions, the input mode and the files are shared. The tab has a
+sessions sidebar on the left, the conversation in the middle and a side
+panel on the right.
 
-Web mode serves a running Crush session to a browser tab. The terminal stays
-open next to the tab, and either side can drive the session: prompts,
-permission requests, questions, the input mode and the files are shared.
+The tab cannot fork a session or search the sessions yet; do both in the
+terminal.
 
 ## Starting web mode
 
@@ -67,11 +62,9 @@ signed in.
 
 `sessionStorage` belongs to the tab. A tab you duplicate, and a window the
 tab opens itself, inherit it and are signed in too. Any other new tab starts
-empty and shows a page titled "This tab is not linked to a crush session":
+empty and shows a page headed "Crush web mode":
 
-> This tab has no link to a crush session: the run has ended, or the tab was
-> opened without its link. In the crush terminal, run `/web` to open a working
-> link. Each new tab needs its own link from `/web`.
+> This tab has no valid token. Run `/web` in the terminal to open a new link.
 
 The link is the same for the whole run. It stops working when Crush exits,
 and a token that a tab stored from an earlier run is dropped when the gateway
@@ -98,259 +91,201 @@ outright: Crush does not fall back to the link. The terminal then shows "Web
 mode is running. Open <link>" with the link, for 30 seconds, so copy it into a
 browser on the Windows side.
 
+## The tab
+
+- **Sidebar.** The working directory's name and branch, **New Session**,
+  and every top-level session, newest first. A row shows whether its
+  session is running, has a prompt queued, or waits for you (a permission
+  or a question), and marks a session that changed since you last opened
+  it. **Rename session**, **Copy ID**, **Open in terminal** and **Delete
+  session** act on one row; the tab refuses to delete a running session,
+  or the one the terminal shows, and says why. **Settings** sits at the
+  bottom of the sidebar. **Collapse sidebar** folds it to a rail; below
+  768 px it opens as a drawer from **Open sidebar** at the top left.
+- **Conversation.** The session's messages, streamed as they arrive, with
+  Markdown, code, math, reasoning, and each tool call as a row you can
+  open (a terminal card for commands, a diff for edits, a tree of
+  subagent calls). Older messages load as you scroll up; **Back to
+  bottom** returns to the live end. The header shows the session's
+  context use and cost, the **Session panel** toggle and the **Side
+  panel** toggle.
+- **Composer.** Type a prompt and press Enter. `/` at the start opens
+  commands, skills, MCP prompts and Crush actions (compact, export, goal
+  and loop, note, side question); `@` mentions a file; a draft that
+  starts with `!` runs a shell command. Attach files by dropping them or
+  with **Attach files**. The model and reasoning picker, the
+  permissions picker (Ask or Auto-approve) and plan mode sit under the
+  field. A prompt sent while a turn runs queues behind it; **Stop**
+  cancels the turn. Each session keeps its own draft in the browser.
+- **Approvals and questions.** A permission request or a question batch
+  appears as a card in place of the composer: Enter answers (a request
+  flagged as dangerous answers Deny), Escape denies or cancels.
+
+The tab does not follow the terminal: it has its own open session, and
+several sessions can run at once, each driven from the tab. **Open in
+terminal** asks the terminal to show a session.
+
+## The side panel
+
+**Side panel** in the conversation header opens a dock of at most two
+panes, laid out per session and saved in the browser. Its tabs are:
+
+- **Files**: the working directory as a tree, with a name search. Ignored
+  files are listed greyed; a link out of the working directory is listed
+  but never opens.
+- **Review**: the files the session and its subagents edited, each as a
+  diff from its first version to its latest.
+- Previews of Markdown, code and images, each tab titled after its file,
+  opened from the tree, the search, the review, or a tool row's **Open in
+  the side panel**.
+
+## The session panel
+
+**Session panel** in the conversation header shows what runs around the
+open session. It docks beside the conversation by default when the
+window is wide enough; hiding it is remembered for every session. In a
+narrow window it lays over the transcript instead, closing on Escape or a
+click outside. A section shows only when it has something in it, so a
+session with nothing running shows no panel at all, and the conversation
+keeps its full width; opened over the transcript, the panel then says
+"Nothing is running in this session." While the tab is in the
+background, the panel stops reading the job list.
+
+- **Subagents**: each subagent the session started, running ones first,
+  with its state and elapsed time, and its own error when it failed.
+  Choosing a subagent the session started directly scrolls the
+  conversation to the call that started it and opens it.
+- **Shared tasks**: the Agent Team board the session leads, in progress
+  first, each task opening to its description, owner and blockers, and
+  the session's teammates with **Message** and **Interrupt** (press
+  twice to confirm).
+- **Background jobs**: the commands the agent left running in the
+  background for this session or its subagents, with their state and
+  output. **Stop** (press twice) ends one; the agent is told it ended.
+  Jobs are listed only when Crush runs in one process: in client/server
+  mode they run in the server, so the section is not shown at all.
+
+## Settings
+
+**Settings** opens a dialog with five sections:
+
+- **General**: the theme (Light, Dark or System), the text, code and
+  terminal font sizes, and **Clear saved drafts**, which removes every
+  session's unsent draft from this browser.
+- **Models and providers**: the main and the small model, and every
+  provider the sign-in knows with **Sign in**.
+- **Systems**: the language servers with their state and diagnostics
+  (**Start**, **Stop all**), the MCP servers with their state, tools and
+  prompts (**Start**, **Refresh**, **Enable**, **Disable**, **Sign in**),
+  and the Docker MCP catalog.
+- **Config**: **Reload configuration** (the section says when a config
+  file changed on disk), the **Agent Teams** switch, **Initialize
+  project**, the skills with **Enable** and **Disable** for this
+  repository and **Reload skills**, and **Stop web mode**.
+- **Keyboard shortcuts**: every key the tab binds.
+
+The theme, the font sizes, the session panel's docking, the side panel's
+layouts, the unread markers and the drafts live in this browser's
+storage, not in the config.
+
+## Keyboard shortcuts
+
+`Ctrl+/` (`Cmd+/` on macOS) opens a searchable list of the keys from
+anywhere in the tab, the composer included; press it again or Escape to
+close it. While another dialog stands over the tab, only Settings lets
+the keys through, and the list opens over it.
+
 ## Signing in to providers
 
-Open the dialog with **Sign in to a provider** in the command palette, or with
-**Sign in to another provider** at the bottom of the model selector. When a
-provider login expires, the toast "Your <provider> login expired. Sign in
-again." carries a **Sign in** button too. The dialog is titled **Sign in to a
-provider** and groups providers under **Signed in** and **Available**.
+Open the dialog with **Sign in to a provider…** at the bottom of the model
+picker, or with **Sign in** beside a provider in Settings > Models and
+providers; a provider already signed in reads **Sign in again**. When a
+provider login expires, a toast says so and carries a **Sign in** button.
 
-With an API key:
-
-- Type the key into the **API key** field and press **Sign in**.
-- Crush checks the key with the provider before saving it. A rejected key
-  answers "The provider did not accept this key."
-- An accepted key is saved to the global config, with the same scope and file
-  the terminal's key dialog writes.
-- A key that contains a shell expression (`$` or a backtick) is refused,
-  because only the terminal expands those.
-
-With an account:
-
-- **GitHub Copilot** and **Hyper** show a device code. **Copy code** copies
-  it, and the provider page behind the link takes it.
-- When Copilot is not set up yet, Crush first tries to reuse a VS Code login,
-  as the terminal does. When one is found, the sign-in finishes without a
-  device code.
-- **ChatGPT** and **Grok** show a link to the provider's consent page, worded
-  **Open the ChatGPT sign-in page** or **Open the Grok sign-in page**. Grok
-  also accepts the code from that page in **Code from the sign-in page**. When
-  Grok's loopback listener cannot start, it falls back to a device code.
-  ChatGPT has no code fallback.
-- The link, the status line and the done sentence name the provider the way
-  its own sign-in does, so the provider the model selector calls OpenAI shows
-  as **ChatGPT** here. The status line reads **Waiting for <provider>** while
-  the flow runs, then **Signed in to <provider>.** **Choose a model** opens
-  the model selector.
-
-The gateway runs one sign-in at a time, and starting another one stops the
-running flow. **Cancel sign-in** stops a flow from the tab and reports
-"Sign-in cancelled."
+With an API key, type it and sign in: Crush checks the key with the
+provider before saving it to the global config, with the same scope and
+file the terminal's key dialog writes. A key that contains a shell
+expression (`$` or a backtick) is refused, because only the terminal
+expands those. With an account, the dialog shows the provider's device
+code or a link to its sign-in page and waits for the provider. The
+gateway runs one sign-in at a time, and starting another one stops the
+running flow.
 
 ChatGPT's browser flow uses the fixed loopback ports 1455 and 1457, which
-Codex also uses. Another program or another ChatGPT sign-in can hold one or
-both, and when both are busy a ChatGPT sign-in from the tab answers "Another
-sign-in is using the callback port. Finish or cancel it first." Free the ports
-and start again.
+Codex also uses; when both are busy the sign-in answers "Another sign-in is
+using the callback port. Finish or cancel it first."
 
-On a first run there is no provider and no agent. A sign-in from the tab
-saves the credential, but choosing the first model and starting the agent
-still happens in the terminal's onboarding. A refused model switch says why,
-for example "Finish setting up Crush in the terminal, then choose a model."
+Signing in never switches the model: choose one in the picker or in
+Settings afterwards. On a first run there is no provider and no agent;
+choosing the first model and starting the agent still happens in the
+terminal's onboarding.
 
 ## AWS SSO
 
 When a Bedrock request needs refreshed AWS credentials, Crush runs the
-provider's refresh command, such as `aws sso login`. The tab shows an **AWS
-sign-in** card with the command, a link to **Open the AWS sign-in page** once
-the command prints a URL, and the status **Waiting for the AWS CLI to
-finish**.
+provider's refresh command, such as `aws sso login`. The tab shows a card
+titled **Refreshing AWS credentials** that names the command it runs, and an
+info toast arrives with it: "AWS needs you to sign in: open the link in the
+AWS card."
+
+Until the command prints a URL the card says "Waiting for the sign-in
+address…"; afterwards it carries a link, **Open the AWS sign-in page**, and
+the address's host. **Hide** puts the card away for that refresh only: the
+next refresh shows a card of its own.
+
+A refresh that succeeds clears the card and toasts "AWS credentials
+refreshed." A refresh that fails shows an error toast, "The AWS sign-in
+failed: …", with the start of the command's output.
 
 The command runs where Crush runs, next to the model calls. In client/server
 mode that is the machine with the server. The terminal shows its own dialog
-for the same refresh, and the tab's card follows it: it appears when the
-refresh starts, fills in the URL when the command prints one, and clears when
-the refresh succeeds. A failed refresh stays on the card as the error with a
-**Dismiss** button.
+for the same refresh, and the tab's card follows it.
 
 ## GPG and SSH prompts
 
 When a GPG operation or an SSH connection needs typed input or a
 confirmation, Crush shows the prompt in the terminal and in the tab at the
-same time, with the same message and key details. The tab labels it **Secure
-prompt** and names the field **Passphrase**, **PIN** or **Password**;
-**Unlock** sends it and **Cancel** dismisses it. A confirmation prompt shows
-**Confirm** and **Decline**.
+same time, with the same title, message and details. A prompt that asks for a
+secret has a field labelled **Passphrase**, **PIN** or **Password**;
+**Unlock** sends it and **Cancel** dismisses it. A prompt that asks for a
+confirmation has no field and offers **Yes** and **No**.
 
-The first answer wins. When the terminal answers first, the tab closes the
-dialog and toasts **Answered in the terminal**. When the tab answers first,
-the terminal dialog closes. A late answer from the tab is refused with "The
-prompt was already answered or has expired." and shows as a toast.
+The first answer wins. When the terminal answers first, the prompt goes away
+and the tab's dialog closes with it, with no notice. When the tab answers
+first, the terminal dialog closes. A late answer from the tab is refused with
+"The prompt was already answered or has expired.", as an info toast.
 
-Security key touches work differently. The touch on the key is the approval,
-and the terminal answers the prompt by itself. The tab shows no dialog and no
-notice for one; it shows a warning toast carrying the prompt's message. An
+A security key touch works differently: the touch on the key is the approval,
+so the tab offers no dialog and no buttons. It shows a notice card with the
+prompt's own title, message and details, and an info toast, "Touch your
+security key to continue." The terminal answers the prompt by itself, and an
 answer or cancel from the tab is refused.
 
 The tab sends the secret in the request body, clears the field when you
 submit, and keeps no copy.
 
-## Browsing other sessions
-
-The tab follows the terminal's session by default. When the workspace has
-more than one top-level session, the pin control in the HUD, labelled
-**Following the terminal**, opens the session switcher. Every row other than
-the terminal's offers **Browse here**. Browsing shows that session's
-transcript, edited files and agents in the tab without moving the terminal;
-the HUD says **Browsing** and names the session.
-
-On widths below 1280 the HUD has no room for the pin row, so it is hidden.
-Open the session switcher from the session title and use **Browse here**
-there; the deck's **Return to the terminal's session** is the way back.
-
-A browsed session is read-only. The message box explains why: prompts go to
-the terminal's session. **Return to the terminal's session** goes back to
-whatever the terminal shows now, including a session it switched to while
-you were browsing. **Open this session in the terminal** asks the terminal
-to show the browsed session; the tab follows it and the message box unlocks.
-
-While browsing, the command palette hides commands, MCP prompts, skills and
-the actions that start work, and the deck and the plan card refuse to send.
-Permission, question and secure prompt dialogs stay global: they open
-wherever they belong while you browse.
-
-## The chronoline and file history links
-
-The strip above the message box is the chronoline: one mark per tool call or
-edit in the session the tab shows, oldest on the left and newest on the
-right. Each mark names the kind of tool and its target, as **edit
-parser.go**, shortened with an ellipsis when the target is long. A read is a
-cyan circle, a write a teal square, a run an amber triangle and a network
-call a violet diamond, so the shape tells the category as well as the color.
-A long session keeps its newest 200 calls. The strip hides below 768px,
-where the scene also shrinks to a strip.
-
-Hover a mark, or focus it with the keyboard, for the full summary, the time
-and the agent an agent call started. The arrow keys move along the strip and
-Home and End jump to its ends. Selecting a mark scrolls the transmission log
-to that tool card, opens it and puts the focus on it, so the call and its
-output are in front of you.
-
-The same action is behind each file version. Open the file drawer and select
-a file: under the version controls every version in the shown range names
-the tool and agent that made it, as **Made by edit in Coder**. Select it to
-reach the same card in the log. When another version in the shown range is
-linked, a version recorded before Crush kept tool calls says **Recorded
-before the change** and offers no link; a range with no linked version shows
-nothing.
-
-Between 1024 and 1279px the drawer opens over the log column; following a
-link for a call in the session the tab shows closes it so the card is
-visible. At 1280px and up the drawer keeps its own column and stays open, so
-you can step through versions. Below 1024px the panels share one slot;
-following a link closes the drawer and shows the log, or the agent tab for a
-call a child agent ran, so the card is never left on a covered or hidden
-panel.
-
-Browsing another session shows its own chronoline and file versions, and
-both links open its tool calls. A call a child agent ran opens that agent's
-inspector at the card.
-
-## Display settings
-
-The **Display** control in the HUD, and **Display settings** in the command
-palette, open the tab's display settings. They are stored in the global
-config under `options.web_display`, so they follow you across runs and every
-tab of the same Crush reads them:
-
-```json
-{
-  "options": {
-    "web_display": {
-      "theme": "solid",
-      "motion": "reduced",
-      "low_power": false,
-      "cinematic_hint": true
-    }
-  }
-}
-```
-
-The settings are:
-
-- **Theme**: **Holodeck** is the translucent glass with scan lines.
-  **Solid glass** gives every panel the opaque glass, with no blur and no
-  scan lines.
-- **Motion**: **Follow the system** follows the browser's reduced motion
-  setting and forgets the tab's earlier choice. **Full**, **Reduced** and
-  **Off** override it.
-- **Effects**: **Low power (2D constellation)** draws the flat constellation
-  in place of the 3D scene. When the scene or the frame-time guard steps the
-  effects down, **Restore effects** brings them back.
-- **Cinematic view**: **Show the orbit hint in cinematic view** turns the bar
-  naming the orbit keys on or off.
-- **Reset display settings** removes the keys, so every setting returns to
-  its default.
-
-A change from one tab reaches the other tabs at once.
-
 ## Stopping web mode
 
-The bottom of the display settings dialog has **Stop web mode**. It asks for
-a confirmation with **Stop web mode now**; the tab disconnects and every tab
-of that gateway shows "Web mode was stopped. Run /web in the terminal for a
-new link." The message box stays disabled for that reason. The terminal keeps
-running and the session is untouched.
-
-Run `/web` in the terminal to start a new gateway; the new link works in the
-same tab. If the terminal exits instead of stopping web mode, the tab says
-the session ended and points at the same `/web` command.
-
-The terminal's command palette (`Ctrl+P`) lists **Stop Web Mode** while a
-gateway is running. Choosing it stops the gateway without quitting Crush: the
-terminal reports "Web mode stopped. Run /web to start it again." and every tab
-shows the same stopped notice the display settings stop shows.
-
-## Palette commands
-
-`Ctrl+K` (`Cmd+K` on macOS) opens the command palette. Besides the sessions,
-models, custom commands and skills, it offers these web mode actions:
-
-- **Export session as Markdown** writes the current session to
-  `crush-session-<session>.md` in the working directory, the same file the
-  terminal writes, and shows the path in a toast.
-- **Set goal** asks for an objective and starts it; **Goal status** and
-  **Clear goal** read and clear it. **Start loop** asks for a task, and
-  **Loop status** and **Clear loops** read and clear the loops.
-- **Agent Teams: On** or **Agent Teams: Off** toggles Agent Teams and writes
-  the setting to the global config, the same switch the terminal has.
-- **Enable Docker MCP catalog** and **Disable Docker MCP catalog** add or
-  remove the Docker MCP server. The enable item is absent while Docker MCP is
-  unavailable on the machine.
-- **Channels** opens the systems panel on its MCP list filtered to the
-  servers that are, or could be, channels.
-- **Initialize project** starts a new session with the project onboarding
-  prompt, the same run the terminal starts on a fresh project.
-- **Stop web mode** opens the display settings dialog at its confirmation
-  step; **Stop web mode now** disconnects every tab of this gateway.
-- **Systems**, **Sign in to a provider** and **Display settings** open the
-  same dialogs the HUD controls open.
-
-Goals and loops belong to the terminal: the scheduler runs in the Crush
-process, so these commands go through it and need a terminal attached and
-showing the same session. With no terminal attached, the command fails and
-the palette shows the gateway's error.
-
-The palette does not carry every terminal command. Notification settings and
-Remote Control stay terminal-only.
+Settings > Config > **Stop web mode** (press twice) disconnects every tab of
+this gateway, and the settings dialog closes once the gateway takes it.
+Each tab then shows "Crush has stopped. Run /web in Crush to reconnect."
+The terminal keeps running and the session is untouched. The terminal's
+command palette (`Ctrl+P`) lists **Stop Web Mode** while a gateway runs,
+which does the same. Run `/web` to start a new gateway; the new link works
+in the same tab. If the terminal exits instead, the tab says the session
+ended and points at the same `/web` command.
 
 ## Client/server mode
 
 With `CRUSH_CLIENT_SERVER=1`, Crush runs as a client of a Crush server. Web
 mode works the same way: `crush --web` and `/web` start a gateway in the
-client process, and the tab mirrors that client's TUI.
+client process, and the tab mirrors that client's workspace.
 
 Sign-in flows and their loopback callback listeners run in the client
 process, and the credential is saved through the server, so it lands in the
-config of the machine that runs the server.
-
-GPG and SSH prompts come from the server's tools. The server publishes the
-prompt, and the client shows it in the tab and answers through the server, so
-the first answer still wins.
-
-Everything else matches in-process mode: the same routes, the same token, the
-same dialog, and the same session the terminal is showing.
+config of the machine that runs the server. GPG and SSH prompts come from
+the server's tools, and the first answer still wins. Background jobs run in
+the server and are not listed in the session panel.
 
 ## Security model
 
@@ -383,20 +318,18 @@ same dialog, and the same session the terminal is showing.
 
 ## Troubleshooting
 
-- **The tab says "This tab is not linked to a crush session".** The tab has no
-  valid token. Run `/web` in the terminal and open the link it shows. A tab
-  left over from an earlier run cannot sign back in; close it.
-- **No tab opens on WSL, or the browser shows a file error.** The shell that
-  started Crush has no `WSL_DISTRO_NAME`, which is common through `ssh` or
-  `su`, so Crush used the plain Linux path. Paste the link from the terminal
-  into a Windows browser, or restart Crush from a normal WSL terminal. When
-  Crush did detect WSL but `wslpath` is missing or fails, the open fails and
-  the terminal shows "Web mode is running. Open <link>"; open that link in a
-  browser on the Windows side.
-- **"Another sign-in is using the callback port. Finish or cancel it first."**
-  Both fixed ports 1455 and 1457 are in use, by another ChatGPT sign-in or by
-  another program that holds them, for example Codex. Free the ports, then
-  start again.
-- **"The prompt was already answered or has expired."** The GPG or SSH prompt
-  was answered elsewhere, or the command that asked has ended. The dialog
-  closes; nothing else is needed.
+- **The tab says "This tab has no valid token".** The tab has no valid
+  token. Run `/web` in the terminal and open the link it shows. A tab left
+  over from an earlier run cannot sign back in; close it.
+- **No tab opens on WSL, or the browser shows a file error.** See WSL above:
+  paste the link from the terminal into a Windows browser.
+- **"Another sign-in is using the callback port. Finish or cancel it
+  first."** Both fixed ports 1455 and 1457 are in use; free them and start
+  again.
+- **"The prompt was already answered or has expired."** The GPG or SSH
+  prompt was answered elsewhere, or the command that asked has ended.
+- **"The agent is busy with a run; reload once it finishes."** A config
+  reload waits for the running turn; reload again when it ends.
+- **The session panel shows no background jobs in client/server mode.**
+  The jobs run in the server process; the terminal's `job_output` and
+  `job_kill` tools still reach them.

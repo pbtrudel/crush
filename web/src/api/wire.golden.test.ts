@@ -77,16 +77,25 @@ describe('the wire contract', () => {
     // is read row by row, in the bootstrap and in the live frame.
     const good = { session_id: 'a1$$tc-1', parent_session_id: 's1', kind: 'subagent' }
     const runs = [good, 'not a run', { session_id: 42 }]
+    // Every field the schema pins is read, an absent one as ''.
+    const kept = {
+      id: '',
+      session_id: 'a1$$tc-1',
+      parent_session_id: 's1',
+      kind: 'subagent',
+      name: '',
+      status: '',
+      started_at: '',
+      finished_at: '',
+    }
     const bootstrap = structuredClone(frames.bootstrap) as { payload: Record<string, unknown> }
     bootstrap.payload.agent_runs = runs
     const parsedBootstrap = parseFrame(JSON.stringify(bootstrap))
-    expect((parsedBootstrap.payload as { agent_runs: unknown[] }).agent_runs).toEqual([
-      { session_id: 'a1$$tc-1', parent_session_id: 's1', kind: 'subagent' },
-    ])
+    expect((parsedBootstrap.payload as { agent_runs: unknown[] }).agent_runs).toEqual([kept])
 
     const frame = { seq: 1, type: 'agent_runs', payload: runs }
     const parsed = parseFrame(JSON.stringify(frame))
-    expect(parsed.payload).toEqual([{ session_id: 'a1$$tc-1', parent_session_id: 's1', kind: 'subagent' }])
+    expect(parsed.payload).toEqual([kept])
   })
 
   it('rejects a payload the schema cannot type', () => {

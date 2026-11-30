@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { writeFileSync } from 'node:fs'
 
-import { expect, test } from './support/webfake'
+import { expect, hideSessionPanel, test } from './support/webfake'
 
 const reviewTitle = 'Review the parser edit'
 
@@ -61,6 +61,8 @@ async function watchCsp(page: Page): Promise<string[]> {
   })
   return violations
 }
+
+test.beforeEach(({ page }) => hideSessionPanel(page))
 
 test('opens the file tree from the guide and previews code', async ({ page, rightApp }) => {
   await page.goto(rightApp.launchUrl)

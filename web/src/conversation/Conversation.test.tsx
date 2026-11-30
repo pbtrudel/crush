@@ -9,6 +9,7 @@ import { scrollState, stubLayout } from '../test/layout'
 import { ToolEnvironmentProvider } from '../tools/environment'
 import Conversation, { type ConversationProps } from './Conversation'
 import conversationStyles from './Conversation.module.css'
+import conversationCss from './Conversation.module.css?raw'
 import { createFollowHold } from './followHold'
 
 function entry(id: string, value: string, role = 'assistant'): WireMessage {
@@ -860,5 +861,40 @@ describe('Conversation', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('The prompt could not run.')
     expect(screen.queryByRole('button', { name: 'Retry the last prompt' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument()
+  })
+})
+
+// declarationsOf answers the body of the one rule with this selector, read
+// from the sheet: jsdom lays nothing out and has no :has(), so a gutter pin
+// reads the CSS text.
+function declarationsOf(sheet: string, selector: string): string {
+  const source = sheet.replace(/\/\*[\s\S]*?\*\//g, '')
+  for (const block of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    for (const candidate of block[1].split(',').map((entry) => entry.trim())) {
+      if (candidate === selector) {
+        return block[2].replace(/\s+/g, ' ').trim()
+      }
+    }
+  }
+  return ''
+}
+
+// The docked panel takes the body's end gutter (Ruling R6a). The rows keep
+// clear of it, and so does the Back to bottom button, which would otherwise
+// sit under a tall panel with no way to press it.
+describe("the docked panel's gutter", () => {
+  const docked = ".body:has([data-session-panel='docked']:not([hidden]))"
+
+  it('moves the rows clear of a docked panel with content', () => {
+    expect(declarationsOf(conversationCss, `${docked} .row`), 'the rows keep clear').toContain(
+      'padding-right: 348px',
+    )
+  })
+
+  it('moves Back to bottom clear of it, so a tall panel never covers the button', () => {
+    expect(declarationsOf(conversationCss, `${docked} .toEnd`), 'the button keeps clear').toContain('right: 348px')
+    expect(declarationsOf(conversationCss, '.toEnd'), 'and sits where it always did otherwise').toContain(
+      'right: 16px',
+    )
   })
 })

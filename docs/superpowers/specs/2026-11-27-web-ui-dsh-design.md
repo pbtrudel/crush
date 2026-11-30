@@ -334,8 +334,9 @@ languages, KaTeX and Lexical plugins load lazily.
 - Retry resends text only, not the attachments or the mentions of the
   failed prompt. The turn rail covers the loaded messages only: a turn
   whose messages are still on an unloaded page has no mark.
-- Drafts have no cross-tab sync; the last writer wins, and there is no
-  clear-drafts control until M6.
+- Drafts have no cross-tab sync; the last writer wins. Settings > General
+  clears every saved draft (M6); the draft on screen stays until it is
+  sent or cleared.
 - Chip kind names are not announced: a chip reads by its label only.
 
 ### Known limitations (M4)
@@ -421,6 +422,50 @@ languages, KaTeX and Lexical plugins load lazily.
   a single-pointer alternative (WCAG 2.2 2.5.7), as for M1's sidebar
   resizer (Ruling R14).
 
+### Known limitations (M6)
+
+- Background jobs are listed only when Crush runs in one process: in
+  client/server mode they run in the server and the section is not shown
+  (Ruling R12). The open panel reads the list once for all its sections,
+  every 2 s; it pauses while the tab is hidden (a job can take up to 2 s
+  to show once the tab comes back) and stops for good once the gateway
+  says the list is not available. An open job's output is read every 1 s,
+  the last 64 KiB of it. A stopped job leaves the list at once, as the
+  manager forgets it, so its last output is not shown.
+- The session panel docks by default, as DSH's does, and its docking is
+  one preference for every session; it docks when the conversation body
+  is at least 748 px wide. A section with nothing to show is hidden, a
+  docked panel with every section empty draws nothing (the conversation
+  keeps its full width), and an overlay with every section empty says
+  "Nothing is running in this session."; the toggle always stays. The
+  sections cannot be reordered (DSH drags them, with no single-pointer
+  alternative).
+- A subagent row jumps to its call only for a subagent the open session
+  started itself and whose message is loaded; a nested one, or one on an
+  older page, has no jump. Finished runs leave the list two minutes after
+  they end (the run registry's grace).
+- A subagent's refusal is a frame the gateway publishes when its prompt
+  fails, so a tab that was not connected at that moment (a load after
+  the failure) shows the run as Failed with no detail until it fails
+  again.
+- Teammate messages are sent, not shown: the panel keeps no message
+  history, and a refusal is a toast in the gateway's words.
+- The keyboard shortcuts are fixed and cannot be rebound; `Mod+/` is the
+  tab's only global key.
+- Settings lists only the models the composer's picker lists (configured
+  and enabled providers). An MCP sign-in opens the provider's page in a
+  new window; the page learns the result from the server's next state
+  frame.
+- The chat screen's visual baselines did not land in M6: they wait for a
+  run inside the pinned Playwright container image (see "Testing").
+- Forking a session (the sidebar's fork action and
+  `POST /api/sessions/{sid}/fork`) and session search
+  (`GET /api/sessions/search?q=`) are in this design but in no milestone
+  row, and were not built: they are a follow-up gap (Ruling R1).
+- The frame golden test covers no `skills_event` or `host_theme` frame:
+  no page reads either, so the M1 plan's note that M6 would add them is
+  withdrawn (Ruling R4).
+
 ## Error handling
 
 - Stream: reconnect with backoff; a connection banner shows reconnecting and
@@ -463,10 +508,11 @@ Frontend:
 - Playwright e2e against `internal/web/cmd/webfake`, rebuilt: one spec per
   milestone plus a multi-session spec (two sessions running, switching,
   markers updating).
-- Visual baselines for light and dark at 1440 and 1280 wide, added only once
-  their milestone settles. The chat screen settles with M6's polish pass, so
-  its baselines land there; M2 pins light colours with contrast unit tests
-  and the axe scan instead.
+- Visual baselines for light and dark at 1440 and 1280 wide wait for a
+  run inside the pinned Playwright container image, so the fonts and the
+  renderer that draw them are the ones CI compares against. Until then
+  colour is pinned by the contrast unit tests (P4) and the axe scans, and
+  no screen has a pixel baseline.
 - axe scans on every main screen.
 
 CI: `.github/workflows/web.yml` keeps its jobs (typecheck and unit tests,

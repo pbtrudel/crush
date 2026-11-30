@@ -52,6 +52,20 @@ its header comment and lists what changed:
 - `web/src/right/review/ReviewTab.module.css`
   (`packages/client/ui-deliverables/src/client/ReviewTab.module.css` and
   `packages/client/ui-deliverables/src/client/FileDiff.module.css`).
+- `web/src/panel/SessionPanel.module.css`
+  (`packages/client/ui-session-panel/src/client/SessionPanel.module.css`).
+- `web/src/panel/SessionPanelToggle.module.css`
+  (`packages/client/ui-session-panel/src/client/SessionPanelToggle.module.css`).
+- `web/src/panel/TeamBoard.module.css`
+  (`packages/client/ui-agent-team/src/client/TeamBoard.module.css`).
+- `web/src/panel/JobsSection.module.css`
+  (`packages/client/ui-jobs/src/client/JobsSection.module.css`).
+- `web/src/settings/Settings.module.css`
+  (`packages/client/ui-settings-general/src/client/SettingsRoot.module.css`
+  and the setting rows of
+  `packages/client/ui-shortcuts/src/client/Reference.module.css`).
+- `web/src/shortcuts/Reference.module.css`
+  (`packages/client/ui-shortcuts/src/client/Reference.module.css`).
 
 MIT License
 

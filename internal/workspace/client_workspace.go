@@ -1450,8 +1450,9 @@ func (w *ClientWorkspace) sleepOrDone(d time.Duration) bool {
 
 // consumeEvents drives the workspace event loop. It is split out from
 // Subscribe so tests can drive it without a real *tea.Program.
-// ConfigChanged events trigger a workspace refresh; all other events
-// are translated into domain types and forwarded to send.
+// ConfigChanged events refresh the cached workspace and go to the fan
+// subscribers only; all other events are translated into domain types and
+// forwarded to send and the fan.
 func (w *ClientWorkspace) consumeEvents(evc <-chan any, send func(tea.Msg)) {
 	for ev := range evc {
 		// Forward events to herdr if running inside a herdr pane.
@@ -1459,8 +1460,13 @@ func (w *ClientWorkspace) consumeEvents(evc <-chan any, send func(tea.Msg)) {
 			w.herdrClient.HandleEvent(hev)
 		}
 
-		if _, ok := ev.(pubsub.Event[proto.ConfigChanged]); ok {
+		if changed, ok := ev.(pubsub.Event[proto.ConfigChanged]); ok {
 			w.refreshWorkspace()
+			// The TUI reads the change through the refreshed cache and never
+			// takes this event as a message; web mode's subscribers build
+			// their own snapshot, so the event goes to them (a tab clears
+			// its stale notice on it).
+			w.broadcast(changed)
 			continue
 		}
 		if e, ok := ev.(pubsub.Event[proto.PermissionModeEvent]); ok {

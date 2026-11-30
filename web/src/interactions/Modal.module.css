@@ -39,6 +39,30 @@
   color: var(--modal-fg);
 }
 
+/* The settings size: a large panel whose own sheet lays out its inside, and
+ * which takes the narrow window whole rather than floating in it. */
+.wide {
+  width: min(824px, 100%);
+  height: min(800px, calc(100dvh - 48px));
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+}
+
+@media (max-width: 767px) {
+  /* Full screen, not inset: the backdrop drops its padding for a wide
+   * dialog, so the panel's own layout reaches every edge (Task 12 carry). */
+  .backdrop:has(> .wide) {
+    padding: 0;
+  }
+
+  .wide {
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+  }
+}
+
 .dialog:focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary);
 }

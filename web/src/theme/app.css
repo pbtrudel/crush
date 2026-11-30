@@ -13,7 +13,14 @@
   --crush-layout-right-min: 320px;
   --crush-layout-right-max: 70vw;
   --crush-layout-center-min: 400px;
-  --crush-layout-banner-height: 30px;
+  --crush-layout-topbar-height: 0px;
+}
+
+/* The narrow top bar's height: nothing sits over the columns above 768px. */
+@media (max-width: 767px) {
+  :root {
+    --crush-layout-topbar-height: 30px;
+  }
 }
 
 html {

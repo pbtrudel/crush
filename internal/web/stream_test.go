@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/crush/internal/agent/tools/mcp"
+	"github.com/charmbracelet/crush/internal/app"
 	"github.com/charmbracelet/crush/internal/lsp"
 	"github.com/charmbracelet/crush/internal/message"
 	"github.com/charmbracelet/crush/internal/pubsub"
@@ -122,6 +123,17 @@ func TestEncodeWorkspaceLSPEvent(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "lsp_event", typ)
 	require.JSONEq(t, `{"type":"updated","payload":{"type":"state_changed","name":"gopls","state":2,"diagnostic_count":3}}`, string(raw))
+}
+
+// TestEncodeConfigReloaded pins the frame a reload announces: a reload from
+// either side is a config_changed, so every tab reads the config again and
+// drops its stale notice (Task 15 fix round 1).
+func TestEncodeConfigReloaded(t *testing.T) {
+	t.Parallel()
+	typ, raw, ok := encode(app.ConfigReloadedMsg{})
+	require.True(t, ok)
+	require.Equal(t, "config_changed", typ)
+	require.JSONEq(t, `{"type":"updated","payload":{"workspace_id":""}}`, string(raw))
 }
 
 func TestEncodeDropsNonWireEvents(t *testing.T) {

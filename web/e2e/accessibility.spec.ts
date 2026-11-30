@@ -2,11 +2,14 @@ import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { writeFileSync } from 'node:fs'
 
-import { expect, test } from './support/webfake'
+import { openPanelSession, sessionPanel } from './support/panels'
+import { expect, hideSessionPanel, test } from './support/webfake'
+
+test.beforeEach(({ page }) => hideSessionPanel(page))
 
 test('the shell has no serious accessibility violations', async ({ page, app }) => {
   await page.goto(app.launchUrl)
-  await expect(page.getByText('Preview: the new web UI is incomplete')).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Sessions' })).toBeVisible()
   await page.getByText('Port the parser').click()
   await expect(page.getByText('Port the tokenizer')).toBeVisible()
 
@@ -23,6 +26,87 @@ test('the shell has no serious accessibility violations', async ({ page, app }) 
       targets: violation.nodes.map((node) => node.target),
     })),
   ).toEqual([])
+})
+
+// The settings dialog is the shell's own wide Modal standing over an inert
+// shell: its title names it, General holds the theme and the sizes, and the
+// scan runs in both themes (Task 11, Task 12 carry).
+test('the settings dialog has no serious accessibility violations', async ({ page, app }) => {
+  await page.goto(app.launchUrl)
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  await expect(dialog.getByRole('radio', { name: 'System' })).toBeVisible()
+  expect(await seriousViolations(page)).toEqual([])
+})
+
+test('the settings dialog has no serious accessibility violations in the dark theme', async ({ page, app }) => {
+  await page.goto(app.launchUrl)
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  await dialog.getByRole('radio', { name: 'Dark' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-ds-theme', 'dark')
+  expect(await seriousViolations(page)).toEqual([])
+})
+
+// The narrow shell has no banner either (Task 17): a bare top bar carries
+// the sidebar opener, and the drawer it opens scans clean. The dark pass
+// writes the preference before the load, because Settings sits behind the
+// drawer below the breakpoint.
+test('the narrow shell has no serious accessibility violations', async ({ page, app }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(app.launchUrl)
+  // Below the breakpoint the session list waits behind the drawer, so the
+  // bar itself is the shell's ready signal.
+  const bar = page.locator('[data-topbar]')
+  await expect(bar).toBeVisible()
+  const opener = bar.getByRole('button', { name: 'Open sidebar' })
+  await expect(opener).toBeVisible()
+  expect(await seriousViolations(page)).toEqual([])
+  await opener.click()
+  await expect(page.getByRole('dialog', { name: 'Sessions' })).toBeVisible()
+  expect(await seriousViolations(page)).toEqual([])
+})
+
+test('the narrow shell has no serious accessibility violations in the dark theme', async ({
+  page,
+  app,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript(() => {
+    window.localStorage.setItem('crush.theme', 'dark')
+  })
+  await page.goto(app.launchUrl)
+  await expect(page.locator('html')).toHaveAttribute('data-ds-theme', 'dark')
+  await expect(page.locator('[data-topbar]')).toBeVisible()
+  expect(await seriousViolations(page)).toEqual([])
+})
+
+// The reference is the tab's own dialog: Mod+/ opens it from anywhere, and
+// the scan runs in both themes (Task 16).
+test('the shortcuts reference has no serious accessibility violations', async ({ page, app }) => {
+  await page.goto(app.launchUrl)
+  // The key belongs to the shell: wait until it has mounted.
+  await expect(page.getByRole('navigation', { name: 'Sessions' })).toBeVisible()
+  await page.keyboard.press('Control+/')
+  const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
+  await expect(dialog.getByRole('searchbox', { name: 'Search shortcuts' })).toBeVisible()
+  await expect(dialog.getByRole('region', { name: 'Anywhere' })).toContainText(
+    'Show the keyboard shortcuts',
+  )
+  expect(await seriousViolations(page)).toEqual([])
+})
+
+test('the shortcuts reference has no serious accessibility violations in the dark theme', async ({
+  page,
+  app,
+}) => {
+  await page.goto(app.launchUrl)
+  await expect(page.getByRole('navigation', { name: 'Sessions' })).toBeVisible()
+  await darkTheme(page)
+  await page.keyboard.press('Control+/')
+  const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
+  await expect(dialog.getByRole('searchbox', { name: 'Search shortcuts' })).toBeVisible()
+  expect(await seriousViolations(page)).toEqual([])
 })
 
 // seriousViolations names the rules and their targets: an empty array says
@@ -112,10 +196,15 @@ test('the composer has no serious accessibility violations, model picker open', 
   expect(violations, 'the model picker broke the content security policy').toEqual([])
 })
 
-// darkTheme switches through the banner's own control, so the scan runs on
-// the tokens the app paints, with no rule exclusions.
+// darkTheme switches through Settings > General, the app's own control, so
+// the scan runs on the tokens the app paints, with no rule exclusions. It
+// closes Settings again, so it runs before any other dialog is opened.
 async function darkTheme(page: Page) {
-  await page.getByRole('combobox', { name: 'Theme' }).selectOption('dark')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await settings.getByRole('radio', { name: 'Dark' }).check()
+  await page.keyboard.press('Escape')
+  await expect(settings).toHaveCount(0)
   await expect(page.locator('html')).toHaveAttribute('data-ds-theme', 'dark')
 }
 
@@ -147,8 +236,8 @@ test('the model picker has no serious violations in the dark theme', async ({ pa
 })
 
 // The M4 surfaces are scanned in both themes with no rule exclusions. The
-// theme switches first wherever a modal stands: a modal makes the banner's
-// select inert, so it could not be reached afterwards.
+// theme switches first wherever a modal stands: a modal makes the Settings
+// trigger inert, so it could not be reached afterwards.
 async function openM4Session(page: Page, title: string) {
   await page.getByRole('navigation', { name: 'Sessions' }).getByText(title, { exact: true }).click()
   await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
@@ -218,7 +307,8 @@ for (const theme of ['light', 'dark'] as const) {
       await darkTheme(page)
     }
     // The session proves the tab's stream is live before the file releases
-    // the prompt: the theme switches before a modal makes the banner inert.
+    // the prompt: the theme switches before a modal makes the Settings
+    // trigger inert.
     await openM4Session(page, 'Compose a prompt')
     writeFileSync(promptFile, 'open')
     const dialog = page.getByRole('dialog', { name: 'Security key PIN' })
@@ -429,5 +519,87 @@ for (const theme of ['light', 'dark'] as const) {
     await expect.poll(() => image.evaluate((element) => element.style.getPropertyValue('--image-zoom-width'))).not.toBe('')
     expect(await seriousViolations(page)).toEqual([])
     expect(violations, `the ${theme} zoomed image broke the content security policy`).toEqual([])
+  })
+}
+
+// The M6 surfaces are scanned in both themes with no rule exclusions. This
+// file saves the panel hidden before every load (Task 6), so the panel scans
+// press the toggle once to dock it at a wide width, or to lay it over a
+// narrow one.
+for (const theme of ['light', 'dark'] as const) {
+  test(`the session panel has no serious violations (${theme})`, async ({ page, panelApp }) => {
+    const violations = await watchCsp(page)
+    await openPanelSession(page, panelApp)
+    if (theme === 'dark') {
+      await darkTheme(page)
+    }
+    await page.getByRole('button', { name: /^Session panel/ }).click()
+    const panel = sessionPanel(page)
+    await expect(panel).toHaveAttribute('data-session-panel', 'docked')
+    await expect(panel.getByRole('region', { name: 'Background jobs' })).toContainText('dev server')
+    expect(await seriousViolations(page)).toEqual([])
+
+    // The open states a scan has to cover: a task's details, a job's
+    // output and a teammate's message form.
+    await panel.getByRole('button', { name: 'Port the tokenizer, In progress' }).click()
+    await panel.getByRole('button', { name: 'go test ./internal/parser/..., Exited 1' }).click()
+    await expect(panel.getByRole('group', { name: 'Command output' })).toBeVisible()
+    await panel.getByRole('button', { name: 'Message alice' }).click()
+    await expect(panel.getByRole('textbox', { name: 'Message to alice' })).toBeFocused()
+    await panel.getByRole('button', { name: 'Stop dev server' }).click()
+    await expect(panel.getByRole('button', { name: 'Confirm stopping dev server' })).toBeFocused()
+    expect(await seriousViolations(page)).toEqual([])
+    expect(violations, `the ${theme} session panel broke the content security policy`).toEqual([])
+  })
+
+  test(`the session panel overlay has no serious violations (${theme})`, async ({ page, panelApp }) => {
+    const violations = await watchCsp(page)
+    await openPanelSession(page, panelApp, 1000)
+    if (theme === 'dark') {
+      await darkTheme(page)
+    }
+    await page.getByRole('button', { name: /^Session panel/ }).click()
+    const panel = sessionPanel(page)
+    await expect(panel).toHaveAttribute('data-session-panel', 'overlay')
+    await expect(panel).toContainText('Map the tokenizer')
+    expect(await seriousViolations(page)).toEqual([])
+    expect(violations, `the ${theme} session panel overlay broke the content security policy`).toEqual([])
+  })
+
+  test(`every Settings section and the shortcuts reference have no serious violations (${theme})`, async ({
+    page,
+    panelApp,
+  }) => {
+    const violations = await watchCsp(page)
+    await openPanelSession(page, panelApp)
+    if (theme === 'dark') {
+      await darkTheme(page)
+    }
+    await page.getByRole('button', { name: 'Settings' }).click()
+    const settings = page.getByRole('dialog', { name: 'Settings' })
+    for (const section of ['General', 'Models and providers', 'Systems', 'Config', 'Keyboard shortcuts']) {
+      await settings.getByRole('button', { name: section, exact: true }).click()
+      await expect(settings.getByRole('region', { name: section })).toBeVisible()
+      // A section that reads the gateway draws its rows before the scan.
+      await expect(settings.getByText(/^Reading /)).toHaveCount(0)
+      expect(await seriousViolations(page), section).toEqual([])
+    }
+    await settings.getByRole('button', { name: 'Search the shortcuts' }).click()
+    const reference = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
+    await expect(reference.getByRole('region', { name: 'Anywhere' })).toBeVisible()
+    expect(await seriousViolations(page)).toEqual([])
+    expect(violations, `the ${theme} settings broke the content security policy`).toEqual([])
+  })
+
+  test(`the narrow top bar has no serious violations (${theme})`, async ({ page, panelApp }) => {
+    await page.setViewportSize({ width: 700, height: 900 })
+    await page.goto(panelApp.launchUrl)
+    if (theme === 'dark') {
+      await page.getByRole('button', { name: 'Open sidebar' }).click()
+      await darkTheme(page)
+    }
+    const bar = page.locator('[data-topbar]')
+    await expect(bar.getByRole('button', { name: 'Open sidebar' })).toBeVisible()
+    expect(await seriousViolations(page)).toEqual([])
   })
 }

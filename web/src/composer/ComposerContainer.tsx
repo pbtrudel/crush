@@ -759,11 +759,14 @@ export default function ComposerContainer({
       onEscape={() => {
         if (showPlan) {
           // The card's own guard decides: a handoff in flight keeps both
-          // the card and the answer underneath.
+          // the card and the answer underneath. Either way the key was
+          // the card's.
           keepHandoff.current?.()
-          return
+          return true
         }
+        const open = answer !== null && answer.session === sessionId
         setAnswer((current) => (current !== null && current.session === sessionId ? null : current))
+        return open
       }}
     />
   )

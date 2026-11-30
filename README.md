@@ -900,11 +900,14 @@ missing browser never hides it. To turn it on by default, use
 `option web true` in your `crushrc`, or `"options": {"web": true}` in
 `crush.json`.
 
-The web UI is being rebuilt, so the tab serves a placeholder page for now;
-the terminal, the gateway and the `WEB` badge keep working. The gateway is
+The tab has a sessions sidebar where several sessions can run at once, the
+streamed conversation and composer, approval and question cards, a side panel
+with the file tree, reviews and previews, a session panel with subagents, the
+Agent Team board and background jobs, and Settings. It cannot fork a session
+or search the sessions yet; use the terminal for those. The gateway is
 loopback only, with a per-run token sent as a header, and a private launch
-file for the browser opener. See [docs/web-mode.md](docs/web-mode.md) for
-the security model, client/server mode and troubleshooting.
+file for the browser opener. See [docs/web-mode.md](docs/web-mode.md) for the
+guide, the security model, client/server mode and troubleshooting.
 
 ### Global context files
 

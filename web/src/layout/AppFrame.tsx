@@ -6,22 +6,15 @@ import {
   useEffect,
   useRef,
   useState,
-  type ChangeEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
 
 import { isComposingKey } from '../composer/editor/keymap'
-import { land } from '../interactions/focus'
+import { dockCard, land } from '../interactions/focus'
 import { rightToggle, type RightDismissReason } from '../right/control'
-import {
-  applyTheme,
-  readPreference,
-  resolveTheme,
-  writePreference,
-  type ThemePreference,
-} from '../theme/theme'
+import { createThemeStore, usePaintTheme, type ThemeStore } from '../theme/preference'
 import styles from './AppFrame.module.css'
 import {
   clampRightWidth,
@@ -34,13 +27,16 @@ import { clampSidebarWidth, sidebarDefaultWidth, sidebarRailWidth } from './side
 
 export interface AppFrameProps {
   sidebar: ReactNode
+  // foot is the sidebar's last row: the settings trigger. It shows in the
+  // rail too, so settings stay one press away with the sidebar collapsed.
+  foot?: ReactNode
   right?: ReactNode
   // onRightDismiss closes the side panel. Below the breakpoint the panel
   // lays over the conversation, and Escape asks for it the way it closes
   // the drawer. The reason travels with the ask: a card arrival is the only
   // one that hands the focus to the card (Ruling R17).
   onRightDismiss?: (reason?: RightDismissReason) => void
-  // status is the connection row, rendered under the banner and above the
+  // status is the connection row, rendered above the
   // columns: the shell owns what it says, the frame owns where it goes.
   status?: ReactNode
   children: ReactNode
@@ -48,8 +44,11 @@ export interface AppFrameProps {
   // with it: the dialog takes the focus, and the drawer's Tab trap must
   // not keep a key of its own behind it (Ruling M7).
   covered?: boolean
-  // storage carries the theme preference; a test injects an in-memory one and
-  // the browser falls back to localStorage.
+  // theme is the tab's preference store, shared with Settings. Without one
+  // the frame keeps its own over storage, as in a unit test.
+  theme?: ThemeStore
+  // storage carries the frame's own theme store; a test injects an
+  // in-memory one and the browser falls back to localStorage.
   storage?: Storage
   // requests is the session on screen and how many permission and question
   // cards wait for it. One arriving while an overlay stands dismisses it, so
@@ -82,7 +81,6 @@ export function useSessionChoice(): () => void {
 }
 
 const narrowQuery = '(max-width: 767px)'
-const darkQuery = '(prefers-color-scheme: dark)'
 const panelId = 'crush-sidebar'
 const rightId = 'crush-right'
 // rightKeyStep is how far an arrow key moves the side panel's edge.
@@ -103,30 +101,10 @@ function resolveStorage(storage?: Storage): Storage | undefined {
   }
 }
 
-function storedPreference(storage: Storage | undefined): ThemePreference {
-  if (!storage) {
-    return 'system'
-  }
-  try {
-    return readPreference(storage)
-  } catch {
-    return 'system'
-  }
-}
-
-function rememberPreference(storage: Storage | undefined, preference: ThemePreference): void {
-  if (!storage) {
-    return
-  }
-  try {
-    writePreference(preference, storage)
-  } catch {
-    // A blocked storage keeps the preference for the page only.
-  }
-}
-
 export default function AppFrame({
   sidebar,
+  foot,
+  theme,
   right,
   status,
   children,
@@ -143,8 +121,9 @@ export default function AppFrame({
   // panel until the person chooses a width.
   const [rightWidth, setRightWidth] = useState<number | null>(null)
   const [viewport, setViewport] = useState(() => window.innerWidth)
-  const store = resolveStorage(storage)
-  const [preference, setPreference] = useState<ThemePreference>(() => storedPreference(store))
+  const [ownTheme] = useState(() => createThemeStore(resolveStorage(storage)))
+  const themeStore = theme ?? ownTheme
+  usePaintTheme(themeStore)
   const frame = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
@@ -194,30 +173,35 @@ export default function AppFrame({
     return () => media.removeEventListener('change', onChange)
   }, [])
 
-  // The theme follows the preference, and while the preference is system it
-  // follows the operating system too. The listener comes off on unmount.
-  useEffect(() => {
-    const media = window.matchMedia(darkQuery)
-    const paint = (value: ThemePreference) => {
-      applyTheme(document.documentElement, resolveTheme(value, media.matches))
-    }
-    paint(preference)
-    const onChange = () => {
-      if (preference === 'system') {
-        paint('system')
-      }
-    }
-    media.addEventListener('change', onChange)
-    return () => media.removeEventListener('change', onChange)
-  }, [preference])
-
   // A dialog covers the frame with a focus trap of its own: the drawer
   // closes so nothing behind the dialog keeps a key (Ruling M7). The focus
-  // belongs to the dialog, so this does not run closeDrawer's hand-back.
+  // belongs to the dialog, so this does not run closeDrawer's hand-back --
+  // it runs when the dialog goes, and lands on the button that opens the
+  // drawer again, which is where settings opened from a narrow drawer
+  // leaves the person (Task 12 carry). The queue comes after the dialog's
+  // own hand-back, which would otherwise end in the composer: while the
+  // dialog stood the shell was inert, so nothing the person chose can be
+  // taken by this.
+  const coveredDrawer = useRef(false)
   useEffect(() => {
     if (covered) {
+      coveredDrawer.current = drawerOpen
       setDrawerOpen(false)
+      return
     }
+    if (!coveredDrawer.current) {
+      return
+    }
+    coveredDrawer.current = false
+    // The drawer's opener is rendered in a narrow frame only, and a card
+    // waiting in the dock is where the keyboard goes (Ruling R17): a frame
+    // that was widened under the dialog, or one with a card, leaves the
+    // dialog's own landing standing (Ruling R23).
+    queueMicrotask(() => {
+      if (opener.current !== null && dockCard() === null) {
+        land(opener.current)
+      }
+    })
   }, [covered])
 
   // stopDrag releases the listeners of the drag in progress, if any.
@@ -305,13 +289,6 @@ export default function AppFrame({
     }
     setRightWidth(clampRightWidth(next, live, leftWidth))
     setViewport(live)
-  }
-
-  const choosePreference = (event: ChangeEvent<HTMLSelectElement>) => {
-    const next = event.target.value as ThemePreference
-    rememberPreference(store, next)
-    applyTheme(document.documentElement, resolveTheme(next, window.matchMedia(darkQuery).matches))
-    setPreference(next)
   }
 
   // Closing the drawer returns focus to the opener outside it, so the next
@@ -512,8 +489,11 @@ export default function AppFrame({
   return (
     <SessionChoiceContext.Provider value={chooseSession}>
       <div className={styles.app}>
-        <div className={styles.banner}>
-          {narrow ? (
+        {/* Below the breakpoint the drawer's own toggle is hidden with the
+            panel, so a bare top bar carries the opener. Above it nothing
+            sits over the columns: the banner row is gone (M6). */}
+        {narrow ? (
+          <div className={styles.topbar} data-topbar="">
             <button
               ref={opener}
               type="button"
@@ -525,17 +505,8 @@ export default function AppFrame({
             >
               »
             </button>
-          ) : null}
-          <p className={styles.bannerText}>Preview: the new web UI is incomplete</p>
-          <label className={styles.theme}>
-            <span>Theme</span>
-            <select className={styles.themeSelect} value={preference} onChange={choosePreference}>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-              <option value="system">System</option>
-            </select>
-          </label>
-        </div>
+          </div>
+        ) : null}
         {status}
         <div
           ref={frame}
@@ -566,6 +537,11 @@ export default function AppFrame({
               {narrow ? '«' : collapsed ? '»' : '«'}
             </button>
             {sidebarHidden ? null : sidebar}
+            {foot === undefined ? null : (
+              <div className={styles.foot} data-rail={collapsed && !narrow ? 'true' : 'false'}>
+                {foot}
+              </div>
+            )}
           </div>
           <div
             className={styles.resizer}

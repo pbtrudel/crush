@@ -4,7 +4,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
@@ -14,8 +17,10 @@ import (
 	"time"
 
 	"github.com/charmbracelet/crush/internal/agent/notify"
+	"github.com/charmbracelet/crush/internal/app"
 	"github.com/charmbracelet/crush/internal/commands"
 	"github.com/charmbracelet/crush/internal/config"
+	"github.com/charmbracelet/crush/internal/message"
 	"github.com/charmbracelet/crush/internal/oauth/signin"
 	"github.com/charmbracelet/crush/internal/pinentry"
 	"github.com/charmbracelet/crush/internal/pubsub"
@@ -79,9 +84,12 @@ func main() {
 	// m5 is the right-sidebar scenario: the m3 composer seeds plus the
 	// side panel's workspace fixtures and the review session.
 	m5 := scenario == "m5"
-	m3 := scenario == "m3" || interactions || m5
+	// m6 is the panels-and-settings scenario: the m3 composer seeds plus
+	// the session panel's sections and the Settings pages' servers.
+	m6 := scenario == "m6"
+	m3 := scenario == "m3" || interactions || m5 || m6
 	legacyM4 := scenario == "m4b"
-	signIn := interactions || legacyM4
+	signIn := interactions || legacyM4 || m6
 	projectDir := os.Getenv("WEBFAKE_PROJECT_DIR")
 	if projectDir == "" && m3 {
 		dir, err := os.MkdirTemp("", "webfake-project-")
@@ -187,12 +195,37 @@ func main() {
 				os.Exit(1)
 			}
 		}
+		if m6 {
+			if err := webtest.SeedM6(fake, teamDir, clock); err != nil {
+				fmt.Fprintln(os.Stderr, "webfake:", err)
+				cleanup()
+				os.Exit(1)
+			}
+		}
 		fake.OnRun = webtest.ComposerRun(fake, webtest.Scripted(fake))
+		if m6 {
+			// The failed subagent's row shows a child error, and only a
+			// refused run publishes one: fail this one session's prompt and
+			// leave every other run to the composer's script.
+			composer := fake.OnRun
+			fake.OnRun = func(ctx context.Context, sessionID, prompt string, atts []message.Attachment) error {
+				if sessionID == webtest.PanelFailed {
+					return errors.New("the scripted subagent failed")
+				}
+				return composer(ctx, sessionID, prompt, atts)
+			}
+		}
 		opts.OnAutomation = fake.ComposerAutomation
 	}
 	if interactions {
 		seams = webtest.SignInSeams(fake, signinDone)
 		webtest.SeedInteractions(fake, clock)
+	}
+	// Settings lists the sign-in providers, which come from the m4 seams,
+	// and the Systems page offers the Docker MCP catalog.
+	if m6 {
+		seams = webtest.SignInSeams(fake, signinDone)
+		opts.DockerMCPAvailable = func() bool { return true }
 	}
 	if signIn {
 		opts.KnownProviders = seams.KnownProviders
@@ -324,6 +357,25 @@ func main() {
 			}()
 		} else if os.Getenv("WEBFAKE_REAUTH") == "1" {
 			time.AfterFunc(500*time.Millisecond, func() { webtest.PlayReauth(fake) })
+		}
+	}
+	if m6 {
+		if err := seedM6ConfigStale(ctx, fake, g); err != nil {
+			fmt.Fprintln(os.Stderr, "webfake:", err)
+			cleanup()
+			os.Exit(1)
+		}
+		// The registry drops a finished run two minutes after it finished, so
+		// the fake keeps the seeded ones inside the grace for as long as it
+		// runs (Ruling R30).
+		go webtest.KeepM6RunsFresh(runCtx, teamDir, 5*time.Second)
+		// The child's error is a frame, not a bootstrap field: it reaches only
+		// a tab connected when the gateway publishes it. WEBFAKE_M6_FAIL_CHILD_ON_FILE
+		// hands the moment over: the spec touches the file once its row is on
+		// screen, and touches it again for each later page load that wants
+		// the error. Without a file the prompt is never failed.
+		if file := os.Getenv(webtest.M6FailChildEnv); file != "" {
+			go webtest.PlayM6ChildFailure(runCtx, g, file)
 		}
 	}
 	if os.Getenv("WEBFAKE_PLAN_READY") == "1" {
@@ -509,4 +561,51 @@ func waitForFile(ctx context.Context, name string) bool {
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
+}
+
+// seedM6ConfigStale delivers the config_stale notice, which the pump records
+// and every bootstrap then reports: a page load an hour late sees it too.
+func seedM6ConfigStale(ctx context.Context, fake *webtest.Fake, g *web.Gateway) error {
+	fake.Emit(app.ConfigStaleMsg{Changed: []string{"crushrc"}})
+	return waitForConfigStale(ctx, g, webtest.LaunchToken(g.LaunchURL()))
+}
+
+// waitForConfigStale waits until the bootstrap reports the notice the m6
+// scenario emitted, so the first page load already carries it.
+func waitForConfigStale(ctx context.Context, g *web.Gateway, token string) error {
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if stale, err := bootstrapStale(ctx, g, token); err == nil && stale {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return errors.New("the config_stale frame never reached the bootstrap")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// bootstrapStale reads the bootstrap's staleness, the way the tab does.
+func bootstrapStale(ctx context.Context, g *web.Gateway, token string) (bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.URL()+"/api/bootstrap", nil)
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	rsp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer rsp.Body.Close()
+	var body struct {
+		ConfigStale bool `json:"config_stale"`
+	}
+	if err := json.NewDecoder(rsp.Body).Decode(&body); err != nil {
+		return false, err
+	}
+	return body.ConfigStale, nil
 }

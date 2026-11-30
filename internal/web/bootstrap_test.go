@@ -5,10 +5,14 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/crush/internal/agent/tools/mcp"
+	"github.com/charmbracelet/crush/internal/app"
 	"github.com/charmbracelet/crush/internal/history"
 	"github.com/charmbracelet/crush/internal/lsp"
+	"github.com/charmbracelet/crush/internal/proto"
+	"github.com/charmbracelet/crush/internal/pubsub"
 	"github.com/charmbracelet/crush/internal/session"
 	"github.com/charmbracelet/crush/internal/workspace"
 	"github.com/stretchr/testify/require"
@@ -122,6 +126,41 @@ func TestSessionSnapshotPagesAndFlagsMore(t *testing.T) {
 	s := snapshotOf(t, g, "s1", "", 2)
 	require.Len(t, s.Messages, 2)
 	require.True(t, s.HasMore)
+}
+
+// TestBootstrapCarriesConfigStaleness pins Ruling R15: the bootstrap reports
+// the gateway's current staleness, so a tab that connects after the notice
+// - or missed the frame while disconnected - starts with it.
+func TestBootstrapCarriesConfigStaleness(t *testing.T) {
+	t.Parallel()
+	g, fake := startTest(t)
+	require.False(t, g.buildBootstrap(t.Context()).ConfigStale, "a fresh gateway has a clean config")
+
+	fake.Emit(app.ConfigStaleMsg{Changed: []string{"/repo/crushrc"}})
+	require.Eventually(t, func() bool {
+		return g.buildBootstrap(t.Context()).ConfigStale
+	}, time.Second, 10*time.Millisecond, "the stale frame reaches the bootstrap")
+
+	// A reload that applied the files clears it, whether a tab asked for it
+	// or the terminal did.
+	fake.Emit(pubsub.Event[proto.ConfigChanged]{
+		Type:    pubsub.UpdatedEvent,
+		Payload: proto.ConfigChanged{WorkspaceID: "ws-1"},
+	})
+	require.Eventually(t, func() bool {
+		return !g.buildBootstrap(t.Context()).ConfigStale
+	}, time.Second, 10*time.Millisecond, "a config_changed frame clears it")
+
+	// A reload the terminal ran reaches the same place: the app announces it
+	// and the gateway maps it to config_changed (Task 15 fix round 1).
+	fake.Emit(app.ConfigStaleMsg{Changed: []string{"/repo/crushrc"}})
+	require.Eventually(t, func() bool {
+		return g.buildBootstrap(t.Context()).ConfigStale
+	}, time.Second, 10*time.Millisecond)
+	fake.Emit(app.ConfigReloadedMsg{})
+	require.Eventually(t, func() bool {
+		return !g.buildBootstrap(t.Context()).ConfigStale
+	}, time.Second, 10*time.Millisecond, "a terminal reload clears it too")
 }
 
 func historyFile(id, sessionID, path string, version int64) history.File {

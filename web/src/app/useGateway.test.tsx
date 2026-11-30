@@ -55,6 +55,7 @@ const bootstrap = {
   sessions: [],
   model: { id: 'm', name: 'n', provider: 'p', context_window: 1, agent_ready: true },
   agent_ready: true,
+  config_stale: false,
   permission_mode: 'standard',
   input_mode: 'code',
   lsp: {},

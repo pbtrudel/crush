@@ -83,6 +83,9 @@ type Options struct {
 	idleTimeout time.Duration
 	// teamPollInterval overrides teamPollInterval in tests.
 	teamPollInterval time.Duration
+	// projectInitTimeout overrides how long the config route waits for the
+	// project-state read in tests.
+	projectInitTimeout time.Duration
 	// mcpAuthPoll overrides how long an MCP auth request waits for the
 	// OAuth URL in tests.
 	mcpAuthPoll time.Duration
@@ -106,6 +109,11 @@ type Gateway struct {
 	done    chan struct{}
 	hub     *hub
 	pending *pending
+	// configStale is the last config signal the pump saw: whether a file
+	// changed on disk since the loaded config. The bootstrap reports it, so
+	// a tab that missed the frame while disconnected starts with the notice
+	// the frames would have raised (Ruling R15).
+	configStale atomic.Bool
 	// securePubMu serialises publishing the open secure prompts, so a
 	// publish that read an older set can never land after a newer one.
 	securePubMu sync.Mutex
@@ -196,6 +204,14 @@ type Gateway struct {
 	// automationTimeout is Options.automationTimeout; zero uses the
 	// default.
 	automationTimeout time.Duration
+	// projectInitTimeout is Options.projectInitTimeout; zero uses
+	// projectInitTimeout's default.
+	projectInitTimeout time.Duration
+	// projectMu guards projectRead, the one project-state read every
+	// config request shares. Sharing it caps the goroutines a stalled
+	// stat can leave behind at one.
+	projectMu   sync.Mutex
+	projectRead *projectRead
 	// launchMu guards launch, the private redirect file handed to the
 	// browser opener so the token stays out of its arguments, its TTL
 	// timer and generation, and launchClosed, which refuses a file after
@@ -334,6 +350,7 @@ func Start(ctx context.Context, opts Options) (*Gateway, error) {
 		now:                  now,
 		dockerMCPAvailableFn: opts.DockerMCPAvailable,
 		automationTimeout:    opts.automationTimeout,
+		projectInitTimeout:   opts.projectInitTimeout,
 		onSessionCreated:     opts.OnSessionCreated,
 		onInputModeRequested: opts.OnInputModeRequested,
 		onPlanHandoff:        opts.OnPlanHandoff,
@@ -681,6 +698,9 @@ func (g *Gateway) pump(events <-chan any, last string) {
 				if root, _ := g.pending.root(sessionID); root != sessionID {
 					g.refreshSessionStatus(root)
 				}
+			}
+			if stale, known := configStaleness(ev); known {
+				g.configStale.Store(stale)
 			}
 			if typ, raw, ok := encode(ev); ok {
 				raw = g.withInteractionRoot(ev, raw)

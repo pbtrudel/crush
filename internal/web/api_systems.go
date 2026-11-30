@@ -615,6 +615,8 @@ func (g *Gateway) handleLSPStop(w http.ResponseWriter, r *http.Request) {
 func (g *Gateway) handleConfigReload(w http.ResponseWriter, r *http.Request) {
 	err := g.ws.ReloadConfig(context.WithoutCancel(r.Context()))
 	if err == nil {
+		// The files were read again, so the stale notice goes with them.
+		g.configStale.Store(false)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}

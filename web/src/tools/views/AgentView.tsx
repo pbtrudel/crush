@@ -89,16 +89,13 @@ function useChildStatus(store: ChatStore | null, sessionID: string): SessionStat
   )
 }
 
-// useChildError answers the gateway's last web_error while it concerns this
-// child. The tab shows an error only for the session on screen, so an error
-// about a subagent session is named on its row or nowhere.
+// useChildError answers the gateway's last web_error about this child. A
+// child's failure lives under its own id (childErrors), so the open
+// session's error row never carries it.
 function useChildError(store: ChatStore | null, sessionID: string): WebError | null {
   return useSyncExternalStore(
     store === null ? noSubscribe : store.subscribe,
-    () => {
-      const error = store?.get().error
-      return error !== null && error !== undefined && error.session_id === sessionID ? error : null
-    },
+    () => store?.get().childErrors[sessionID] ?? null,
     noError,
   )
 }
@@ -137,9 +134,10 @@ function AgentBody({ call, result, status, messageId, depth }: ToolBodyProps) {
   // What the child block draws: its transcript once its snapshot lands, the
   // gateway's refusal if the subscription failed, and a loading note until
   // either arrives. A refusal is shown only while nothing loaded and no
-  // answer is in hand: the store keeps just the last web_error, so an old one
-  // must not outlive the transcript it failed to fetch, and an answer already
-  // says what the tool did.
+  // answer is in hand: the store keeps the child's last error under its own
+  // id and the child's snapshot drops it, so an old one must not outlive the
+  // transcript it failed to fetch, and an answer already says what the tool
+  // did.
   let child: ReactNode = null
   if (nests) {
     if (messages !== undefined && messages.length > 0) {

@@ -1,3 +1,4 @@
+import { clsx } from 'clsx'
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 
 import { isComposingKey } from '../composer/editor/keymap'
@@ -8,8 +9,16 @@ export interface ModalProps {
   labelledBy: string
   describedBy?: string
   busy?: boolean
+  // wide is the settings size: a large panel whose own sheet lays out its
+  // inside, with no padding of the Modal's.
+  wide?: boolean
   onEscape?(): void
   children: ReactNode
+}
+
+// follows reports whether later stands after earlier in the document.
+function follows(later: HTMLElement, earlier: HTMLElement): boolean {
+  return (earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
 }
 
 const focusable =
@@ -41,7 +50,14 @@ function connectedOpener(active: Element | null, dialog: Element): HTMLElement |
 // dialog to walk; the trap below keeps it from leaving through the
 // toasts, which stay live outside the shell. The focus it takes and gives
 // back is decided once per mount, so StrictMode's second run keeps it.
-export default function Modal({ labelledBy, describedBy, busy = false, onEscape, children }: ModalProps) {
+export default function Modal({
+  labelledBy,
+  describedBy,
+  busy = false,
+  wide = false,
+  onEscape,
+  children,
+}: ModalProps) {
   const dialog = useRef<HTMLDivElement>(null)
   // opening is where the focus came from and where it goes first. It is a
   // ref, not state: nothing here renders from it, and the second mount
@@ -123,13 +139,30 @@ export default function Modal({ labelledBy, describedBy, busy = false, onEscape,
     }
     const first = items[0]
     const last = items[items.length - 1]
-    if (event.shiftKey && (document.activeElement === first || document.activeElement === node)) {
+    const active = document.activeElement
+    if (event.shiftKey && (active === first || active === node)) {
       event.preventDefault()
       last.focus()
-    } else if (!event.shiftKey && document.activeElement === last) {
+      return
+    }
+    if (!event.shiftKey && active === last) {
       event.preventDefault()
       first.focus()
+      return
     }
+    if (active !== null && items.includes(active as HTMLElement)) {
+      // A Tab between two items is the browser's business.
+      return
+    }
+    // The focus is on something the tab order skips (a heading a hand-back
+    // put it on, Ruling R21): the wrap follows where it sits, so the dialog
+    // still holds the keyboard.
+    const from = active as HTMLElement | null
+    const following = from === null ? items : items.filter((item) => follows(item, from))
+    const preceding = from === null ? items : items.filter((item) => follows(from, item))
+    event.preventDefault()
+    const target = event.shiftKey ? (preceding[preceding.length - 1] ?? last) : (following[0] ?? first)
+    target.focus()
   }
 
   return (
@@ -142,7 +175,7 @@ export default function Modal({ labelledBy, describedBy, busy = false, onEscape,
         aria-describedby={describedBy}
         aria-busy={busy}
         tabIndex={-1}
-        className={styles.dialog}
+        className={clsx(styles.dialog, wide && styles.wide)}
         onKeyDown={onKeyDown}
       >
         {children}

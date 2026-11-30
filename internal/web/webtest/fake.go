@@ -75,7 +75,16 @@ type Fake struct {
 	// automation answer reads, keyed by session ID.
 	automation map[string]*automation.State
 	teamErr    error
-	seq        int
+	// projectNeedsInit is what ProjectNeedsInitialization answers;
+	// projectNeedsInitHold, when set, makes it wait for the release first.
+	// projectNeedsInitCalls counts its calls, held ones included, so a
+	// test can prove a path reads the state once. Set them with
+	// SetProjectNeedsInit and HoldProjectNeedsInit.
+	projectNeedsInit      bool
+	projectNeedsInitErr   error
+	projectNeedsInitHold  chan struct{}
+	projectNeedsInitCalls int
+	seq                   int
 	// skillCatalog is the visible skill set; skillContent and
 	// skillDisabled back ReadSkill and the toggles. skillDiscovered is the
 	// rest of the discovered set, which only ListAllSkills reports.
@@ -105,6 +114,16 @@ type Fake struct {
 	// callers that may hold mu.
 	batchMu       sync.Mutex
 	batchSessions map[string]string
+
+	// jobsMu guards jobs and killErr, the background jobs fake_jobs.go
+	// serves. It is its own lock, like batchMu.
+	jobsMu  sync.Mutex
+	jobs    map[string]fakeJob
+	killErr error
+	// OnJobOutput, when set, runs after a BackgroundJobOutput read, outside
+	// the jobs lock, so a test can settle the job between the output read
+	// and the state read that follows it.
+	OnJobOutput func()
 
 	// WorkDir is what WorkingDir returns; webfake points it at the repo
 	// so @ completion has real files.
@@ -517,6 +536,55 @@ func (f *Fake) InitializePrompt() (string, error) {
 func (f *Fake) MarkProjectInitialized() error {
 	f.record("MarkProjectInitialized")
 	return nil
+}
+
+// ProjectNeedsInitialization answers what SetProjectNeedsInit set: false
+// with no error by default. While HoldProjectNeedsInit holds it, it waits
+// for the release first, as a stat on a dead mount would.
+func (f *Fake) ProjectNeedsInitialization() (bool, error) {
+	f.mu.Lock()
+	f.projectNeedsInitCalls++
+	hold := f.projectNeedsInitHold
+	f.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.projectNeedsInit, f.projectNeedsInitErr
+}
+
+// ProjectNeedsInitCalls reports how many times ProjectNeedsInitialization
+// has been called, counting a call that is still held.
+func (f *Fake) ProjectNeedsInitCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.projectNeedsInitCalls
+}
+
+// HoldProjectNeedsInit makes ProjectNeedsInitialization wait until the
+// returned release is called; release may be called more than once.
+func (f *Fake) HoldProjectNeedsInit() (release func()) {
+	hold := make(chan struct{})
+	f.mu.Lock()
+	f.projectNeedsInitHold = hold
+	f.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			close(hold)
+			f.mu.Lock()
+			f.projectNeedsInitHold = nil
+			f.mu.Unlock()
+		})
+	}
+}
+
+// SetProjectNeedsInit sets what ProjectNeedsInitialization answers.
+func (f *Fake) SetProjectNeedsInit(needs bool, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.projectNeedsInit, f.projectNeedsInitErr = needs, err
 }
 
 func (f *Fake) EnableDockerMCP(context.Context) error {

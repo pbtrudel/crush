@@ -1,0 +1,138 @@
+/* Adapted from DeepSeek Harness
+ * packages/client/ui-shortcuts/src/client/Reference.module.css at
+ * 4b399c39a6d1479cd84ca591b4d7c88e24d38a96 (MIT; see
+ * web/THIRD_PARTY_NOTICES.md). Kept: the 36px search field with its 12px
+ * radius, the scrolling list, the group headings, the 42px rows and the
+ * 26px key badges with their 10px radius. Changed: no dialog box of its own
+ * (the shared Modal is the box), no editor, recorder, reset footer, toast or
+ * row actions (the keys are fixed), no search icon, and every ink is a local
+ * property on the Modal's opaque surface, pinned by theme/settingsColors.test.ts. */
+.contents {
+  --ref-surface: var(--dsw-alias-bg-layer-1);
+  --ref-fg: var(--dsw-alias-label-primary);
+  --ref-secondary-fg: var(--dsw-alias-label-secondary);
+  --ref-muted-fg: var(--dsw-alias-label-tertiary);
+  --ref-field-bg: var(--dsw-alias-markdown-code-block);
+  --ref-badge-bg: var(--dsw-alias-bg-module-platform);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: min(560px, calc(100dvh - 72px));
+  color: var(--ref-fg);
+}
+
+[data-ds-theme='dark'] .contents {
+  --ref-surface: var(--dsw-alias-bg-layer-2);
+}
+
+.header {
+  flex: none;
+}
+
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+}
+
+.searchRow {
+  flex: none;
+  padding: 12px 0 10px;
+}
+
+.search {
+  box-sizing: border-box;
+  width: 100%;
+  height: 36px;
+  padding: 8px 14px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--ref-field-bg);
+  color: var(--ref-fg);
+  font: inherit;
+  font-size: 13px;
+}
+
+.search::placeholder {
+  color: var(--ref-muted-fg);
+  opacity: 1;
+}
+
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.list:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+
+.group {
+  margin: 18px 8px 4px;
+  color: var(--ref-muted-fg);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 42px;
+  padding: 8px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.label {
+  min-width: 0;
+}
+
+.chords {
+  display: inline-flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  color: var(--ref-secondary-fg);
+}
+
+.chord {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: var(--ref-badge-bg);
+  color: var(--ref-fg);
+  font: inherit;
+  font-size: 12px;
+}
+
+.empty {
+  margin: 6px 8px;
+  color: var(--ref-muted-fg);
+  font-size: 12px;
+  line-height: 18px;
+}

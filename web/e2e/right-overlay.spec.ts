@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { expect, test } from './support/webfake'
+import { expect, hideSessionPanel, test } from './support/webfake'
 
 // The side panel lays over the conversation on a window too narrow for the
 // sidebar, the conversation's 400 px, the panel's 320 px and the rules
@@ -20,6 +20,8 @@ async function openPanel(page: Page) {
   await page.getByRole('button', { name: 'Side panel' }).click()
   await expect(page.getByRole('complementary', { name: 'Side panel' })).toBeVisible()
 }
+
+test.beforeEach(({ page }) => hideSessionPanel(page))
 
 test('keeps the sidebar usable beside the wide overlay', async ({ page, rightApp }) => {
   await page.setViewportSize({ width: 940, height: 800 })

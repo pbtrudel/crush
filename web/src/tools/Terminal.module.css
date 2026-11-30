@@ -48,7 +48,7 @@
   border-radius: var(--dsw-radius-sm);
   background: var(--dsw-alias-bg-layer-2);
   font-family: var(--ds-font-family-code);
-  font-size: var(--crush-font-size-code);
+  font-size: var(--crush-font-size-terminal);
 }
 
 .command {
