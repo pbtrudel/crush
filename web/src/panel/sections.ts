@@ -2,6 +2,7 @@ import type { ComponentType } from 'react'
 
 import type { AppState } from '../store/app'
 import type { SessionPanelServices } from './control'
+import { jobsSection } from './JobsSection'
 import { subagentsSection } from './SubagentsSection'
 import { teamSection } from './TeamSection'
 import type { JobsView } from './useJobs'
@@ -31,7 +32,7 @@ export interface PanelSectionDef {
   readsJobs?: boolean
 }
 
-// panelSections is the panel's roster, in display order. Task 9 of the M6
-// plan adds Background jobs. Only the lazy SessionPanel imports this
-// module, so each section's code stays in that chunk.
-export const panelSections: readonly PanelSectionDef[] = [subagentsSection, teamSection]
+// panelSections is the panel's roster, in display order. Only the lazy
+// SessionPanel imports this module, so each section's code stays in that
+// chunk.
+export const panelSections: readonly PanelSectionDef[] = [subagentsSection, teamSection, jobsSection]

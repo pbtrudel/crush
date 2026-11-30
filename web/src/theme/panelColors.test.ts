@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import panelCss from '../panel/SessionPanel.module.css?raw'
 import toggleCss from '../panel/SessionPanelToggle.module.css?raw'
+import jobsCss from '../panel/JobsSection.module.css?raw'
 import teamCss from '../panel/TeamBoard.module.css?raw'
 import { rgbOf } from './contrast'
 import { below, darkSheet, lightSheet, themes } from './sheetContrast'
@@ -50,6 +51,14 @@ pinned('the shared tasks board', teamCss, [
   ['team-fg', 'team-hover-bg'],
   ['team-fg', 'team-field-bg'],
   ['team-fg', 'team-button-bg'],
+])
+
+pinned('the background jobs', jobsCss, [
+  ['jobs-fg', 'jobs-surface'],
+  ['jobs-muted-fg', 'jobs-surface'],
+  ['jobs-fg', 'jobs-hover-bg'],
+  ['jobs-muted-fg', 'jobs-hover-bg'],
+  ['jobs-armed-fg', 'jobs-armed-bg'],
 ])
 
 // The box's edge is its elevation, as in DSH: no border, and the shadow's

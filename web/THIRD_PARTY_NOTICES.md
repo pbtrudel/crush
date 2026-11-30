@@ -58,6 +58,8 @@ its header comment and lists what changed:
   (`packages/client/ui-session-panel/src/client/SessionPanelToggle.module.css`).
 - `web/src/panel/TeamBoard.module.css`
   (`packages/client/ui-agent-team/src/client/TeamBoard.module.css`).
+- `web/src/panel/JobsSection.module.css`
+  (`packages/client/ui-jobs/src/client/JobsSection.module.css`).
 
 MIT License
 

@@ -1,0 +1,163 @@
+/* Adapted from DeepSeek Harness
+ * packages/client/ui-jobs/src/client/JobsSection.module.css at
+ * 4b399c39a6d1479cd84ca591b4d7c88e24d38a96 (MIT; see
+ * web/THIRD_PARTY_NOTICES.md). Kept: the list, the 28px row line whose
+ * button overlay covers the line, the glyph, label and duration columns,
+ * the chevron, the two-press stop that widens into a labelled pill, and
+ * the output panel's inset. Changed: no settled-group fold or clear, no
+ * hover card or marquee; the output is the chat's own Terminal card; the
+ * armed pill's fill is an opaque mix on the panel surface; every ink is a
+ * local property pinned by theme/panelColors.test.ts. */
+.jobs {
+  --jobs-surface: var(--dsw-alias-bg-base);
+  --jobs-fg: var(--dsw-alias-label-primary);
+  --jobs-muted-fg: var(--dsw-alias-label-tertiary);
+  --jobs-hover-bg: var(--dsw-alias-markdown-tag);
+  --jobs-armed-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-900));
+  --jobs-armed-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, var(--dsw-alias-bg-base));
+  min-width: 0;
+}
+
+[data-ds-theme='dark'] .jobs {
+  --jobs-surface: var(--dsw-alias-bg-layer-1);
+  --jobs-armed-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100));
+  --jobs-armed-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, var(--dsw-alias-bg-layer-1));
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rowLine {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 28px;
+  padding: 4px 6px;
+  border-radius: var(--dsw-radius-sm);
+}
+
+@media (hover: hover) {
+  .rowLine:hover {
+    background: var(--jobs-hover-bg);
+  }
+}
+
+.rowLine:has(> .row:focus-visible) {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+
+.row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--jobs-fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  content: '';
+}
+
+.row:focus-visible {
+  outline: none;
+}
+
+.glyph,
+.chevron {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 20px;
+  color: var(--jobs-muted-fg);
+}
+
+.label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.duration {
+  flex: none;
+  color: var(--jobs-muted-fg);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+}
+
+.chevronOpen {
+  transform: rotate(180deg);
+}
+
+.stop {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  margin: -2px -4px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  color: var(--jobs-muted-fg);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.stop:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+
+.stop[data-state='armed'] {
+  height: 20px;
+  margin: 0;
+  padding: 0 6px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--jobs-armed-bg);
+  color: var(--jobs-armed-fg);
+}
+
+.stop[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.output {
+  margin: 2px 6px 6px;
+}
+
+.notice {
+  margin: 0 8px 6px;
+  color: var(--jobs-muted-fg);
+  font-size: 11px;
+  line-height: 16px;
+}
