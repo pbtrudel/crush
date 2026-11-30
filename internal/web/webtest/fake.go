@@ -75,7 +75,13 @@ type Fake struct {
 	// automation answer reads, keyed by session ID.
 	automation map[string]*automation.State
 	teamErr    error
-	seq        int
+	// projectNeedsInit is what ProjectNeedsInitialization answers;
+	// projectNeedsInitHold, when set, makes it wait for the release first.
+	// Set them with SetProjectNeedsInit and HoldProjectNeedsInit.
+	projectNeedsInit     bool
+	projectNeedsInitErr  error
+	projectNeedsInitHold chan struct{}
+	seq                  int
 	// skillCatalog is the visible skill set; skillContent and
 	// skillDisabled back ReadSkill and the toggles. skillDiscovered is the
 	// rest of the discovered set, which only ListAllSkills reports.
@@ -523,6 +529,46 @@ func (f *Fake) InitializePrompt() (string, error) {
 func (f *Fake) MarkProjectInitialized() error {
 	f.record("MarkProjectInitialized")
 	return nil
+}
+
+// ProjectNeedsInitialization answers what SetProjectNeedsInit set: false
+// with no error by default. While HoldProjectNeedsInit holds it, it waits
+// for the release first, as a stat on a dead mount would.
+func (f *Fake) ProjectNeedsInitialization() (bool, error) {
+	f.mu.Lock()
+	hold := f.projectNeedsInitHold
+	f.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.projectNeedsInit, f.projectNeedsInitErr
+}
+
+// HoldProjectNeedsInit makes ProjectNeedsInitialization wait until the
+// returned release is called; release may be called more than once.
+func (f *Fake) HoldProjectNeedsInit() (release func()) {
+	hold := make(chan struct{})
+	f.mu.Lock()
+	f.projectNeedsInitHold = hold
+	f.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			close(hold)
+			f.mu.Lock()
+			f.projectNeedsInitHold = nil
+			f.mu.Unlock()
+		})
+	}
+}
+
+// SetProjectNeedsInit sets what ProjectNeedsInitialization answers.
+func (f *Fake) SetProjectNeedsInit(needs bool, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.projectNeedsInit, f.projectNeedsInitErr = needs, err
 }
 
 func (f *Fake) EnableDockerMCP(context.Context) error {
