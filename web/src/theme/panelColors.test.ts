@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import panelCss from '../panel/SessionPanel.module.css?raw'
 import toggleCss from '../panel/SessionPanelToggle.module.css?raw'
+import teamCss from '../panel/TeamBoard.module.css?raw'
 import { rgbOf } from './contrast'
 import { below, darkSheet, lightSheet, themes } from './sheetContrast'
 
@@ -40,6 +41,15 @@ pinned('the session panel toggle', toggleCss, [
   ['toggle-fg', 'toggle-surface'],
   ['toggle-fg', 'toggle-active-bg'],
   ['toggle-active-fg', 'toggle-active-bg'],
+])
+
+pinned('the shared tasks board', teamCss, [
+  ['team-fg', 'team-surface'],
+  ['team-secondary-fg', 'team-surface'],
+  ['team-muted-fg', 'team-surface'],
+  ['team-fg', 'team-hover-bg'],
+  ['team-fg', 'team-field-bg'],
+  ['team-fg', 'team-button-bg'],
 ])
 
 // The box's edge is its elevation, as in DSH: no border, and the shadow's

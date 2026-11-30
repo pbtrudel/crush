@@ -56,6 +56,8 @@ its header comment and lists what changed:
   (`packages/client/ui-session-panel/src/client/SessionPanel.module.css`).
 - `web/src/panel/SessionPanelToggle.module.css`
   (`packages/client/ui-session-panel/src/client/SessionPanelToggle.module.css`).
+- `web/src/panel/TeamBoard.module.css`
+  (`packages/client/ui-agent-team/src/client/TeamBoard.module.css`).
 
 MIT License
 
