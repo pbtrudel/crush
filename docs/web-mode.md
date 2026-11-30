@@ -2,9 +2,12 @@
 
 Web mode serves a running Crush to a browser tab. The terminal stays open
 next to the tab, and either side can drive the work: prompts, permission
-requests, questions, the input mode and the files are shared. The tab is
-modelled on the DeepSeek Harness web client: a sessions sidebar on the
-left, the conversation in the middle, and a side panel on the right.
+requests, questions, the input mode and the files are shared. The tab has a
+sessions sidebar on the left, the conversation in the middle and a side
+panel on the right.
+
+The tab cannot fork a session or search the sessions yet; do both in the
+terminal.
 
 ## Starting web mode
 
@@ -59,11 +62,9 @@ signed in.
 
 `sessionStorage` belongs to the tab. A tab you duplicate, and a window the
 tab opens itself, inherit it and are signed in too. Any other new tab starts
-empty and shows a page titled "This tab is not linked to a crush session":
+empty and shows a page headed "Crush web mode":
 
-> This tab has no link to a crush session: the run has ended, or the tab was
-> opened without its link. In the crush terminal, run `/web` to open a working
-> link. Each new tab needs its own link from `/web`.
+> This tab has no valid token. Run `/web` in the terminal to open a new link.
 
 The link is the same for the whole run. It stops working when Crush exits,
 and a token that a tab stored from an earlier run is dropped when the gateway
@@ -198,7 +199,7 @@ the keys through, and the list opens over it.
 
 Open the dialog with **Sign in to a provider…** at the bottom of the model
 picker, or with **Sign in** beside a provider in Settings > Models and
-providers. When a provider login expires, a toast says so and carries a
+providers; a provider already signed in reads **Sign in again**. When a provider login expires, a toast says so and carries a
 **Sign in** button.
 
 With an API key, type it and sign in: Crush checks the key with the
@@ -222,35 +223,42 @@ terminal's onboarding.
 ## AWS SSO
 
 When a Bedrock request needs refreshed AWS credentials, Crush runs the
-provider's refresh command, such as `aws sso login`. The tab shows an **AWS
-sign-in** card with the command, a link to **Open the AWS sign-in page** once
-the command prints a URL, and the status **Waiting for the AWS CLI to
-finish**.
+provider's refresh command, such as `aws sso login`. The tab shows a card
+titled **Refreshing AWS credentials** that names the command it runs, and an
+info toast arrives with it: "AWS needs you to sign in: open the link in the
+AWS card."
+
+Until the command prints a URL the card says "Waiting for the sign-in
+address…"; afterwards it carries a link, **Open the AWS sign-in page**, and
+the address's host. **Hide** puts the card away for that refresh only: the
+next refresh shows a card of its own.
+
+A refresh that succeeds clears the card and toasts "AWS credentials
+refreshed." A refresh that fails shows an error toast, "The AWS sign-in
+failed: …", with the start of the command's output.
 
 The command runs where Crush runs, next to the model calls. In client/server
 mode that is the machine with the server. The terminal shows its own dialog
-for the same refresh, and the tab's card follows it: it appears when the
-refresh starts, fills in the URL when the command prints one, and clears when
-the refresh succeeds. A failed refresh stays on the card as the error with a
-**Dismiss** button.
+for the same refresh, and the tab's card follows it.
 
 ## GPG and SSH prompts
 
 When a GPG operation or an SSH connection needs typed input or a
 confirmation, Crush shows the prompt in the terminal and in the tab at the
-same time, with the same message and key details. The tab labels it **Secure
-prompt** and names the field **Passphrase**, **PIN** or **Password**;
-**Unlock** sends it and **Cancel** dismisses it. A confirmation prompt shows
-**Confirm** and **Decline**.
+same time, with the same title, message and details. A prompt that asks for a
+secret has a field labelled **Passphrase**, **PIN** or **Password**;
+**Unlock** sends it and **Cancel** dismisses it. A prompt that asks for a
+confirmation has no field and offers **Yes** and **No**.
 
-The first answer wins. When the terminal answers first, the tab closes the
-dialog and toasts **Answered in the terminal**. When the tab answers first,
-the terminal dialog closes. A late answer from the tab is refused with "The
-prompt was already answered or has expired." and shows as a toast.
+The first answer wins. When the terminal answers first, the prompt goes away
+and the tab's dialog closes with it, with no notice. When the tab answers
+first, the terminal dialog closes. A late answer from the tab is refused with
+"The prompt was already answered or has expired.", as an info toast.
 
-Security key touches work differently. The touch on the key is the approval,
-and the terminal answers the prompt by itself. The tab shows no dialog and no
-notice for one; it shows a warning toast carrying the prompt's message. An
+A security key touch works differently: the touch on the key is the approval,
+so the tab offers no dialog and no buttons. It shows a notice card with the
+prompt's own title, message and details, and an info toast, "Touch your
+security key to continue." The terminal answers the prompt by itself, and an
 answer or cancel from the tab is refused.
 
 The tab sends the secret in the request body, clears the field when you
@@ -310,9 +318,9 @@ the server and are not listed in the session panel.
 
 ## Troubleshooting
 
-- **The tab says "This tab is not linked to a crush session".** The tab has
-  no valid token. Run `/web` in the terminal and open the link it shows. A
-  tab left over from an earlier run cannot sign back in; close it.
+- **The tab says "This tab has no valid token".** The tab has no valid
+  token. Run `/web` in the terminal and open the link it shows. A tab left
+  over from an earlier run cannot sign back in; close it.
 - **No tab opens on WSL, or the browser shows a file error.** See WSL above:
   paste the link from the terminal into a Windows browser.
 - **"Another sign-in is using the callback port. Finish or cancel it
