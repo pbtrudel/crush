@@ -56,6 +56,8 @@ type BackgroundShell struct {
 	Description string
 	Shell       *Shell
 	WorkingDir  string
+	// startedAt is when the job was created; it never changes.
+	startedAt   time.Time
 	owner       any // Who started the shell, for KillOwned
 	ctx         context.Context
 	cancel      context.CancelFunc
@@ -214,6 +216,7 @@ func (m *BackgroundShellManager) start(ctx context.Context, owner any, workingDi
 		Command:     command,
 		Description: description,
 		WorkingDir:  workingDir,
+		startedAt:   time.Now(),
 		Shell:       shell,
 		owner:       owner,
 		ctx:         shellCtx,
@@ -379,11 +382,61 @@ func (m *BackgroundShellManager) Kill(ctx context.Context, id string) error {
 	}
 }
 
-// BackgroundShellInfo contains information about a background shell.
+// BackgroundShellInfo is a point-in-time view of one background job: what
+// it runs, for which session, since when, and how it ended. The web
+// session panel lists it.
 type BackgroundShellInfo struct {
 	ID          string
 	Command     string
 	Description string
+	SessionID   string
+	StartedAt   time.Time
+	// CompletedAt is zero while the job runs.
+	CompletedAt time.Time
+	Done        bool
+	// ExitCode is the finished command's code, and 0 while it runs.
+	ExitCode int
+}
+
+// Info answers the job's snapshot. The exit error and the completion time
+// are written before done closes, so a read after done is safe.
+func (bs *BackgroundShell) Info() BackgroundShellInfo {
+	info := BackgroundShellInfo{
+		ID:          bs.ID,
+		Command:     bs.Command,
+		Description: bs.Description,
+		SessionID:   bs.session(),
+		StartedAt:   bs.startedAt,
+	}
+	select {
+	case <-bs.done:
+		info.Done = true
+		info.ExitCode = ExitCode(bs.exitErr)
+		if at := bs.completedAt.Load(); at != 0 {
+			info.CompletedAt = time.Unix(at, 0)
+		}
+	default:
+	}
+	return info
+}
+
+// Jobs answers every job the manager still keeps, running or finished,
+// oldest first. Finished jobs past their retention are pruned first, the
+// way a start prunes them, so the list never shows a job whose output is
+// already gone.
+func (m *BackgroundShellManager) Jobs() []BackgroundShellInfo {
+	m.mu.Lock()
+	m.prune()
+	shells := slices.Collect(maps.Values(m.shells))
+	m.mu.Unlock()
+	jobs := make([]BackgroundShellInfo, 0, len(shells))
+	for _, shell := range shells {
+		jobs = append(jobs, shell.Info())
+	}
+	slices.SortFunc(jobs, func(a, b BackgroundShellInfo) int {
+		return cmp.Or(a.StartedAt.Compare(b.StartedAt), cmp.Compare(a.ID, b.ID))
+	})
+	return jobs
 }
 
 // List returns all background shell IDs.
