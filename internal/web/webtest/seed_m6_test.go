@@ -314,8 +314,17 @@ func TestKeepM6RunsFreshRefreshesOnEveryTick(t *testing.T) {
 	ageFinishedRuns(t, path, 150*time.Second)
 
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	go KeepM6RunsFresh(ctx, dir, 20*time.Millisecond)
+	stopped := make(chan struct{})
+	// The refresher must stop writing before TempDir's cleanup removes the
+	// directory, or the cleanup finds a file written after it started.
+	t.Cleanup(func() {
+		cancel()
+		<-stopped
+	})
+	go func() {
+		defer close(stopped)
+		KeepM6RunsFresh(ctx, dir, 20*time.Millisecond)
+	}()
 	require.Eventually(t, func() bool {
 		return len(finishedRuns(agentrun.Load(path))) == 2
 	}, 2*time.Second, 10*time.Millisecond)
