@@ -425,13 +425,13 @@ languages, KaTeX and Lexical plugins load lazily.
 ### Known limitations (M6)
 
 - Background jobs are listed only when Crush runs in one process: in
-  client/server mode they run in the server and the section says so. The
-  open panel reads the list once for all its sections, every 2 s; it
-  pauses while the tab is hidden (a job can take up to 2 s to show once
-  the tab comes back) and stops for good once the gateway says the list
-  is not available. An open job's output is read every 1 s, the last
-  64 KiB of it. A stopped job leaves the list at once, as the manager
-  forgets it, so its last output is not shown.
+  client/server mode they run in the server and the section is not shown
+  (Ruling R12). The open panel reads the list once for all its sections,
+  every 2 s; it pauses while the tab is hidden (a job can take up to 2 s
+  to show once the tab comes back) and stops for good once the gateway
+  says the list is not available. An open job's output is read every 1 s,
+  the last 64 KiB of it. A stopped job leaves the list at once, as the
+  manager forgets it, so its last output is not shown.
 - The session panel docks by default, as DSH's does, and its docking is
   one preference for every session; it docks when the conversation body
   is at least 748 px wide. A section with nothing to show is hidden, a

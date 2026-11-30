@@ -57,6 +57,29 @@ async function endGutter(page: Page): Promise<boolean> {
   )
 }
 
+// conversationRow is the newest message in the log: the row the gutter has
+// to keep clear of the docked panel, and the one on screen while the log is
+// pinned to its end.
+function conversationRow(page: Page) {
+  return page.getByTestId('conversation-log').locator('article').last()
+}
+
+// rowClearsPanel measures the gutter where it matters: the newest row's
+// right edge against the docked panel's left edge.
+async function rowClearsPanel(page: Page): Promise<boolean> {
+  const row = await conversationRow(page).boundingBox()
+  const panel = await sessionPanel(page).boundingBox()
+  return row !== null && panel !== null && row.x + row.width <= panel.x
+}
+
+// rowReachesEdge measures a conversation with no panel: the newest row spans
+// to the log's edge, less the log's own 12 px padding.
+async function rowReachesEdge(page: Page): Promise<boolean> {
+  const row = await conversationRow(page).boundingBox()
+  const log = await page.getByTestId('conversation-log').boundingBox()
+  return row !== null && log !== null && log.x + log.width - (row.x + row.width) <= 24
+}
+
 test('docks the session panel beside a wide conversation, and remembers hiding it', async ({
   page,
   panelApp,
@@ -85,9 +108,14 @@ test('docks the session panel beside a wide conversation, and remembers hiding i
   await expect(jobs.getByRole('button', { name: 'go test ./internal/parser/..., Exited 1' })).toBeVisible()
   await expect(jobs).not.toContainText('sleep 600')
 
-  // The docked panel takes the conversation's end gutter: the rows keep
-  // clear of it (Ruling R6a).
-  expect(await endGutter(page), 'a docked non-empty panel pads the rows').toBe(true)
+  // The docked panel takes the conversation's end gutter, and the row stops
+  // short of its box (Ruling R6a). Both are measured once layout settles.
+  await expect
+    .poll(() => endGutter(page), { message: 'a docked non-empty panel pads the rows' })
+    .toBe(true)
+  await expect
+    .poll(() => rowClearsPanel(page), { message: 'the newest row ends before the docked panel' })
+    .toBe(true)
 
   await panelToggle(page).click()
   await expect(panel).toHaveCount(0)
@@ -139,8 +167,14 @@ test('a session with nothing running draws no panel, and its overlay says so', a
   await expect(page.locator('#crush-session-panel')).toBeHidden()
   await expect(sessionPanel(page)).toHaveCount(0)
   // The conversation keeps its full width: no row keeps the docked panel's
-  // 348 px gutter (Ruling R6a).
-  expect(await endGutter(page), 'an empty docked panel leaves the full width').toBe(false)
+  // 348 px gutter, and the newest row runs to the log's edge (Ruling R6a).
+  await expect(conversationRow(page)).toBeVisible()
+  await expect
+    .poll(() => endGutter(page), { message: 'an empty docked panel leaves the full width' })
+    .toBe(false)
+  await expect
+    .poll(() => rowReachesEdge(page), { message: 'the newest row spans the conversation' })
+    .toBe(true)
 
   await panelToggle(page).click()
   await expect(sessionPanel(page)).toHaveAttribute('data-session-panel', 'overlay')
