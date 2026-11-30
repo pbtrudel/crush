@@ -2,6 +2,7 @@ import type { ComponentType } from 'react'
 
 import { generalSection } from './GeneralSection'
 import { modelsSection } from './ModelsSection'
+import { systemsSection } from './SystemsSection'
 import type { SettingsSectionId } from './launcher'
 import type { SettingsServices } from './services'
 
@@ -15,6 +16,6 @@ export interface SettingsSectionDef {
   Body: ComponentType<SettingsSectionProps>
 }
 
-// settingsSections is the dialog's rail, in order. Tasks 14 to 16 of the
-// M6 plan add Systems, Config and Keyboard shortcuts.
-export const settingsSections: readonly SettingsSectionDef[] = [generalSection, modelsSection]
+// settingsSections is the dialog's rail, in order. Tasks 15 and 16 of the
+// M6 plan add Config and Keyboard shortcuts.
+export const settingsSections: readonly SettingsSectionDef[] = [generalSection, modelsSection, systemsSection]
