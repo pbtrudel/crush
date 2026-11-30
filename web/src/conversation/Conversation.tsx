@@ -17,7 +17,6 @@ import SessionPanelToggle from '../panel/SessionPanelToggle'
 import RightToggle from '../right/RightToggle'
 import type { WireMessage } from '../store/app'
 import { ToolEnvironmentContext } from '../tools/environment'
-import { useAgentViewer } from './agentViewer'
 import AgentViewerHost from './AgentViewerHost'
 import EndOfTurn, { retryReason } from './EndOfTurn'
 import type { FollowHold } from './followHold'
@@ -130,7 +129,6 @@ function HistoryEdge({ hasMore, loadingOlder, error, onLoadOlder }: HistoryEdgeP
 }
 
 function Log({
-  sessionId,
   title,
   messages,
   hasMore,
@@ -148,13 +146,6 @@ function Log({
   const pinned = useRef(true)
   const shape = useRef<Shape | null>(null)
   const [away, setAway] = useState(false)
-  // A new session takes the viewer with it: the child belonged to the
-  // session that opened it.
-  const viewer = useAgentViewer()
-  const { close } = viewer ?? {}
-  useEffect(() => {
-    close?.()
-  }, [close, sessionId])
 
   // The index is rebuilt only when a result changes, so a streamed token
   // renders the message it lands in and no other.

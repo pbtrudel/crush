@@ -349,6 +349,51 @@ describe('sign-in', () => {
       observer.restore()
     }
   })
+  // The viewer's host goes with the session it was opened from. A deleted
+  // session must take the request with it, or the shell stays inert with no
+  // dialog left to Escape.
+  it('closes the viewer when its session is deleted, and frees the shell', async () => {
+    const store = readyStore()
+    const session = sessionRow()
+    store.set({ sessions: [session], selectedSessionId: 's1' })
+    store.applyFrame({
+      seq: 1,
+      type: 'agent_runs',
+      payload: [
+        {
+          id: 'm2$$tc-1',
+          kind: 'subagent',
+          name: 'Map the parser',
+          session_id: 'm2$$tc-1',
+          parent_session_id: 's1',
+          status: 'running',
+          started_at: '',
+          finished_at: '',
+        },
+      ],
+    })
+    vi.mocked(useGateway).mockReturnValue(gateway({ store }))
+    const observer = stubResizeObserver()
+    try {
+      render(<App />)
+      act(() => observer.resize(900))
+      await userEvent.click(await screen.findByRole('button', { name: /^Map the parser/ }))
+      const shell = screen.getByTestId('app-frame').closest('[data-shell]')
+      expect(screen.getByRole('dialog', { name: 'Map the parser' })).toBeInTheDocument()
+      expect(shell).toHaveAttribute('inert')
+      act(() =>
+        store.applyFrame({ seq: 2, type: 'session', payload: { type: 'deleted', payload: session } }),
+      )
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(shell).not.toHaveAttribute('inert')
+      // The row that opened the viewer went with the session; the focus
+      // falls through land() to the composer.
+      await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body))
+    } finally {
+      observer.restore()
+    }
+  })
+
 
   it('opens the sign-in dialog from the model picker, over an inert shell', async () => {
     const store = readyStore()

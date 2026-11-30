@@ -1,6 +1,7 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 
+import { land } from '../interactions/focus'
 import AgentViewer from './AgentViewer'
 import { useAgentViewer } from './agentViewer'
 
@@ -21,6 +22,24 @@ export default function AgentViewerHost() {
     () => control?.get() ?? null,
     noRequest,
   )
+  // The host goes with the conversation it was opened from: the request has
+  // to go too, or the shell stays inert with no dialog to leave. The opener
+  // is usually gone with that conversation, so the focus is left to land().
+  // A StrictMode remount that closed no request is harmless.
+  useEffect(() => {
+    if (control === null) {
+      return
+    }
+    return () => {
+      if (control.get() === null) {
+        return
+      }
+      control.close()
+      // The frame waits for the commit that takes the shell out of inert,
+      // or the composer cannot take the focus yet.
+      requestAnimationFrame(() => land(null))
+    }
+  }, [control])
   if (control === null || request === null) {
     return null
   }
