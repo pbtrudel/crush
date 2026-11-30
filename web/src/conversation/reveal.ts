@@ -8,6 +8,11 @@ export interface ConversationReveal {
   reveal(messageId: string, callId: string): boolean
 }
 
+// callNotOnScreen is what a person is told when a panel row names a call
+// the conversation cannot show: the message is on an older page, or the call
+// is gone from it.
+export const callNotOnScreen = 'That call is not on screen. Load the earlier messages first.'
+
 export const ConversationRevealContext = createContext<ConversationReveal | null>(null)
 
 export function useConversationReveal(): ConversationReveal | null {

@@ -1,9 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 
 import type { WebError } from '../api/wire'
-import { useConversationReveal } from '../conversation/reveal'
+import { callNotOnScreen, useConversationReveal } from '../conversation/reveal'
+import { useFocusLeave } from '../interactions/focus'
 import { useStore } from '../store/store'
-import Fold, { foldLimit, foldable } from './Fold'
+import { landInPanel } from './control'
+import Fold, { foldLimit, foldable, type FoldProps } from './Fold'
 import {
   callOf,
   runElapsed,
@@ -28,7 +30,7 @@ function SubagentsProgress(props: PanelSectionProps) {
 }
 
 function SubagentsBody(props: PanelSectionProps) {
-  const { panel, dismiss } = props
+  const { panel, dismiss, headingId } = props
   const rows = useRows(props)
   const childErrors = useStore(panel.store, (state) => state.childErrors)
   const now = useNow(rows.some((row) => runState(row.run) === 'running'))
@@ -41,7 +43,7 @@ function SubagentsBody(props: PanelSectionProps) {
   const show = (row: RunRow) => {
     const call = callOf(row.run.session_id)
     if (call === null || reveal === null || !reveal.reveal(call.messageId, call.callId)) {
-      panel.toasts.push('info', 'That call is not on screen. Load the earlier messages first.')
+      panel.toasts.push('info', callNotOnScreen)
       return
     }
     dismiss()
@@ -53,6 +55,7 @@ function SubagentsBody(props: PanelSectionProps) {
           <li key={row.run.session_id}>
             <RunLine
               row={row}
+              headingId={headingId}
               now={now}
               error={childErrors[row.run.session_id] ?? null}
               onShow={
@@ -63,20 +66,53 @@ function SubagentsBody(props: PanelSectionProps) {
         ))}
       </ul>
       {folds ? (
-        <Fold expanded={unfolded} hidden={rows.length - foldLimit} onToggle={() => setUnfolded((value) => !value)} />
+        <FoldRow
+          headingId={headingId}
+          expanded={unfolded}
+          hidden={rows.length - foldLimit}
+          onToggle={() => setUnfolded((value) => !value)}
+        />
       ) : null}
     </>
   )
 }
 
+// FoldRow wraps the shared Fold so the fold row's own hand-back can name
+// the section's heading: Fold stays generic for the sections Tasks 8 and 9
+// add. A fold row that goes with the focus inside it hands the keyboard to
+// that heading (Rulings R6b, M27).
+function FoldRow({ headingId, ...fold }: { headingId: string } & FoldProps) {
+  const node = useRef<HTMLDivElement>(null)
+  useFocusLeave(node, (held) => {
+    if (held) {
+      queueMicrotask(() => landInPanel(headingId))
+    }
+  })
+  return (
+    <div ref={node}>
+      <Fold {...fold} />
+    </div>
+  )
+}
+
 interface RunLineProps {
   row: RunRow
+  headingId: string
   now: number
   error: WebError | null
   onShow: (() => void) | null
 }
 
-function RunLine({ row, now, error, onShow }: RunLineProps) {
+function RunLine({ row, headingId, now, error, onShow }: RunLineProps) {
+  const node = useRef<HTMLDivElement>(null)
+  // A run that leaves the registry takes its row with it, and the focus
+  // goes with it in Chrome without a blur: the section's heading takes the
+  // keyboard when the row goes with the focus inside (Rulings R6b, M27).
+  useFocusLeave(node, (held) => {
+    if (held) {
+      queueMicrotask(() => landInPanel(headingId))
+    }
+  })
   const state = runState(row.run)
   const name = row.run.name === '' ? 'Subagent' : row.run.name
   const elapsed = runElapsed(row.run, now)
@@ -94,7 +130,7 @@ function RunLine({ row, now, error, onShow }: RunLineProps) {
     </>
   )
   return (
-    <div data-session-panel-row="" data-depth={row.depth}>
+    <div ref={node} data-session-panel-row="" data-depth={row.depth}>
       {onShow === null ? (
         <div data-row-part="body">{body}</div>
       ) : (

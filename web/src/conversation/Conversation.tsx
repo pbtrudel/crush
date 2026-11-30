@@ -3,21 +3,25 @@ import { clsx } from 'clsx'
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { SessionStatus, WebError } from '../api/wire'
+import { useToasts } from '../app/toasts'
 import MessageView, { drawsNothing } from '../chat/MessageView'
 import { finishOf, messageParts } from '../chat/parts'
 import { isTurnActive } from '../chat/toolStatus'
 import { turnFooters } from '../chat/turns'
 import { useResults } from '../chat/useResults'
 import UsageSummary, { type Usage } from '../chat/UsageSummary'
+import { land } from '../interactions/focus'
+import { panelToggle, useSessionPanel } from '../panel/control'
 import SessionPanelHost from '../panel/SessionPanelHost'
 import SessionPanelToggle from '../panel/SessionPanelToggle'
+import { presentationOf } from '../panel/visibility'
 import RightToggle from '../right/RightToggle'
 import type { WireMessage } from '../store/app'
 import { ToolEnvironmentContext } from '../tools/environment'
 import EndOfTurn, { retryReason } from './EndOfTurn'
 import type { FollowHold } from './followHold'
 import ReplyStatus from './ReplyStatus'
-import { ConversationRevealContext, type ConversationReveal } from './reveal'
+import { ConversationRevealContext, callNotOnScreen, type ConversationReveal } from './reveal'
 import { anchoredScrollTop, isAtEnd, prependedCount } from './scroll'
 import TurnRail from './TurnRail'
 import { turnMarks, type TurnMark } from './turns'
@@ -335,6 +339,12 @@ function Log({
   // reveal brings a call into view for the session panel. The row is
   // virtualized, so the focus waits for the frame that mounts its header.
   const environment = useContext(ToolEnvironmentContext)
+  // Where the keyboard goes when a reveal gives up: the log, or the panel's
+  // toggle while the panel lays over the transcript. The panel's own toasts
+  // are the app's, and a conversation rendered without one still has the
+  // context's.
+  const panel = useSessionPanel()
+  const contextToasts = useToasts()
   const drawnRef = useRef(drawn)
   drawnRef.current = drawn
   const [revealing, setRevealing] = useState<{ callId: string; count: number } | null>(null)
@@ -375,7 +385,16 @@ function Log({
       frames += 1
       if (frames < 10) {
         frame = requestAnimationFrame(focusHeader)
+        return
       }
+      // The row never mounted, so the keys would fall to the body: the
+      // keyboard goes back to the log (or to the toggle the overlay would
+      // cover), and the person is told why.
+      const overlay =
+        panel !== null && presentationOf(panel.visibility.get(), panel.sessionId) === 'overlay'
+      land(overlay ? panelToggle() : log.current)
+      const toasts = panel?.toasts ?? contextToasts
+      toasts.push('info', callNotOnScreen)
     }
     frame = requestAnimationFrame(focusHeader)
     return () => cancelAnimationFrame(frame)

@@ -17,11 +17,11 @@ export interface PanelView {
   // fits is whether the body on screen has room to dock.
   fits: boolean
   // content is whether any section has something to show, as the panel's
-  // chunk last reported it. It is unknown while the preference is hidden:
-  // the aside is not mounted then, so nothing reports, and the value is
-  // whatever the last session left. A restore of a session that does have
-  // content therefore mounts as an overlay for one frame, until the chunk's
-  // first report hands it over to the dock (Ruling R17b).
+  // chunk last reported it. The aside resets it to false when it unmounts,
+  // so it is always false while the preference is hidden: a restore of a
+  // session that does have content therefore mounts as an overlay for one
+  // frame, until the chunk's first report hands it over to the dock
+  // (Ruling R17b).
   content: boolean
 }
 

@@ -136,19 +136,67 @@ describe('the Subagents section', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Show 3 more' }))
     expect(region.querySelectorAll('li')).toHaveLength(8)
   })
+
+  // A run that leaves the registry takes its row with it; the section stays
+  // for the others, so the heading takes the keyboard (Rulings R6b, M27).
+  it('keeps the focus in the section when the focused run leaves', async () => {
+    const panel = mount([run('m2$$tc-1', 'running', 'Map the parser'), run('other', 'running', 'Elsewhere')])
+    await screen.findByRole('region', { name: 'Subagents' })
+    screen.getByRole('button', { name: 'Show Map the parser in the conversation' }).focus()
+    act(() => panel.store.set({ agentRuns: [run('other', 'running', 'Elsewhere')] }))
+    await act(async () => undefined)
+    expect(screen.queryByRole('button', { name: 'Show Map the parser in the conversation' })).toBeNull()
+    expect(screen.getByRole('heading', { level: 2, name: 'Subagents' })).toHaveFocus()
+  })
+
+  // The fold row goes when the list no longer folds: a focused Show less
+  // hands the keyboard to the heading the same way.
+  it('keeps the focus in the section when Show less goes with the rows', async () => {
+    const panel = mount(Array.from({ length: 8 }, (_, index) => run(`r${index}`, 'done', `Run ${index}`)))
+    await screen.findByRole('region', { name: 'Subagents' })
+    await userEvent.click(screen.getByRole('button', { name: 'Show 3 more' }))
+    screen.getByRole('button', { name: 'Show less' }).focus()
+    act(() =>
+      panel.store.set({ agentRuns: Array.from({ length: 5 }, (_, index) => run(`r${index}`, 'done', `Run ${index}`)) }),
+    )
+    await act(async () => undefined)
+    expect(screen.queryByRole('button', { name: 'Show less' })).toBeNull()
+    expect(screen.getByRole('heading', { level: 2, name: 'Subagents' })).toHaveFocus()
+  })
+
+  // A call the row names that never comes into view must not leave the
+  // keyboard on the body: the log takes it and the person is told why.
+  it('hands the keyboard back, and says so, when the call never shows', async () => {
+    const panel = mount([run('m2$$tc-9', 'running', 'Map the parser')])
+    await userEvent.click(await screen.findByRole('button', { name: 'Show Map the parser in the conversation' }))
+    await vi.waitFor(() => expect(screen.getByTestId('conversation-log')).toHaveFocus())
+    expect(panel.toasts.get().map((toast) => toast.text)).toContain(
+      'That call is not on screen. Load the earlier messages first.',
+    )
+  })
 })
 
-// The sheet's own order is what makes the indent hold: the depth selector
-// and the row selector weigh the same, so the later rule is the one that
-// wins over the row's padding.
+// The depth selectors carry real attribute weight, so the sheet's order can
+// never undo the indent: the row's own padding rule weighs less.
+function declarationsOf(sheet: string, selector: string): string {
+  const source = sheet.replace(/\/\*[\s\S]*?\*\//g, '')
+  for (const block of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    for (const candidate of block[1].split(',').map((entry) => entry.trim())) {
+      if (candidate === selector) {
+        return block[2].replace(/\s+/g, ' ').trim()
+      }
+    }
+  }
+  return ''
+}
+
 describe('the child indent', () => {
-  it('is declared after the row padding, so it holds', () => {
-    const sheet = panelCss.replace(/\/\*[\s\S]*?\*\//g, '')
-    const row = sheet.indexOf('.panel :where([data-session-panel-row]) {')
-    const child = sheet.indexOf(".panel :where([data-session-panel-row][data-depth='1']) {")
-    expect(row, 'the row rule is pinned').toBeGreaterThan(-1)
-    expect(child, 'the child rule follows the row rule').toBeGreaterThan(row)
-    expect(sheet).toContain('padding-left: 22px')
-    expect(sheet).toContain('padding-left: 38px')
+  it('is weighted above the row’s padding, so no rule order can undo it', () => {
+    const one = declarationsOf(panelCss, ".panel [data-session-panel-row][data-depth='1']")
+    const two = declarationsOf(panelCss, ".panel [data-session-panel-row][data-depth='2']")
+    expect(one, 'one step under the parent').toContain('padding-left: 22px')
+    expect(two, 'two steps under it').toContain('padding-left: 38px')
+    expect(one, 'outside :where, so the weight holds').not.toContain(':where')
+    expect(two).not.toContain(':where')
   })
 })

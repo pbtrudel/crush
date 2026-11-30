@@ -151,6 +151,17 @@
   min-width: 0;
 }
 
+/* A child run sits under its parent, one 16px step per level. The depth
+   selectors keep their attribute weight (no :where), so the row's own
+   padding rule cannot win by being declared later. */
+.panel [data-session-panel-row][data-depth='1'] {
+  padding-left: 22px;
+}
+
+.panel [data-session-panel-row][data-depth='2'] {
+  padding-left: 38px;
+}
+
 .list {
   display: flex;
   flex-direction: column;
@@ -173,15 +184,6 @@
   font: inherit;
   font-size: 13px;
   line-height: 20px;
-}
-
-/* A child run sits under its parent, one 16px step per level. */
-.panel :where([data-session-panel-row][data-depth='1']) {
-  padding-left: 22px;
-}
-
-.panel :where([data-session-panel-row][data-depth='2']) {
-  padding-left: 38px;
 }
 
 .panel :where([data-session-panel-row] > [data-row-part='body']) {
