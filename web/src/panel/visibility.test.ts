@@ -98,4 +98,55 @@ describe('createPanelVisibility', () => {
     expect(storage.getItem(panelKey)).toBe('docked')
     expect(presentationOf(panel.get(), 's1')).toBe('docked')
   })
+
+  // Ruling R17b: a press on an open overlay only closes it. The state is
+  // set directly: the handover below normally closes a wide overlay as soon
+  // as its content arrives, so this is the branch that catches the rest.
+  it('closes an overlay instead of saving a preference, whatever is under it', () => {
+    const storage = memoryStorage()
+    const panel = createPanelVisibility(storage)
+    panel.set({ fits: true, docked: true, content: true, overlay: 's1' })
+    panel.toggle('s1')
+    expect(panel.get().overlay).toBeNull()
+    expect(panel.get().docked, 'the docked default stands').toBe(true)
+    expect(storage.getItem(panelKey), 'closing an overlay writes nothing').toBeNull()
+    // And the press still docks and hides as it did on a body with room.
+    panel.toggle('s1')
+    expect(storage.getItem(panelKey)).toBe('hidden')
+  })
+
+  // Ruling R17b: a stored-hidden panel on an empty wide body is restored by
+  // the press (the one allowed write) and answered with the overlay line.
+  it('restores a hidden panel and answers an empty one with its overlay', () => {
+    const storage = memoryStorage({ [panelKey]: 'hidden' })
+    const panel = createPanelVisibility(storage)
+    panel.reportFit(true)
+    expect(presentationOf(panel.get(), 's1'), 'hidden draws nothing').toBe('hidden')
+    panel.toggle('s1')
+    expect(storage.getItem(panelKey), 'restoring the default is the one write').toBe('docked')
+    expect(panel.get().docked).toBe(true)
+    expect(panel.get().overlay, 'and the press still answers').toBe('s1')
+    expect(presentationOf(panel.get(), 's1')).toBe('overlay')
+  })
+
+  // Ruling R17b: content arriving under a wide, docked body hands the
+  // overlay over to the dock.
+  it('hands an empty panel’s overlay over to the dock when content arrives', () => {
+    const storage = memoryStorage()
+    const panel = createPanelVisibility(storage)
+    panel.reportFit(true)
+    panel.toggle('s1')
+    expect(presentationOf(panel.get(), 's1')).toBe('overlay')
+    panel.reportContent(true)
+    expect(panel.get().overlay, 'the dock takes over').toBeNull()
+    expect(presentationOf(panel.get(), 's1')).toBe('docked')
+    expect(panel.get().docked, 'the docked default stands').toBe(true)
+    expect(storage.getItem(panelKey), 'the handover writes nothing').toBeNull()
+    // A body without room keeps its overlay when content arrives.
+    const narrow = createPanelVisibility(memoryStorage())
+    narrow.reportFit(false)
+    narrow.toggle('s1')
+    narrow.reportContent(true)
+    expect(presentationOf(narrow.get(), 's1'), 'no room, so the overlay stays').toBe('overlay')
+  })
 })

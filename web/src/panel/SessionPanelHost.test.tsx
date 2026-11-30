@@ -211,4 +211,71 @@ describe('SessionPanelHost', () => {
     expect(document.getElementById('crush-session-panel')).toHaveAttribute('hidden')
     expect(screen.getByRole('button', { name: 'Session panel' })).toHaveFocus()
   })
+
+  // The focus record must not outlive a focus that moved away: it is what a
+  // hide reads, and the composer's editor must keep the keyboard when the
+  // panel empties later.
+  it('leaves the focus where it moved when the panel empties later', async () => {
+    const panel = panelServices()
+    render(
+      <SessionPanelContext.Provider value={panel}>
+        <SessionPanelToggle />
+        <input aria-label="Message" />
+        <SessionPanelHost sections={[runs]} />
+      </SessionPanelContext.Provider>,
+    )
+    act(() => observer.resize(900))
+    act(() => panel.store.set({ agentRuns: [oneRun] }))
+    const aside = await screen.findByRole('complementary', { name: 'Session panel' })
+    await screen.findByText('Run row')
+    aside.focus()
+    // The person clicks away to nowhere, then into the editor.
+    act(() => (document.activeElement as HTMLElement | null)?.blur())
+    const editor = screen.getByRole('textbox', { name: 'Message' })
+    act(() => editor.focus())
+    // The last run ends: the section empties and the aside goes hidden.
+    act(() => panel.store.set({ agentRuns: [] }))
+    await act(async () => undefined)
+    expect(document.getElementById('crush-session-panel')).toHaveAttribute('hidden')
+    expect(editor, 'the editor keeps the keyboard').toHaveFocus()
+  })
+
+  // Ruling R17b: a stored-hidden panel is restored by the press, and the
+  // press is still answered with the one line.
+  it('restores a saved-hidden panel and answers it with the line', async () => {
+    const storage = memoryStorage({ [panelKey]: 'hidden' })
+    const panel = panelServices({ storage })
+    mount(panel, [empty])
+    act(() => observer.resize(900))
+    await act(async () => undefined)
+    const toggle = screen.getByRole('button', { name: 'Session panel' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(toggle)
+    expect(storage.getItem(panelKey), 'restoring the default is the one write').toBe('docked')
+    const aside = await screen.findByRole('complementary', { name: 'Session panel' })
+    expect(aside).toHaveAttribute('data-session-panel', 'overlay')
+    expect(await screen.findByText('Nothing is running in this session.')).toBeInTheDocument()
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  // Ruling R17b: content arriving under a wide, docked body hands the empty
+  // panel's overlay over to the dock.
+  it('hands an empty panel over to the dock once a section has something', async () => {
+    const panel = panelServices()
+    mount(panel, [runs])
+    act(() => observer.resize(900))
+    await act(async () => undefined)
+    await userEvent.click(screen.getByRole('button', { name: 'Session panel' }))
+    const aside = await screen.findByRole('complementary', { name: 'Session panel' })
+    expect(aside).toHaveAttribute('data-session-panel', 'overlay')
+    expect(await screen.findByText('Nothing is running in this session.')).toBeInTheDocument()
+    act(() => panel.store.set({ agentRuns: [oneRun] }))
+    await screen.findByText('Run row')
+    expect(screen.getByRole('complementary', { name: 'Session panel' })).toHaveAttribute(
+      'data-session-panel',
+      'docked',
+    )
+    expect(panel.visibility.get().overlay).toBeNull()
+    expect(panel.visibility.get().docked).toBe(true)
+  })
 })

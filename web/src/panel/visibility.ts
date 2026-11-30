@@ -72,15 +72,25 @@ export function createPanelVisibility(storage: Storage): PanelVisibility {
   return Object.assign(store, {
     toggle: (sessionId: string) => {
       const view = store.get()
-      // A panel with nothing to show, or a body with no room, is answered
-      // with the overlay; only a panel that has something to dock touches
-      // the saved preference (Ruling R17).
-      if (!view.fits || (view.docked && !view.content)) {
-        store.set({ overlay: view.overlay === sessionId ? null : sessionId })
+      // An open overlay is what the press answers: it closes, and the saved
+      // preference is left alone (Ruling R17b).
+      if (view.overlay === sessionId) {
+        store.set({ overlay: null })
         return
       }
-      writeDocked(storage, !view.docked)
-      store.set({ docked: !view.docked, overlay: null })
+      // No room, or nothing to dock: the press opens this session's own
+      // overlay. An empty panel never writes the preference (Ruling R17).
+      if (!view.fits || (view.docked && !view.content)) {
+        store.set({ overlay: sessionId })
+        return
+      }
+      // Docking a panel with something to show is a preference change, and
+      // so is restoring a hidden one: a restore on an empty session also
+      // opens the overlay line, so the press always answers something
+      // (Ruling R17b).
+      const restore = !view.docked
+      writeDocked(storage, restore)
+      store.set({ docked: restore, overlay: restore && !view.content ? sessionId : null })
     },
     closeOverlay: (sessionId: string) => {
       if (store.get().overlay === sessionId) {
@@ -93,6 +103,13 @@ export function createPanelVisibility(storage: Storage): PanelVisibility {
     // already had (Ruling R17).
     reportFit: (fits: boolean) =>
       store.set(fits && !store.get().fits ? { fits, overlay: null } : { fits }),
-    reportContent: (has: boolean) => store.set({ content: has }),
+    // Content that arrives under a wide, docked body hands an empty panel's
+    // overlay line over to the dock (Ruling R17b). A body without room keeps
+    // its overlay, and so does a hidden preference: neither can dock.
+    reportContent: (has: boolean) => {
+      const view = store.get()
+      const handsOver = has && view.fits && view.docked && view.overlay !== null
+      store.set(handsOver ? { content: has, overlay: null } : { content: has })
+    },
   })
 }

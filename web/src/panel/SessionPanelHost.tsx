@@ -175,29 +175,22 @@ function PanelAside({ panel, presentation, dismiss, sections }: PanelAsideProps)
   // A docked aside that goes hidden takes the focus with it, and no unmount
   // reports that: the toggle takes it, as it does for a panel that goes
   // (Rulings M6, M27). A hidden node cannot be asked whether it held the
-  // focus, and a browser drops the focus as it hides, so the aside records
-  // the focus while it has it. A focus that moves elsewhere clears the
-  // record; one that goes nowhere is the hide itself, and keeps it.
+  // focus, and a browser drops the focus as it hides, so the record is kept
+  // as the focus moves. It is a document-level focusin, not one on the
+  // aside: every focus anywhere says whether it is inside, so a keyboard
+  // that moved to the composer (or nowhere) can never be taken by a panel
+  // that empties later.
   const heldFocus = useRef(false)
   useEffect(() => {
     const node = aside.current
     if (node === null) {
       return
     }
-    const take = () => {
-      heldFocus.current = true
+    const record = (event: FocusEvent) => {
+      heldFocus.current = node.contains(event.target as Node)
     }
-    const drop = (event: FocusEvent) => {
-      if (event.relatedTarget !== null && !node.contains(event.relatedTarget as Node)) {
-        heldFocus.current = false
-      }
-    }
-    node.addEventListener('focusin', take)
-    node.addEventListener('focusout', drop)
-    return () => {
-      node.removeEventListener('focusin', take)
-      node.removeEventListener('focusout', drop)
-    }
+    document.addEventListener('focusin', record)
+    return () => document.removeEventListener('focusin', record)
   }, [])
   useLayoutEffect(() => {
     if (shows) {
