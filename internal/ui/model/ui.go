@@ -7608,23 +7608,35 @@ func (m *UI) webStarted(msg WebStartedMsg) tea.Cmd {
 	if msg.URL == "" {
 		return nil
 	}
-	notice := util.ReportInfoWithTTL("Opening browser: "+msg.URL, webStatusTTL)
+	var web common.WebLauncher
+	if m.com != nil {
+		web = m.com.Web
+	}
+	// Where the launcher cannot open a browser (WSL), only show and copy
+	// the link.
+	opens := web == nil || web.OpensBrowser()
+	lead, copied := "Opening browser: ", "Opening browser. Web link copied: "
+	if !opens {
+		lead, copied = "Web mode is running: ", "Web link copied: "
+	}
+	notice := util.ReportInfoWithTTL(lead+msg.URL, webStatusTTL)
 	cmds := []tea.Cmd{
 		copyWebLinkToClipboard(
 			msg.URL,
-			"Opening browser. Web link copied: "+msg.URL,
+			copied+msg.URL,
 			"Failed to copy the web link to the clipboard. Open "+msg.URL,
 			webStatusTTL,
 		),
 	}
-	if m.com != nil && m.com.Web != nil {
-		web := m.com.Web
+	if web != nil {
 		// --web starts the gateway before the program exists, so report
 		// the terminal's mode once the update loop sees the link. The
 		// command runs off the update loop like the other reports.
 		if cmd := m.reportWebInputMode(); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
+	}
+	if web != nil && opens {
 		cmds = append(cmds, func() tea.Msg {
 			if err := web.OpenBrowser(); err != nil {
 				return util.InfoMsg{

@@ -72,11 +72,10 @@ refuses it.
 
 ## WSL
 
-Under WSL the launch file is a Linux path, which a Windows browser cannot
-read. Crush maps it with `wslpath -w` and opens the result, so the tab loads
-through a `file://wsl.localhost/<distro>/...` address. On older Windows
-builds `wslpath -w` answers with a `\\wsl$\<distro>\...` path instead, and
-Crush opens either form. `wslpath` ships with WSL.
+Under WSL Crush opens nothing. Windows opens a link to a file inside WSL in
+File Explorer rather than in a browser, so the terminal shows "Web mode is
+running: <link>" for 30 seconds and copies the link to the clipboard. Paste
+it into a browser on the Windows side.
 
 Crush detects WSL through the `WSL_DISTRO_NAME` environment variable only. A
 shell reached through `ssh` or `su` inside WSL may not have it. Crush then
@@ -85,11 +84,6 @@ treats the machine as plain Linux and hands the opener a plain
 cannot read: either no tab opens, or the browser shows an error page. The link
 still appears in the terminal. Paste it into a browser on the Windows side, or
 start Crush from a normal WSL terminal where `WSL_DISTRO_NAME` is set.
-
-When Crush does detect WSL but `wslpath` is missing or fails, the open fails
-outright: Crush does not fall back to the link. The terminal then shows "Web
-mode is running. Open <link>" with the link, for 30 seconds, so copy it into a
-browser on the Windows side.
 
 ## The tab
 
@@ -321,8 +315,8 @@ the server and are not listed in the session panel.
 - **The tab says "This tab has no valid token".** The tab has no valid
   token. Run `/web` in the terminal and open the link it shows. A tab left
   over from an earlier run cannot sign back in; close it.
-- **No tab opens on WSL, or the browser shows a file error.** See WSL above:
-  paste the link from the terminal into a Windows browser.
+- **No tab opens on WSL.** That is expected; see WSL above. Paste the link
+  from the terminal into a Windows browser.
 - **"Another sign-in is using the callback port. Finish or cancel it
   first."** Both fixed ports 1455 and 1457 are in use; free them and start
   again.

@@ -7,9 +7,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
-	"os/exec"
 	"runtime"
-	"strings"
 	"sync"
 	"time"
 
@@ -27,10 +25,9 @@ const detachTimeout = 5 * time.Second
 type Controller struct {
 	ws   workspace.Workspace
 	open func(string) error
-	// isWSL and wslPath translate a Linux launch path into one the Windows
-	// browser can read. Tests replace both.
-	isWSL   func() bool
-	wslPath func(ctx context.Context, p string) (string, error)
+	// isWSL reports whether the process runs under WSL, where no browser is
+	// opened. Tests replace it.
+	isWSL func() bool
 
 	mu sync.Mutex
 	gw *Gateway
@@ -53,13 +50,6 @@ func NewController(ws workspace.Workspace) *Controller {
 		ws:    ws,
 		open:  browser.OpenURL,
 		isWSL: func() bool { return os.Getenv("WSL_DISTRO_NAME") != "" },
-		wslPath: func(ctx context.Context, p string) (string, error) {
-			out, err := exec.CommandContext(ctx, "wslpath", "-w", p).Output()
-			if err != nil {
-				return "", err
-			}
-			return strings.TrimSpace(string(out)), nil
-		},
 	}
 }
 
@@ -292,12 +282,23 @@ func (c *Controller) LaunchURL() string {
 	return c.gw.LaunchURL()
 }
 
+// OpensBrowser reports whether OpenBrowser can open a tab here. Under WSL
+// the launch file is only reachable through a Windows file link, which
+// Windows opens in File Explorer instead of a browser, so callers show the
+// link there rather than opening anything.
+func (c *Controller) OpensBrowser() bool {
+	return !c.isWSL()
+}
+
 // OpenBrowser opens a tab on the gateway's launch file. The opener gets a
 // file URL, never the launch URL: the token stays in the private file and
 // out of the opener's process arguments. It never starts the gateway, which
 // lets callers open the browser once the TUI is up instead of waiting for a
 // slow opener during startup.
 func (c *Controller) OpenBrowser() error {
+	if !c.OpensBrowser() {
+		return errors.New("open browser: not supported under WSL")
+	}
 	c.mu.Lock()
 	gw := c.gw
 	c.mu.Unlock()
@@ -308,9 +309,7 @@ func (c *Controller) OpenBrowser() error {
 	if err != nil {
 		return fmt.Errorf("open browser: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	target, err := c.launchTarget(ctx, path)
+	target, err := launchTarget(path)
 	if err != nil {
 		return fmt.Errorf("open browser: %w", err)
 	}
@@ -320,19 +319,9 @@ func (c *Controller) OpenBrowser() error {
 	return nil
 }
 
-// launchTarget turns the launch file path into a URL the browser can read.
-// Off WSL a plain file URL works. On Windows the path already is one, and on
-// WSL only the Windows view of the Linux path is reachable, so wslpath maps
-// it to a UNC or drive path first. A failure there fails the open rather
-// than falling back to the token URL.
-func (c *Controller) launchTarget(ctx context.Context, path string) (string, error) {
-	if c.isWSL() {
-		win, err := c.wslPath(ctx, path)
-		if err != nil {
-			return "", fmt.Errorf("wslpath: %w", err)
-		}
-		return windowsFileURL(win)
-	}
+// launchTarget turns the launch file path into a URL the browser can read:
+// a plain file URL, or a Windows one on Windows.
+func launchTarget(path string) (string, error) {
 	if runtime.GOOS == "windows" {
 		return windowsFileURL(path)
 	}

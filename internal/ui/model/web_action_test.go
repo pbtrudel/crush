@@ -37,14 +37,15 @@ type webModeReport struct {
 }
 
 type stubWeb struct {
-	url      string
-	startErr error
-	openErr  error
-	stopErr  error
-	stops    int
-	opens    int
-	reports  []webModeReport
-	refusals []string
+	url       string
+	noBrowser bool
+	startErr  error
+	openErr   error
+	stopErr   error
+	stops     int
+	opens     int
+	reports   []webModeReport
+	refusals  []string
 }
 
 func (s *stubWeb) Start(context.Context) (string, error) { return s.url, s.startErr }
@@ -58,6 +59,8 @@ func (s *stubWeb) OpenBrowser() error {
 	s.opens++
 	return s.openErr
 }
+
+func (s *stubWeb) OpensBrowser() bool { return !s.noBrowser }
 
 func (s *stubWeb) Running() bool { return true }
 
@@ -240,6 +243,32 @@ func TestWebStartedWarnsWhenBrowserFails(t *testing.T) {
 
 	require.Equal(t, 1, web.opens)
 	require.Contains(t, msgs, webWarn("Web mode is running. Open "+webTestURL))
+}
+
+// On WSL the only way to reach a Windows browser without the token in a
+// process argument is a file link, which Windows opens in File Explorer, so
+// the terminal shows and copies the link instead of opening anything.
+func TestWebStartedShowsLinkWhenNoBrowserOpens(t *testing.T) {
+	original := copyWebLinkToClipboard
+	t.Cleanup(func() { copyWebLinkToClipboard = original })
+	copyWebLinkToClipboard = func(_, successMessage, _ string, ttl time.Duration) tea.Cmd {
+		return util.ReportInfoWithTTL(successMessage, ttl)
+	}
+
+	web := &stubWeb{url: webTestURL, noBrowser: true}
+	m := newWebUI(web)
+
+	_, cmd := m.Update(WebStartedMsg{URL: webTestURL})
+	msgs := runWebCmds(cmd)
+
+	require.Zero(t, web.opens, "nothing is opened when the launcher cannot open a browser")
+	require.Contains(t, msgs, webInfo("Web mode is running: "+webTestURL))
+	require.Contains(t, msgs, webInfo("Web link copied: "+webTestURL))
+	for _, msg := range msgs {
+		if info, ok := msg.(util.InfoMsg); ok {
+			require.NotContains(t, info.Msg, "Opening browser")
+		}
+	}
 }
 
 func TestWebStartedCopyFailureKeepsLink(t *testing.T) {

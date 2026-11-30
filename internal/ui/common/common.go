@@ -153,6 +153,9 @@ type WebLauncher interface {
 	Stop(ctx context.Context) error
 	// OpenBrowser opens a browser tab for the running gateway.
 	OpenBrowser() error
+	// OpensBrowser reports whether OpenBrowser can open a tab here. When it
+	// cannot, callers show the link instead.
+	OpensBrowser() bool
 	// SetInputMode reports the terminal's plan or code mode to the
 	// gateway. seq orders reports: the gateway ignores an older one that
 	// a concurrent command delivers late.
