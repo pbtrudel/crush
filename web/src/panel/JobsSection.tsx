@@ -30,9 +30,6 @@ function JobsBody(props: PanelSectionProps) {
   const now = useNow(jobs.some((job) => !job.done))
   // One arm for the section (Ruling R19): a running job is what it can stop.
   const stop = useTwoPress(useMemo(() => new Set(jobs.filter((job) => !job.done).map((job) => job.id)), [jobs]))
-  if (view.list !== null && !view.list.available) {
-    return <p className={panelStyles.note}>Background jobs are listed only when Crush runs in one process.</p>
-  }
   // A stop says what it did and refreshes; where the keyboard goes is the
   // stop's own business, since only it knows whether it held the focus
   // (Ruling R21).
@@ -196,31 +193,63 @@ function JobOutputPanel({ id, job, panel }: { id: string; job: Job; panel: Panel
   const { api, sessionId } = panel
   useEffect(() => {
     let alive = true
+    let paused = document.hidden
     let controller: AbortController | null = null
+    let timer: number | undefined
     const read = () => {
-      controller?.abort()
+      timer = undefined
       const own = new AbortController()
       controller = own
       api
         .jobOutput(sessionId, job.id, own.signal)
         .then((answer) => {
-          if (alive && !own.signal.aborted) {
-            setOutput(answer)
-            setFailed(false)
+          if (!alive || own.signal.aborted) {
+            return
           }
+          setOutput(answer)
+          setFailed(false)
+          schedule()
         })
         .catch((cause: unknown) => {
-          if (alive && !isAbort(cause)) {
-            setFailed(true)
+          if (!alive || isAbort(cause)) {
+            return
           }
+          setFailed(true)
+          schedule()
         })
     }
-    read()
-    const timer = job.done ? undefined : window.setInterval(read, outputPollMs)
+    // The next read is asked for a second after the last one settles, so a
+    // read slower than the interval lands instead of being chased, and only
+    // one is ever in flight (Ruling R16). A finished job is read once: its
+    // output cannot change.
+    const schedule = () => {
+      if (alive && !paused && !job.done && timer === undefined) {
+        timer = window.setTimeout(read, outputPollMs)
+      }
+    }
+    // A hidden tab reads nothing; the read in flight is dropped rather than
+    // kept waiting, and coming back reads at once (Ruling R6d).
+    const pause = () => {
+      paused = true
+      window.clearTimeout(timer)
+      timer = undefined
+      controller?.abort()
+    }
+    const start = () => {
+      if (paused) {
+        paused = false
+        read()
+      }
+    }
+    if (!paused) {
+      read()
+    }
+    const onVisibility = () => (document.hidden ? pause() : start())
+    document.addEventListener('visibilitychange', onVisibility)
     return () => {
       alive = false
-      controller?.abort()
-      window.clearInterval(timer)
+      pause()
+      document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [api, job.done, job.id, sessionId])
   return (

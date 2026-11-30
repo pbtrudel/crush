@@ -42,6 +42,6 @@ describe('the job model', () => {
     expect(jobsEmpty(view(null))).toBe(true)
     expect(jobsEmpty(view({ available: true, jobs: [] }))).toBe(true)
     expect(jobsEmpty(view({ available: true, jobs: [job('a')] }))).toBe(false)
-    expect(jobsEmpty(view({ available: false, jobs: [] })), 'client/server mode says so (Ruling R2)').toBe(false)
+    expect(jobsEmpty(view({ available: false, jobs: [] })), 'a list this Crush cannot read is nothing to show (Ruling R12)').toBe(true)
   })
 })

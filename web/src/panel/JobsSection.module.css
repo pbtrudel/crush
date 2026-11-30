@@ -15,6 +15,7 @@
   --jobs-hover-bg: var(--dsw-alias-markdown-tag);
   --jobs-armed-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-900));
   --jobs-armed-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, var(--dsw-alias-bg-base));
+  --jobs-error-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-900));
   min-width: 0;
 }
 
@@ -22,6 +23,7 @@
   --jobs-surface: var(--dsw-alias-bg-layer-1);
   --jobs-armed-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100));
   --jobs-armed-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, var(--dsw-alias-bg-layer-1));
+  --jobs-error-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100));
 }
 
 .list {
@@ -137,13 +139,29 @@
   outline-offset: -2px;
 }
 
+/* The armed press widens into a labelled danger pill, so the confirm step
+ * is legible without hover; the row keeps its 28px because the pill is the
+ * 20px the row's padding leaves (DSH). */
 .stop[data-state='armed'] {
+  gap: 4px;
   height: 20px;
   margin: 0;
   padding: 0 6px;
   border-radius: var(--dsw-radius-sm);
   background: var(--jobs-armed-bg);
   color: var(--jobs-armed-fg);
+}
+
+.stopLabel {
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+/* A refusal keeps the danger ink for its hint, with no fill to read as an
+ * arm (DSH's stopFailed). */
+.stopFailed {
+  color: var(--jobs-error-fg);
 }
 
 .stop[aria-disabled='true'] {

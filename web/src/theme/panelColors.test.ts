@@ -59,7 +59,25 @@ pinned('the background jobs', jobsCss, [
   ['jobs-fg', 'jobs-hover-bg'],
   ['jobs-muted-fg', 'jobs-hover-bg'],
   ['jobs-armed-fg', 'jobs-armed-bg'],
+  ['jobs-error-fg', 'jobs-surface'],
+  ['jobs-error-fg', 'jobs-hover-bg'],
 ])
+
+// The stop's two states read differently without hover, as DSH's do: the
+// armed pill carries a label at its own type size, and a refusal keeps the
+// danger ink.
+describe("the job stop's two states", () => {
+  const source = jobsCss.replace(/\/\*[\s\S]*?\*\//g, '')
+  const body = (selector: string) => new RegExp(`${selector}\\s*\\{([^}]*)\\}`).exec(source)?.[1].replace(/\s+/g, ' ').trim() ?? ''
+
+  it('labels the armed pill', () => {
+    expect(body('\\.stopLabel')).toContain('font-size: 11px')
+  })
+
+  it('keeps the danger ink on a refusal', () => {
+    expect(body('\\.stopFailed')).toContain('color: var(--jobs-error-fg)')
+  })
+})
 
 // The box's edge is its elevation, as in DSH: no border, and the shadow's
 // hairline is border-l4, so the panel never draws two hairlines.

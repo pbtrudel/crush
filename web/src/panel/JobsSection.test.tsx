@@ -43,11 +43,10 @@ describe('the Background jobs section', () => {
     expect(screen.queryByRole('region', { name: 'Background jobs' })).toBeNull()
   })
 
-  it('says when this Crush cannot list its jobs', async () => {
+  // Ruling R12: a list this Crush cannot read is nothing to show.
+  it('renders nothing when this Crush cannot list its jobs', async () => {
     await mount([], false)
-    expect(screen.getByRole('region', { name: 'Background jobs' })).toHaveTextContent(
-      'Background jobs are listed only when Crush runs in one process.',
-    )
+    expect(screen.queryByRole('region', { name: 'Background jobs' })).toBeNull()
   })
 
   it('lists the jobs in order with their state and time, and counts them', async () => {
@@ -88,6 +87,65 @@ describe('the Background jobs section', () => {
     vi.mocked(api.jobOutput).mockResolvedValue({ output: 'line one\nline two\n', truncated: false, done: false })
     await act(async () => vi.advanceTimersByTime(1000))
     expect(screen.getByRole('group', { name: 'Command output' })).toHaveTextContent('line two')
+  })
+
+  it('pauses the output read while the tab is hidden, and reads at once on return', async () => {
+    let hidden = false
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+    try {
+      const { api, user } = await mount([job('a')])
+      vi.mocked(api.jobOutput).mockResolvedValue({ output: 'one\n', truncated: false, done: false })
+      await user.click(screen.getByRole('button', { name: 'cmd a, Running' }))
+      await screen.findByRole('group', { name: 'Command output' })
+      expect(api.jobOutput).toHaveBeenCalledTimes(1)
+      hidden = true
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      await act(async () => vi.advanceTimersByTime(3000))
+      expect(api.jobOutput, 'a hidden tab reads nothing').toHaveBeenCalledTimes(1)
+      hidden = false
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      await act(async () => undefined)
+      expect(api.jobOutput, 'the return reads at once').toHaveBeenCalledTimes(2)
+    } finally {
+      Reflect.deleteProperty(document, 'hidden')
+    }
+  })
+
+  // Ruling R16's shape: the next read is asked for a second after the last
+  // one settles, so a slow read lands instead of being chased.
+  it('waits for a slow read before it asks again', async () => {
+    const { api, user } = await mount([job('a')])
+    let finish: (answer: { output: string; truncated: boolean; done: boolean }) => void = () => undefined
+    vi.mocked(api.jobOutput).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    await user.click(screen.getByRole('button', { name: 'cmd a, Running' }))
+    await act(async () => vi.advanceTimersByTime(3000))
+    expect(api.jobOutput, 'one read at a time').toHaveBeenCalledTimes(1)
+    act(() => finish({ output: 'late\n', truncated: false, done: false }))
+    await act(async () => undefined)
+    expect(screen.getByRole('group', { name: 'Command output' })).toHaveTextContent('late')
+    await act(async () => vi.advanceTimersByTime(1000))
+    expect(api.jobOutput, 'the next read follows the slow one').toHaveBeenCalledTimes(2)
+  })
+
+  it('shows a failed stop for a moment', async () => {
+    const { api, panel, user } = await mount([job('a')])
+    vi.mocked(api.killJob).mockRejectedValueOnce(new HttpError(409, 'job_failed', 'the job could not be stopped'))
+    await user.click(screen.getByRole('button', { name: 'Stop cmd a' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm stopping cmd a' }))
+    await act(async () => undefined)
+    expect(panel.toasts.get().map((toast) => toast.text)).toEqual(['the job could not be stopped'])
+    expect(screen.getByRole('button', { name: 'Stopping cmd a failed' })).toHaveTextContent('Failed')
+    await act(async () => vi.advanceTimersByTime(4100))
+    expect(screen.getByRole('button', { name: 'Stop cmd a' })).toBeInTheDocument()
   })
 
   it('stops a job on the second press and hands the focus to the heading', async () => {

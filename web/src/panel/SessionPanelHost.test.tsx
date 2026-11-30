@@ -1,14 +1,15 @@
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { memoryStorage } from '../app/storage'
 import { stubResizeObserver } from '../test/layout'
 import { SessionPanelContext, type SessionPanelServices } from './control'
+import { jobsSection } from './JobsSection'
 import type { PanelSectionDef } from './sections'
 import SessionPanelHost from './SessionPanelHost'
 import SessionPanelToggle from './SessionPanelToggle'
-import { panelServices } from './testing'
+import { fakePanelApi, panelServices } from './testing'
 import { panelKey } from './visibility'
 
 let observer: ReturnType<typeof stubResizeObserver>
@@ -69,6 +70,20 @@ describe('SessionPanelHost', () => {
     expect(document.getElementById('crush-session-panel')).toHaveAttribute('hidden')
     expect(screen.queryByText('None body')).toBeNull()
     expect(screen.getByRole('button', { name: 'Session panel' })).toBeInTheDocument()
+  })
+
+  // Ruling R12: a list this Crush cannot read is nothing to show, so the
+  // docked panel stays hidden and the transcript keeps its full width (the
+  // gutter rule keys on a drawn panel).
+  it('keeps the docked panel hidden when the jobs are not listed here', async () => {
+    const api = fakePanelApi()
+    vi.mocked(api.listJobs).mockResolvedValue({ available: false, jobs: [] })
+    mount(panelServices({ api }), [jobsSection])
+    act(() => observer.resize(900))
+    await act(async () => undefined)
+    expect(screen.queryByRole('complementary', { name: 'Session panel' })).toBeNull()
+    expect(document.getElementById('crush-session-panel')).toHaveAttribute('hidden')
+    expect(screen.queryByRole('region', { name: 'Background jobs' })).toBeNull()
   })
 
   it('stays hidden when the saved preference says so', async () => {

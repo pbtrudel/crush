@@ -54,9 +54,10 @@ export function jobProgress(jobs: readonly Job[]): string {
   return [...(running > 0 ? [`${running} running`] : []), ...(done > 0 ? [`${done} done`] : [])].join(' · ')
 }
 
-// jobsEmpty reports a section with nothing to show: no answer yet, or a
-// list with no job. A list that is not available is not empty: the
-// section says the jobs run elsewhere (Ruling R2).
+// jobsEmpty reports a section with nothing to show: no answer yet, a list
+// with no job, or a list this Crush cannot read at all -- jobs that run in a
+// server process are not this panel's to show, so the section stays away
+// (Ruling R12).
 export function jobsEmpty(jobs: JobsView): boolean {
-  return jobs.list === null || (jobs.list.available && jobs.list.jobs.length === 0)
+  return jobs.list === null || !jobs.list.available || jobs.list.jobs.length === 0
 }
