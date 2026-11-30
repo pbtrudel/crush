@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { writeFileSync } from 'node:fs'
 
+import { openPanelSession, sessionPanel } from './support/panels'
 import { expect, hideSessionPanel, test } from './support/webfake'
 
 test.beforeEach(({ page }) => hideSessionPanel(page))
@@ -518,5 +519,87 @@ for (const theme of ['light', 'dark'] as const) {
     await expect.poll(() => image.evaluate((element) => element.style.getPropertyValue('--image-zoom-width'))).not.toBe('')
     expect(await seriousViolations(page)).toEqual([])
     expect(violations, `the ${theme} zoomed image broke the content security policy`).toEqual([])
+  })
+}
+
+// The M6 surfaces are scanned in both themes with no rule exclusions. This
+// file saves the panel hidden before every load (Task 6), so the panel scans
+// press the toggle once to dock it at a wide width, or to lay it over a
+// narrow one.
+for (const theme of ['light', 'dark'] as const) {
+  test(`the session panel has no serious violations (${theme})`, async ({ page, panelApp }) => {
+    const violations = await watchCsp(page)
+    await openPanelSession(page, panelApp)
+    if (theme === 'dark') {
+      await darkTheme(page)
+    }
+    await page.getByRole('button', { name: /^Session panel/ }).click()
+    const panel = sessionPanel(page)
+    await expect(panel).toHaveAttribute('data-session-panel', 'docked')
+    await expect(panel.getByRole('region', { name: 'Background jobs' })).toContainText('dev server')
+    expect(await seriousViolations(page)).toEqual([])
+
+    // The open states a scan has to cover: a task's details, a job's
+    // output and a teammate's message form.
+    await panel.getByRole('button', { name: 'Port the tokenizer, In progress' }).click()
+    await panel.getByRole('button', { name: 'go test ./internal/parser/..., Exited 1' }).click()
+    await expect(panel.getByRole('group', { name: 'Command output' })).toBeVisible()
+    await panel.getByRole('button', { name: 'Message alice' }).click()
+    await expect(panel.getByRole('textbox', { name: 'Message to alice' })).toBeFocused()
+    await panel.getByRole('button', { name: 'Stop dev server' }).click()
+    await expect(panel.getByRole('button', { name: 'Confirm stopping dev server' })).toBeFocused()
+    expect(await seriousViolations(page)).toEqual([])
+    expect(violations, `the ${theme} session panel broke the content security policy`).toEqual([])
+  })
+
+  test(`the session panel overlay has no serious violations (${theme})`, async ({ page, panelApp }) => {
+    const violations = await watchCsp(page)
+    await openPanelSession(page, panelApp, 1000)
+    if (theme === 'dark') {
+      await darkTheme(page)
+    }
+    await page.getByRole('button', { name: /^Session panel/ }).click()
+    const panel = sessionPanel(page)
+    await expect(panel).toHaveAttribute('data-session-panel', 'overlay')
+    await expect(panel).toContainText('Map the tokenizer')
+    expect(await seriousViolations(page)).toEqual([])
+    expect(violations, `the ${theme} session panel overlay broke the content security policy`).toEqual([])
+  })
+
+  test(`every Settings section and the shortcuts reference have no serious violations (${theme})`, async ({
+    page,
+    panelApp,
+  }) => {
+    const violations = await watchCsp(page)
+    await openPanelSession(page, panelApp)
+    if (theme === 'dark') {
+      await darkTheme(page)
+    }
+    await page.getByRole('button', { name: 'Settings' }).click()
+    const settings = page.getByRole('dialog', { name: 'Settings' })
+    for (const section of ['General', 'Models and providers', 'Systems', 'Config', 'Keyboard shortcuts']) {
+      await settings.getByRole('button', { name: section, exact: true }).click()
+      await expect(settings.getByRole('region', { name: section })).toBeVisible()
+      // A section that reads the gateway draws its rows before the scan.
+      await expect(settings.getByText(/^Reading /)).toHaveCount(0)
+      expect(await seriousViolations(page), section).toEqual([])
+    }
+    await settings.getByRole('button', { name: 'Search the shortcuts' }).click()
+    const reference = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
+    await expect(reference.getByRole('region', { name: 'Anywhere' })).toBeVisible()
+    expect(await seriousViolations(page)).toEqual([])
+    expect(violations, `the ${theme} settings broke the content security policy`).toEqual([])
+  })
+
+  test(`the narrow top bar has no serious violations (${theme})`, async ({ page, panelApp }) => {
+    await page.setViewportSize({ width: 700, height: 900 })
+    await page.goto(panelApp.launchUrl)
+    if (theme === 'dark') {
+      await page.getByRole('button', { name: 'Open sidebar' }).click()
+      await darkTheme(page)
+    }
+    const bar = page.locator('[data-topbar]')
+    await expect(bar.getByRole('button', { name: 'Open sidebar' })).toBeVisible()
+    expect(await seriousViolations(page)).toEqual([])
   })
 }

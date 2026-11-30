@@ -34,6 +34,12 @@ export interface RightWebfake extends Webfake {
   editFile: string
 }
 
+// PanelWebfake is an m6 fake; failChildFile is the file whose touch fails
+// the failed subagent's prompt, the frame its row reads.
+export interface PanelWebfake extends Webfake {
+  failChildFile: string
+}
+
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 const binary = join(tmpdir(), `webfake-e2e-${process.pid}`)
 const startTimeoutMs = 120_000
@@ -57,7 +63,7 @@ interface RunningWebfake {
 interface StartOptions {
   // scenario picks the seed; m1 is the default the shell specs use, m4 the
   // interactions scenario and m5 the right sidebar's.
-  scenario?: 'm1' | 'm2' | 'm3' | 'm4' | 'm5'
+  scenario?: 'm1' | 'm2' | 'm3' | 'm4' | 'm5' | 'm6'
   // pendingOnFile asks the fake to hold the M1 permission until the spec
   // writes the file, so the change never races a slow page load.
   pendingOnFile?: boolean
@@ -71,6 +77,9 @@ interface StartOptions {
   laterOnFile?: boolean
   // editOnFile holds the m5 second edit until the spec writes the file.
   editOnFile?: boolean
+  // failChildOnFile makes the m6 fake fail the failed subagent's prompt each
+  // time the spec touches the file it watches.
+  failChildOnFile?: boolean
 }
 
 // buildWebfake compiles the fake gateway once per test process. It has to be a
@@ -117,7 +126,8 @@ async function startWebfake(options: StartOptions = {}): Promise<RunningWebfake>
     options.pendingOnFile === true ||
     options.streamOnFile === true ||
     options.laterOnFile === true ||
-    options.editOnFile === true
+    options.editOnFile === true ||
+    options.failChildOnFile === true
   const projectDir = mkdtempSync(join(tmpdir(), 'crush-e2e-project-'))
   const pendingDir = waits ? mkdtempSync(join(tmpdir(), 'webfake-pending-')) : null
   const pendingFile = pendingDir === null ? null : join(pendingDir, 'open')
@@ -142,6 +152,8 @@ async function startWebfake(options: StartOptions = {}): Promise<RunningWebfake>
       env.WEBFAKE_M4_PERMISSION_ON_FILE = pendingFile
     } else if (options.streamOnFile) {
       env.WEBFAKE_M2_STREAM_ON_FILE = pendingFile
+    } else if (options.failChildOnFile) {
+      env.WEBFAKE_M6_FAIL_CHILD_ON_FILE = pendingFile
     } else {
       env.WEBFAKE_M1_PENDING_ON_FILE = pendingFile
     }
@@ -222,6 +234,7 @@ export const test = base.extend<
     composerApp: Webfake
     launchInteractions: (options?: LaunchOptions) => Promise<InteractionsWebfake>
     rightApp: RightWebfake
+    panelApp: PanelWebfake
   },
   { app: Webfake; chatApp: Webfake }
 >({
@@ -292,6 +305,20 @@ export const test = base.extend<
       throw new Error('webfake did not get an edit file')
     }
     await use({ ...running.app, editFile })
+    await running.stop()
+  },
+  // panelApp is a fresh m6 gateway per test: a stopped job, a sent message
+  // or a changed setting changes what the next test would see. Its failed
+  // subagent waits for failChildFile, because the error it shows is a frame
+  // that only a tab already open can see (Task 19).
+  panelApp: async ({}, use) => {
+    const running = await startWebfake({ scenario: 'm6', failChildOnFile: true })
+    const failChildFile = running.pendingFile
+    if (failChildFile === null) {
+      await running.stop()
+      throw new Error('webfake did not get a fail-child file')
+    }
+    await use({ ...running.app, failChildFile })
     await running.stop()
   },
   // freshApp is a gateway started for one test, for a spec that has to see a
