@@ -208,6 +208,45 @@ async function interruptMember(panel: SessionPanelServices, name: string): Promi
   }
 }
 
+interface StopButtonProps {
+  member: TeamMember
+  panel: SessionPanelServices
+  // interrupt is the section's one arm (Ruling R19).
+  interrupt: TwoPress
+  // onGone puts the keyboard back in the row when the stop goes with it.
+  onGone(): void
+}
+
+// StopButton is one teammate's stop. The armed press keeps the focus on the
+// button it renamed, and a button that goes with the run hands the keyboard
+// on only when it held it as it went (Rulings R6b, R21).
+function StopButton({ member, panel, interrupt, onGone }: StopButtonProps) {
+  const node = useRef<HTMLButtonElement>(null)
+  const state = interrupt.stateOf(member.name)
+  useFocusLeave(node, (held) => {
+    if (held) {
+      queueMicrotask(onGone)
+    }
+  })
+  useEffect(() => {
+    if (state === 'armed') {
+      node.current?.focus()
+    }
+  }, [state])
+  return (
+    <button
+      ref={node}
+      type="button"
+      className={styles.action}
+      aria-label={stopName(member.name, state)}
+      aria-disabled={state === 'pending' ? true : undefined}
+      onClick={() => interrupt.press(member.name, () => interruptMember(panel, member.name))}
+    >
+      {stopLabel(state)}
+    </button>
+  )
+}
+
 interface MemberRowProps extends PanelSectionProps {
   member: TeamMember
   // interrupt is the section's one arm (Ruling R19).
@@ -222,35 +261,19 @@ function MemberRow({ member, panel, headingId, interrupt }: MemberRowProps) {
   // the focus back after the form that held it goes.
   const [focusMessage, setFocusMessage] = useState(0)
   const messageButton = useRef<HTMLButtonElement>(null)
-  const interruptButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (focusMessage > 0) {
       land(messageButton.current)
     }
   }, [focusMessage])
-  const state = interrupt.stateOf(member.name)
   const running = member.status === 'running'
-  // The armed button changes its name, so the focus stays on it; and a stop
-  // button that goes with the run hands the keyboard to the message button
-  // beside it rather than to the page.
-  const armedHere = useRef(false)
-  useEffect(() => {
-    if (state === 'armed') {
-      armedHere.current = true
-      interruptButton.current?.focus()
-      return
-    }
-    if (state !== 'idle') {
-      return
-    }
-    if (armedHere.current && !running) {
-      land(messageButton.current)
-    }
-    armedHere.current = false
-  }, [running, state])
-  const close = () => {
+  // close takes the form's word for it: only a form that still held the
+  // keyboard hands it back here (Ruling R21).
+  const close = (handBack: boolean) => {
     setComposing(false)
-    setFocusMessage((count) => count + 1)
+    if (handBack) {
+      setFocusMessage((count) => count + 1)
+    }
   }
   const detail = member.role_name !== '' ? member.role_name : member.description
   return (
@@ -275,18 +298,12 @@ function MemberRow({ member, panel, headingId, interrupt }: MemberRowProps) {
           </button>
         )}
         {running ? (
-          <button
-            ref={interruptButton}
-            type="button"
-            className={styles.action}
-            aria-label={stopName(member.name, state)}
-            aria-disabled={state === 'pending' ? true : undefined}
-            onClick={() =>
-              interrupt.press(member.name, () => interruptMember(panel, member.name))
-            }
-          >
-            {stopLabel(state)}
-          </button>
+          <StopButton
+            member={member}
+            panel={panel}
+            interrupt={interrupt}
+            onGone={() => land(messageButton.current)}
+          />
         ) : null}
       </div>
       {composing ? <MessageForm member={member} panel={panel} onDone={close} /> : null}
@@ -297,13 +314,16 @@ function MemberRow({ member, panel, headingId, interrupt }: MemberRowProps) {
 interface MessageFormProps {
   member: TeamMember
   panel: PanelSectionProps['panel']
-  onDone(): void
+  // onDone closes the form, and hands the keyboard back only when handBack
+  // says the form still had it (Ruling R21).
+  onDone(handBack: boolean): void
 }
 
 function MessageForm({ member, panel, onDone }: MessageFormProps) {
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const hintId = useId()
+  const form = useRef<HTMLFormElement>(null)
   // open turns false when the form goes. The send is not aborted -- it is
   // under way, and the toast that follows outlives the panel (Ruling R20) --
   // but a form that is gone sets no state and moves no keyboard.
@@ -314,6 +334,13 @@ function MessageForm({ member, panel, onDone }: MessageFormProps) {
     },
     [],
   )
+  // holdsFocus is the form's claim on the keyboard as it closes: the
+  // control that started this still has it, or nothing does. Anything else
+  // is where the person went, and stays (Ruling R21).
+  const holdsFocus = () => {
+    const active = document.activeElement
+    return form.current?.contains(active) === true || active === null || active === document.body
+  }
   const over = messageBytes(text) > maxTeamMessageBytes
   const blocked = sending || over || text.trim() === ''
   const submit = (event: FormEvent) => {
@@ -327,7 +354,7 @@ function MessageForm({ member, panel, onDone }: MessageFormProps) {
       .then(() => {
         panel.toasts.push('info', `Sent to ${member.name}.`)
         if (open.current) {
-          onDone()
+          onDone(holdsFocus())
         }
       })
       .catch((cause: unknown) => {
@@ -348,16 +375,16 @@ function MessageForm({ member, panel, onDone }: MessageFormProps) {
     }
     event.preventDefault()
     if (!sending) {
-      onDone()
+      onDone(holdsFocus())
     }
   }
   const cancel = () => {
     if (!sending) {
-      onDone()
+      onDone(holdsFocus())
     }
   }
   return (
-    <form className={styles.form} onSubmit={submit} onKeyDown={onKeyDown}>
+    <form ref={form} className={styles.form} onSubmit={submit} onKeyDown={onKeyDown}>
       <textarea
         className={styles.field}
         aria-label={`Message to ${member.name}`}

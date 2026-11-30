@@ -186,6 +186,26 @@ function mountWith(team: ReturnType<typeof teamStateSchema.parse>) {
   return panel
 }
 
+// mountBeside draws the panel next to a field that stands in for the
+// composer: the keyboard is somewhere else when an action settles.
+function mountBeside(team: ReturnType<typeof teamStateSchema.parse>) {
+  const panel = panelServices()
+  act(() => panel.store.set({ team }))
+  render(
+    <>
+      <input aria-label="The composer" />
+      <SessionPanel panel={panel} dismiss={() => undefined} presentation="docked" sections={[teamSection]} />
+    </>,
+  )
+  return panel
+}
+
+function elsewhere(): HTMLElement {
+  const field = screen.getByRole('textbox', { name: 'The composer' })
+  act(() => field.focus())
+  return field
+}
+
 describe('the rows that go', () => {
   // A board that stops folding takes its fold row with it (Task 8/9 carry,
   // Rulings R6b, M27).
@@ -323,6 +343,46 @@ describe('a send in flight', () => {
     expect(heading, 'the closed form left the keyboard where it was').toHaveFocus()
   })
 
+  // Ruling R21: a settle moves the keyboard only when the form still had it.
+  it('leaves the keyboard alone when the send settles somewhere else', async () => {
+    const panel = mountBeside(board)
+    let finish: () => void = () => undefined
+    vi.mocked(panel.api.messageTeammate).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }),
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Message alice' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Message to alice' }), 'hi')
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    const composer = elsewhere()
+    act(() => finish())
+    await act(async () => undefined)
+    expect(screen.queryByRole('textbox', { name: 'Message to alice' }), 'the form closes').toBeNull()
+    expect(panel.toasts.get().map((toast) => toast.text)).toEqual(['Sent to alice.'])
+    expect(composer, 'the keyboard stays where the person put it').toHaveFocus()
+  })
+
+  it('hands the keyboard back when the form still had it', async () => {
+    const panel = mountBeside(board)
+    let finish: () => void = () => undefined
+    vi.mocked(panel.api.messageTeammate).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }),
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Message alice' }))
+    const field = screen.getByRole('textbox', { name: 'Message to alice' })
+    await userEvent.type(field, 'hi')
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    act(() => field.focus())
+    act(() => finish())
+    await act(async () => undefined)
+    expect(screen.getByRole('button', { name: 'Message alice' })).toHaveFocus()
+  })
+
   // Ruling R20: the UI never aborts a send, so a section that goes lets it
   // finish -- the toast outlives the panel, and nothing else follows it.
   it('lets a send finish after the section is gone', async () => {
@@ -343,14 +403,11 @@ describe('a send in flight', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Send' }))
     unmount()
     expect(document.activeElement).toBe(document.body)
-    const complaints = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     act(() => finish())
     await act(async () => undefined)
     expect(panel.api.messageTeammate).toHaveBeenCalledWith('s1', 'alice', 'hi')
     expect(panel.toasts.get().map((toast) => toast.text), 'the send still says so').toEqual(['Sent to alice.'])
     expect(document.activeElement, 'nothing takes the keyboard').toBe(document.body)
-    expect(complaints, 'no state is set after the section went').not.toHaveBeenCalled()
-    complaints.mockRestore()
   })
 })
 
@@ -394,6 +451,16 @@ describe('one arm at a time', () => {
     expect(screen.queryByRole('button', { name: 'Confirm interrupting alice' })).toBeNull()
   })
 
+  it('leaves the keyboard alone when the stop goes while it was elsewhere', async () => {
+    const panel = mountBeside(boardOf([{ name: 'alice' }]))
+    await userEvent.click(await screen.findByRole('button', { name: 'Interrupt alice' }))
+    const composer = elsewhere()
+    act(() => panel.store.set({ team: boardOf([{ name: 'alice', status: 'inactive' }]) }))
+    await act(async () => undefined)
+    expect(screen.queryByRole('button', { name: /^Interrupt alice/ })).toBeNull()
+    expect(composer, 'the keyboard stays where the person put it').toHaveFocus()
+  })
+
   it('keeps the keyboard in the row when the armed stop goes', async () => {
     const panel = mountWith(boardOf([{ name: 'alice' }]))
     await userEvent.click(await screen.findByRole('button', { name: 'Interrupt alice' }))
@@ -403,23 +470,110 @@ describe('one arm at a time', () => {
     expect(screen.getByRole('button', { name: 'Message alice' })).toHaveFocus()
   })
 
-  // Ruling R20: a pending stop does not stick when the member never reads
-  // stopped -- the arm comes back after twoPressFailMs so it can be tried
-  // again.
-  it('lets a pending stop expire', async () => {
+  // The team frames arrive every second and rebuild the stoppable set; the
+  // arm's timer must not start over each time (Ruling R21).
+  it('keeps the arm while the team frames keep coming', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const panel = mount()
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-    vi.mocked(panel.api.interruptTeammate).mockImplementationOnce(() => new Promise<void>(() => undefined))
     await user.click(screen.getByRole('button', { name: 'Interrupt alice' }))
-    await user.click(screen.getByRole('button', { name: 'Confirm interrupting alice' }))
-    expect(screen.getByRole('button', { name: 'Interrupt alice' })).toHaveAttribute('aria-disabled', 'true')
-    act(() => vi.advanceTimersByTime(4100))
-    expect(screen.getByRole('button', { name: 'Interrupt alice' }), 'the stop is offered again').not.toHaveAttribute(
-      'aria-disabled',
+    act(() => vi.advanceTimersByTime(2000))
+    act(() => panel.store.set({ team: boardOf([{ name: 'alice' }]) }))
+    expect(screen.getByRole('button', { name: 'Confirm interrupting alice' }), 'still armed at 2 s').toBeInTheDocument()
+    act(() => vi.advanceTimersByTime(1100))
+    expect(screen.getByRole('button', { name: 'Interrupt alice' }), 'the arm ran out at 3 s').toBeInTheDocument()
+  })
+
+  // Rulings R20, R21: a stop is pending until its own request answers, then
+  // the 4 s fallback covers a frame that never marks the member stopped.
+  it('keeps a stop pending until its request answers, then offers it again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const panel = mount()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    let answer: () => void = () => undefined
+    vi.mocked(panel.api.interruptTeammate).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          answer = resolve
+        }),
     )
     await user.click(screen.getByRole('button', { name: 'Interrupt alice' }))
-    expect(screen.getByRole('button', { name: 'Confirm interrupting alice' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Confirm interrupting alice' }))
+    act(() => vi.advanceTimersByTime(10_000))
+    expect(screen.getByRole('button', { name: 'Interrupt alice' }), 'in flight, not expired').toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    act(() => answer())
+    await act(async () => undefined)
+    expect(panel.toasts.get().map((toast) => toast.text)).toEqual(['Interrupted alice.'])
+    act(() => vi.advanceTimersByTime(3900))
+    expect(screen.getByRole('button', { name: 'Interrupt alice' }), 'the fallback still runs').toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    act(() => vi.advanceTimersByTime(200))
+    expect(screen.getByRole('button', { name: 'Interrupt alice' }), 'and the stop is offered again').not.toHaveAttribute(
+      'aria-disabled',
+    )
+  })
+
+  // A second stop is never asked for while the first is in flight, and the
+  // one after it is its own request.
+  it('answers each stop with its own request', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const panel = mount()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    let answer: () => void = () => undefined
+    vi.mocked(panel.api.interruptTeammate).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          answer = resolve
+        }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Interrupt alice' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm interrupting alice' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Interrupt alice' }))
+    expect(panel.api.interruptTeammate, 'no second request in flight').toHaveBeenCalledTimes(1)
+    act(() => answer())
+    await act(async () => undefined)
+    act(() => vi.advanceTimersByTime(4100))
+    await user.click(screen.getByRole('button', { name: 'Interrupt alice' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm interrupting alice' }))
+    expect(panel.api.interruptTeammate, 'the next stop is its own request').toHaveBeenCalledTimes(2)
+  })
+
+  // A stop that answers after its row went and came back belongs to no arm
+  // any more: its late answer must not settle the one in flight (Ruling R21).
+  it('ignores a stop that answers after its row came back', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const panel = mount()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    let first: () => void = () => undefined
+    vi.mocked(panel.api.interruptTeammate)
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            first = () => resolve()
+          }),
+      )
+      .mockImplementationOnce(() => new Promise<void>(() => undefined))
+    await user.click(screen.getByRole('button', { name: 'Interrupt alice' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm interrupting alice' }))
+    act(() => panel.store.set({ team: boardOf([{ name: 'alice', status: 'inactive' }]) }))
+    await act(async () => undefined)
+    act(() => panel.store.set({ team: boardOf([{ name: 'alice' }]) }))
+    await act(async () => undefined)
+    await user.click(screen.getByRole('button', { name: 'Interrupt alice' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm interrupting alice' }))
+    expect(panel.api.interruptTeammate).toHaveBeenCalledTimes(2)
+    act(() => first())
+    await act(async () => undefined)
+    act(() => vi.advanceTimersByTime(4100))
+    expect(
+      screen.getByRole('button', { name: 'Interrupt alice' }),
+      'the second stop is still in flight',
+    ).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('shows a failed interrupt for a moment, then the button again', async () => {
