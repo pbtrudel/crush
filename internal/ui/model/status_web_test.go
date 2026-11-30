@@ -31,6 +31,8 @@ func (f *fakeWeb) OpenBrowser() error {
 	return nil
 }
 
+func (f *fakeWeb) OpensBrowser() bool { return true }
+
 func (f *fakeWeb) Running() bool { return f.running }
 
 func (f *fakeWeb) SetInputMode(bool, uint64) {}

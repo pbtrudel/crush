@@ -300,35 +300,28 @@ func TestOpenBrowserPassesNoToken(t *testing.T) {
 	require.NotContains(t, got, strings.TrimPrefix(c.LaunchURL(), c.gw.URL()+"/#t="))
 }
 
-func TestOpenBrowserOnWSLUsesTheUNCPath(t *testing.T) {
-	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	var got string
-	c := NewController(webtest.NewFake())
-	c.open = func(u string) error { got = u; return nil }
-	c.isWSL = func() bool { return true }
-	c.wslPath = func(_ context.Context, p string) (string, error) {
-		return `\\wsl.localhost\Ubuntu` + strings.ReplaceAll(p, "/", `\`), nil
-	}
-	_, err := c.Start(t.Context())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = c.Shutdown(context.Background()) })
-	require.NoError(t, c.OpenBrowser())
-	require.True(t, strings.HasPrefix(got, "file://wsl.localhost/Ubuntu/"), got)
-	require.True(t, strings.HasSuffix(got, "/launch.html"), got)
-}
-
-func TestOpenBrowserOnWSLWithoutWslpathNeverOpensTheToken(t *testing.T) {
+// On WSL the launch file is only reachable through a Windows file link,
+// which Windows opens in File Explorer rather than a browser, so web mode
+// opens nothing there and the terminal shows the link instead.
+func TestOpenBrowserOnWSLOpensNothing(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	called := false
 	c := NewController(webtest.NewFake())
 	c.open = func(string) error { called = true; return nil }
 	c.isWSL = func() bool { return true }
-	c.wslPath = func(context.Context, string) (string, error) { return "", errors.New("wslpath: not found") }
 	_, err := c.Start(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = c.Shutdown(context.Background()) })
+	require.False(t, c.OpensBrowser())
 	require.Error(t, c.OpenBrowser())
-	require.False(t, called, "the opener never receives the token URL")
+	require.False(t, called, "nothing is handed to an opener on WSL")
+}
+
+func TestOpensBrowserOffWSL(t *testing.T) {
+	t.Parallel()
+	c := NewController(webtest.NewFake())
+	c.isWSL = func() bool { return false }
+	require.True(t, c.OpensBrowser())
 }
 
 func TestWindowsFileURL(t *testing.T) {

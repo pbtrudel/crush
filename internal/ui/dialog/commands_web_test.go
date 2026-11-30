@@ -24,6 +24,8 @@ func (s *commandsWebStub) Stop(context.Context) error {
 
 func (s *commandsWebStub) OpenBrowser() error { return nil }
 
+func (s *commandsWebStub) OpensBrowser() bool { return true }
+
 func (s *commandsWebStub) SetInputMode(bool, uint64) {}
 
 func (s *commandsWebStub) ReportInputModeRefused(string) {}
