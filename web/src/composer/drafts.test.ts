@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { memoryStorage } from '../app/storage'
 import { normalizeDraft, textDraft } from './draft'
 import {
+  clearDrafts,
   draftsKey,
   loadDraft,
   maxDraftUnits,
@@ -196,5 +197,19 @@ describe('the drafts store', () => {
     const storage = failingStorage(base, Number.POSITIVE_INFINITY)
     expect(saveDraft(storage, 's1', textDraft('new'))).toBe(false)
     expect(loadDraft(storage, 's1')).toEqual(textDraft('kept'))
+  })
+})
+
+describe('clearDrafts', () => {
+  it('removes every saved draft and nothing else', () => {
+    const storage = memoryStorage({ [draftsKey]: '{"s1":{"text":"hi"}}', 'crush.theme': 'dark' })
+    expect(clearDrafts(storage)).toBe(true)
+    expect(storage.getItem(draftsKey)).toBeNull()
+    expect(storage.getItem('crush.theme')).toBe('dark')
+  })
+
+  it('answers false when the storage refuses', () => {
+    const blocked = { ...memoryStorage(), removeItem: () => { throw new Error('blocked') } } as Storage
+    expect(clearDrafts(blocked)).toBe(false)
   })
 })

@@ -27,14 +27,23 @@ test('the shell has no serious accessibility violations', async ({ page, app }) 
   ).toEqual([])
 })
 
-// The settings dialog is the shell's own wide Modal: its title names it, its
-// rail and close control are the only controls, and the scan looks at it
-// standing over an inert shell (Task 11).
+// The settings dialog is the shell's own wide Modal standing over an inert
+// shell: its title names it, General holds the theme and the sizes, and the
+// scan runs in both themes (Task 11, Task 12 carry).
 test('the settings dialog has no serious accessibility violations', async ({ page, app }) => {
   await page.goto(app.launchUrl)
   await page.getByRole('button', { name: 'Settings' }).click()
-  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
-  await expect(page.getByText('Nothing to set yet.')).toBeVisible()
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  await expect(dialog.getByRole('radio', { name: 'System' })).toBeVisible()
+  expect(await seriousViolations(page)).toEqual([])
+})
+
+test('the settings dialog has no serious accessibility violations in the dark theme', async ({ page, app }) => {
+  await page.goto(app.launchUrl)
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  await dialog.getByRole('radio', { name: 'Dark' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-ds-theme', 'dark')
   expect(await seriousViolations(page)).toEqual([])
 })
 
@@ -125,10 +134,15 @@ test('the composer has no serious accessibility violations, model picker open', 
   expect(violations, 'the model picker broke the content security policy').toEqual([])
 })
 
-// darkTheme switches through the banner's own control, so the scan runs on
-// the tokens the app paints, with no rule exclusions.
+// darkTheme switches through Settings > General, where the theme lives
+// (Ruling R7), so the scan runs on the tokens the app paints, with no rule
+// exclusions.
 async function darkTheme(page: Page) {
-  await page.getByRole('combobox', { name: 'Theme' }).selectOption('dark')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  await dialog.getByRole('radio', { name: 'Dark' }).click()
+  await page.getByRole('button', { name: 'Close settings' }).click()
+  await expect(dialog).toBeHidden()
   await expect(page.locator('html')).toHaveAttribute('data-ds-theme', 'dark')
 }
 

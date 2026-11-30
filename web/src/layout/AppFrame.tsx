@@ -15,13 +15,8 @@ import {
 import { isComposingKey } from '../composer/editor/keymap'
 import { land } from '../interactions/focus'
 import { rightToggle, type RightDismissReason } from '../right/control'
-import {
-  applyTheme,
-  readPreference,
-  resolveTheme,
-  writePreference,
-  type ThemePreference,
-} from '../theme/theme'
+import { createThemeStore, usePaintTheme, type ThemeStore } from '../theme/preference'
+import type { ThemePreference } from '../theme/theme'
 import styles from './AppFrame.module.css'
 import {
   clampRightWidth,
@@ -51,8 +46,11 @@ export interface AppFrameProps {
   // with it: the dialog takes the focus, and the drawer's Tab trap must
   // not keep a key of its own behind it (Ruling M7).
   covered?: boolean
-  // storage carries the theme preference; a test injects an in-memory one and
-  // the browser falls back to localStorage.
+  // theme is the tab's preference store, shared with Settings. Without one
+  // the frame keeps its own over storage, as in a unit test.
+  theme?: ThemeStore
+  // storage carries the frame's own theme store; a test injects an
+  // in-memory one and the browser falls back to localStorage.
   storage?: Storage
   // requests is the session on screen and how many permission and question
   // cards wait for it. One arriving while an overlay stands dismisses it, so
@@ -85,7 +83,6 @@ export function useSessionChoice(): () => void {
 }
 
 const narrowQuery = '(max-width: 767px)'
-const darkQuery = '(prefers-color-scheme: dark)'
 const panelId = 'crush-sidebar'
 const rightId = 'crush-right'
 // rightKeyStep is how far an arrow key moves the side panel's edge.
@@ -106,31 +103,10 @@ function resolveStorage(storage?: Storage): Storage | undefined {
   }
 }
 
-function storedPreference(storage: Storage | undefined): ThemePreference {
-  if (!storage) {
-    return 'system'
-  }
-  try {
-    return readPreference(storage)
-  } catch {
-    return 'system'
-  }
-}
-
-function rememberPreference(storage: Storage | undefined, preference: ThemePreference): void {
-  if (!storage) {
-    return
-  }
-  try {
-    writePreference(preference, storage)
-  } catch {
-    // A blocked storage keeps the preference for the page only.
-  }
-}
-
 export default function AppFrame({
   sidebar,
   foot,
+  theme,
   right,
   status,
   children,
@@ -147,8 +123,9 @@ export default function AppFrame({
   // panel until the person chooses a width.
   const [rightWidth, setRightWidth] = useState<number | null>(null)
   const [viewport, setViewport] = useState(() => window.innerWidth)
-  const store = resolveStorage(storage)
-  const [preference, setPreference] = useState<ThemePreference>(() => storedPreference(store))
+  const [ownTheme] = useState(() => createThemeStore(resolveStorage(storage)))
+  const themeStore = theme ?? ownTheme
+  const preference = usePaintTheme(themeStore)
   const frame = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
@@ -198,30 +175,27 @@ export default function AppFrame({
     return () => media.removeEventListener('change', onChange)
   }, [])
 
-  // The theme follows the preference, and while the preference is system it
-  // follows the operating system too. The listener comes off on unmount.
-  useEffect(() => {
-    const media = window.matchMedia(darkQuery)
-    const paint = (value: ThemePreference) => {
-      applyTheme(document.documentElement, resolveTheme(value, media.matches))
-    }
-    paint(preference)
-    const onChange = () => {
-      if (preference === 'system') {
-        paint('system')
-      }
-    }
-    media.addEventListener('change', onChange)
-    return () => media.removeEventListener('change', onChange)
-  }, [preference])
-
   // A dialog covers the frame with a focus trap of its own: the drawer
   // closes so nothing behind the dialog keeps a key (Ruling M7). The focus
-  // belongs to the dialog, so this does not run closeDrawer's hand-back.
+  // belongs to the dialog, so this does not run closeDrawer's hand-back --
+  // it runs when the dialog goes, and lands on the button that opens the
+  // drawer again, which is where settings opened from a narrow drawer
+  // leaves the person (Task 12 carry). The queue comes after the dialog's
+  // own hand-back, which would otherwise end in the composer: while the
+  // dialog stood the shell was inert, so nothing the person chose can be
+  // taken by this.
+  const coveredDrawer = useRef(false)
   useEffect(() => {
     if (covered) {
+      coveredDrawer.current = drawerOpen
       setDrawerOpen(false)
+      return
     }
+    if (!coveredDrawer.current) {
+      return
+    }
+    coveredDrawer.current = false
+    queueMicrotask(() => land(opener.current))
   }, [covered])
 
   // stopDrag releases the listeners of the drag in progress, if any.
@@ -312,10 +286,7 @@ export default function AppFrame({
   }
 
   const choosePreference = (event: ChangeEvent<HTMLSelectElement>) => {
-    const next = event.target.value as ThemePreference
-    rememberPreference(store, next)
-    applyTheme(document.documentElement, resolveTheme(next, window.matchMedia(darkQuery).matches))
-    setPreference(next)
+    themeStore.set(event.target.value as ThemePreference)
   }
 
   // Closing the drawer returns focus to the opener outside it, so the next

@@ -2,6 +2,8 @@ import type { Toasts } from '../app/toasts'
 import type { SignInLauncher } from '../interactions/signin/launcher'
 import type { AppState, AppStore } from '../store/app'
 import type { Store } from '../store/store'
+import type { FontStore } from '../theme/fonts'
+import type { ThemeStore } from '../theme/preference'
 import type { SettingsApi } from './api'
 import type { SettingsLauncher } from './launcher'
 
@@ -14,4 +16,7 @@ export interface SettingsServices {
   signIn: SignInLauncher
   storage: Storage
   toasts: Toasts
+  // The theme and the font sizes are the browser's own (Task 12).
+  theme: ThemeStore
+  fonts: FontStore
 }

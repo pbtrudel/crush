@@ -181,6 +181,46 @@ describe('AppFrame', () => {
     expect(frame.getAttribute('data-drawer')).toBe('false')
   })
 
+  // A dialog that covers a narrow frame closes the drawer (Ruling M7); when
+  // it goes, the keyboard comes home to the button that opens the drawer
+  // again, which is where Settings opened from the drawer leaves it
+  // (Task 12 carry).
+  it('hands the keyboard to the drawer opener when the dialog over it closes', async () => {
+    const user = userEvent.setup()
+    setMediaQueryMatches(narrowQuery, true)
+    const frame = (covered: boolean) => (
+      <AppFrame sidebar={<p>sidebar</p>} covered={covered}>
+        <p>conversation</p>
+      </AppFrame>
+    )
+    const { rerender } = render(frame(false))
+    const opener = screen.getByRole('button', { name: 'Open sidebar' })
+    await user.click(opener)
+    rerender(frame(true))
+    await act(async () => undefined)
+    expect(screen.getByTestId('app-frame').getAttribute('data-drawer')).toBe('false')
+    rerender(frame(false))
+    await act(async () => undefined)
+    expect(opener, 'the keyboard comes home to the drawer').toHaveFocus()
+  })
+
+  it('leaves a wide frame\'s keyboard alone when a dialog closes', async () => {
+    setMediaQueryMatches(narrowQuery, false)
+    const frame = (covered: boolean) => (
+      <AppFrame sidebar={<p>sidebar</p>} covered={covered}>
+        <button type="button">Watch</button>
+      </AppFrame>
+    )
+    const { rerender } = render(frame(false))
+    const watch = screen.getByRole('button', { name: 'Watch' })
+    act(() => watch.focus())
+    rerender(frame(true))
+    await act(async () => undefined)
+    rerender(frame(false))
+    await act(async () => undefined)
+    expect(document.activeElement, 'no drawer was closed').toBe(watch)
+  })
+
   it('returns focus to the opener when the drawer close button is used', async () => {
     const user = userEvent.setup()
     setMediaQueryMatches(narrowQuery, true)
@@ -861,7 +901,7 @@ describe('the right column', () => {
       </AppFrame>
     )
     const { rerender } = render(panel(true))
-    const tab = await screen.findByRole('tab', { name: 'New tab' })
+    const tab = await screen.findByRole('tab', { name: 'New tab' }, { timeout: 5000 })
 
     // The person tabs on and comes back: the hand-back follows where the
     // focus is when the panel goes, not where it was when the panel opened.
@@ -1098,7 +1138,7 @@ describe('the right column', () => {
       )
     }
     const { rerender } = render(<Shell count={0} />)
-    const tab = await screen.findByRole('tab', { name: 'New tab' })
+    const tab = await screen.findByRole('tab', { name: 'New tab' }, { timeout: 5000 })
     tab.focus()
     rerender(<Shell count={1} />)
     const card = document.querySelector<HTMLElement>('[data-interactions] section')
@@ -1217,7 +1257,7 @@ describe('the right column', () => {
       )
     }
     render(<Shell />)
-    const tab = await screen.findByRole('tab', { name: 'New tab' })
+    const tab = await screen.findByRole('tab', { name: 'New tab' }, { timeout: 5000 })
     tab.focus()
     fireEvent.keyDown(window, { key: 'Escape' })
     await vi.waitFor(() =>

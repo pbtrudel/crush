@@ -50,6 +50,12 @@
 }
 
 @media (max-width: 767px) {
+  /* Full screen, not inset: the backdrop drops its padding for a wide
+   * dialog, so the panel's own layout reaches every edge (Task 12 carry). */
+  .backdrop:has(> .wide) {
+    padding: 0;
+  }
+
   .wide {
     width: 100%;
     height: 100%;

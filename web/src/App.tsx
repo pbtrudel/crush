@@ -32,6 +32,8 @@ import SettingsHost from './settings/SettingsHost'
 import type { SettingsServices } from './settings/services'
 import SettingsTrigger from './settings/SettingsTrigger'
 import SidebarContainer from './sidebar/SidebarContainer'
+import { createFontStore, useApplyFonts } from './theme/fonts'
+import { createThemeStore } from './theme/preference'
 import { permissionCount, questionFor, secureDialogPrompt, type AppState, type AppStore } from './store/app'
 import { useStore, type Store } from './store/store'
 
@@ -167,12 +169,17 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
   // Settings: its client, its launcher, and the services its dialog and
   // sections read. The trigger and host are first paint; the dialog itself
   // is a chunk of its own.
+  // The theme and the font sizes are the browser's own: Settings writes
+  // them, the frame paints the theme, and the root carries the sizes.
+  const [theme] = useState(() => createThemeStore(storage))
+  const [fonts] = useState(() => createFontStore(storage))
+  useApplyFonts(fonts)
   const [settingsLauncher] = useState(createSettingsLauncher)
   const settingsRequest = useSyncExternalStore(settingsLauncher.subscribe, settingsLauncher.get)
   const settingsApi = useMemo(() => createSettingsApi(client), [client])
   const settings = useMemo<SettingsServices>(
-    () => ({ api: settingsApi, store, launcher: settingsLauncher, signIn: launcher, storage, toasts }),
-    [launcher, settingsApi, settingsLauncher, storage, store, toasts],
+    () => ({ api: settingsApi, store, launcher: settingsLauncher, signIn: launcher, storage, toasts, theme, fonts }),
+    [fonts, launcher, settingsApi, settingsLauncher, storage, store, theme, toasts],
   )
   const securePrompt = useStore(store, secureDialogPrompt)
   const modal = securePrompt !== null || signInRequest !== null || settingsRequest !== null
@@ -190,6 +197,7 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
             <div data-shell="" {...inert}>
               <AppFrame
                 covered={modal}
+                theme={theme}
                 sidebar={<SidebarContainer client={client} store={store} />}
                 foot={<SettingsTrigger />}
                 status={<ConnectionStatus store={store} />}
