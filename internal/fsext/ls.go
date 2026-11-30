@@ -172,14 +172,19 @@ func (dl *directoryLister) getDirPatterns(dir string) []gitignore.Pattern {
 	return dl.dirPatterns.GetOrSet(dir, func() []gitignore.Pattern {
 		var allPatterns []gitignore.Pattern
 
-		relPath, _ := filepath.Rel(dl.rootPath, dir)
+		// Only directories inside the root carry rules for its walk, so an
+		// ignore file above the root, or anywhere else, is never read.
+		relPath, err := filepath.Rel(dl.rootPath, dir)
+		if err != nil || !filepath.IsLocal(relPath) {
+			return nil
+		}
 		var domain []string
-		if relPath != "" && relPath != "." {
+		if relPath != "." {
 			domain = pathToComponents(relPath)
 		}
 
 		for _, ignoreFile := range []string{".gitignore", ".crushignore"} {
-			ignPath := filepath.Join(dir, ignoreFile)
+			ignPath := filepath.Join(dl.rootPath, relPath, ignoreFile)
 			if content := readIgnoreFile(ignPath); len(content) > 0 {
 				lines := strings.Split(string(content), "\n")
 				allPatterns = append(allPatterns, parsePatterns(lines, domain)...)

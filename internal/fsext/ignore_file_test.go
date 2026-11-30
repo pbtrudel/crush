@@ -24,3 +24,19 @@ func TestOversizedIgnoreFileIsTruncated(t *testing.T) {
 	require.True(t, dl.shouldIgnore(filepath.Join(dir, "a.waves"), nil, false), "the first pattern fits")
 	require.False(t, dl.shouldIgnore(filepath.Join(dir, "b.surf"), nil, false), "the rest of the file is ignored")
 }
+
+// TestIgnoreFilesAboveTheRootAreNotRead pins the confinement: a lister only
+// reads ignore files inside its root, so a path outside it never pulls in
+// the rules of a directory above the root.
+func TestIgnoreFilesAboveTheRootAreNotRead(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	root := filepath.Join(parent, "root")
+	require.NoError(t, os.Mkdir(root, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(parent, ".gitignore"), []byte("*.waves\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".gitignore"), []byte("*.surf\n"), 0o644))
+
+	dl := NewDirectoryLister(root)
+	require.Empty(t, dl.getDirPatterns(parent), "the directory above the root")
+	require.NotEmpty(t, dl.getDirPatterns(root), "the root itself")
+}
