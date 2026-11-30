@@ -48,6 +48,19 @@ const modelChoiceSchema = z
   .passthrough()
 export type ModelChoice = z.infer<typeof modelChoiceSchema>
 
+// recentModelSchema is one recently used main model, newest first in the
+// answer. The gateway sends the config's list as Crush keeps it; the menu
+// drops the entries the choices no longer offer.
+const recentModelSchema = z.object({ provider: z.string(), id: z.string() }).passthrough()
+export type RecentModel = z.infer<typeof recentModelSchema>
+
+// providerListSchema is the model menu's one read: the choices and the
+// recent list. A gateway that predates the recent list reads as none.
+const providerListSchema = z
+  .object({ choices: z.array(modelChoiceSchema), recent: z.array(recentModelSchema).optional().default([]) })
+  .passthrough()
+export type ProviderList = z.infer<typeof providerListSchema>
+
 // skippedMentionSchema is one mention the gateway did not attach: the path
 // as the browser sent it, and the reason it was left out. The reason stays
 // a string, so a reason a later gateway adds is still shown instead of
@@ -101,7 +114,7 @@ export interface ComposerApi {
   listSkills(signal?: AbortSignal): Promise<SkillInfo[]>
   attachSkill(name: string): Promise<SkillAttachment>
   completeFiles(query: string, signal?: AbortSignal): Promise<string[]>
-  providers(signal?: AbortSignal): Promise<ModelChoice[]>
+  providers(signal?: AbortSignal): Promise<ProviderList>
   selectModel(provider: string, model: string): Promise<ModelInfo>
   setReasoning(change: { effort: string } | { think: boolean }): Promise<ModelInfo>
   setPermissionMode(mode: PermissionMode): Promise<void>
@@ -201,7 +214,7 @@ export function createComposerApi(client: ApiClient): ComposerApi {
         .object({ files: z.array(z.string()) })
         .parse(await client.get(`/api/complete/files?q=${encodeURIComponent(query)}`, { signal })).files,
     providers: async (signal) =>
-      z.object({ choices: z.array(modelChoiceSchema) }).parse(await client.get('/api/providers', { signal })).choices,
+      providerListSchema.parse(await client.get('/api/providers', { signal })),
     selectModel: async (provider, model) =>
       modelInfoSchema.parse(await client.send('POST', '/api/models/select', { type: 'main', provider, model }, quick)),
     setReasoning: async (change) =>

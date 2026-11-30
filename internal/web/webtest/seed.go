@@ -20,6 +20,21 @@ import (
 	"github.com/charmbracelet/crush/internal/session"
 )
 
+// SeedRecentModels gives the model menu two recently used main models in
+// Crush's newest-first order, so the composer scenario can show the Recent
+// group. It runs after SeedM3, which sets the config.
+func SeedRecentModels(f *Fake) {
+	if f.Cfg == nil {
+		return
+	}
+	f.Cfg.RecentModels = map[config.SelectedModelType][]config.SelectedModel{
+		config.SelectedModelTypeMain: {
+			{Provider: "p1", Model: "m2"},
+			{Provider: "p1", Model: "m1"},
+		},
+	}
+}
+
 // ModelConfig is the model set the browser model tests use, mirroring the
 // shared helper tests: p1 serves m1 (which reasons with low and high effort
 // levels) and m2, the disabled p2 would serve the same pair, and m2 is the

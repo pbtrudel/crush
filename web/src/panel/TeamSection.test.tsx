@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { HttpError } from '../api/http'
 import { teamStateSchema } from '../api/wire'
+import { AgentViewerContext, createAgentViewer } from '../conversation/agentViewer'
 import { stubResizeObserver } from '../test/layout'
 import { SessionPanelContext, type SessionPanelServices } from './control'
 import SessionPanel from './SessionPanel'
@@ -20,6 +21,33 @@ const board = teamStateSchema.parse({
     { id: 'k2', revision: 1, subject: 'Write tests', status: 'pending', blocked_by: ['k1'], session_id: 's1' },
     { id: 'k3', revision: 1, subject: 'Map the parser', status: 'completed', session_id: 's1' },
   ],
+})
+
+// teamWithSessions is the board with each member's own session, the state
+// the View button needs.
+const teamWithSessions = teamStateSchema.parse({
+  team_id: 't',
+  members: [
+    {
+      id: 'm1',
+      name: 'alice',
+      role: 'teammate',
+      description: 'Ports the parser',
+      parent_session_id: 's1',
+      session_id: 'team-alice',
+      status: 'running',
+      model: 'claude-sonnet',
+    },
+    {
+      id: 'm2',
+      name: 'bob',
+      role: 'teammate',
+      parent_session_id: 's1',
+      session_id: 'team-bob',
+      status: 'inactive',
+    },
+  ],
+  tasks: [],
 })
 
 function mount(panel: SessionPanelServices = panelServices()) {
@@ -75,6 +103,36 @@ describe('the Shared tasks section', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Ship it/ }))
     expect(screen.getByText('Blocked by gone')).toBeInTheDocument()
     expect(panel.api.messageTeammate).not.toHaveBeenCalled()
+  })
+
+  // A member without a session has no conversation to open.
+  it('offers no View for a teammate with no session', () => {
+    mount()
+    expect(screen.getByRole('button', { name: 'Message alice' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'View alice' })).toBeNull()
+  })
+
+  it('opens a teammate’s conversation from View', async () => {
+    const viewer = createAgentViewer()
+    const open = vi.spyOn(viewer, 'open')
+    const panel = panelServices()
+    act(() => panel.store.set({ team: teamWithSessions }))
+    render(
+      <AgentViewerContext.Provider value={viewer}>
+        <SessionPanel panel={panel} dismiss={() => undefined} presentation="docked" sections={[teamSection]} />
+      </AgentViewerContext.Provider>,
+    )
+    const view = screen.getByRole('button', { name: 'View alice' })
+    expect(view).toHaveTextContent('View')
+    await userEvent.click(view)
+    expect(open).toHaveBeenCalledWith({
+      sessionId: 'team-alice',
+      name: 'alice',
+      status: 'Running',
+      model: 'claude-sonnet',
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'View bob' }))
+    expect(open).toHaveBeenLastCalledWith({ sessionId: 'team-bob', name: 'bob', status: 'Inactive', model: '' })
   })
 
   it('sends a teammate a message and hands the focus back', async () => {

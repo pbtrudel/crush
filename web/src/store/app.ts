@@ -110,9 +110,17 @@ export interface AppState {
   // request starts and drops its answer if a frame landed meanwhile, which
   // a fast flow can beat the answer to the tab with (Ruling M9).
   signInGeneration: number
-  // watchedChildren are the subagent sessions an open tool row follows.
-  // They are subscribed after the live sessions and never get a row.
+  // watchedChildren are the subagent sessions an open tool row or a viewer
+  // follows. They are subscribed after the live sessions and never get a row.
   watchedChildren: string[]
+  // childWatches counts the watchers of each watched child. A tool row and
+  // the viewer can follow the same child, so only the last one to leave may
+  // drop its data and its subscription.
+  childWatches: Record<string, number>
+  // goneChildren are the sessions the tab saw deleted. They leave
+  // sessionData, so a viewer that was reading one says so instead of
+  // waiting for a snapshot that cannot come.
+  goneChildren: string[]
   // knownChildren are the subagent sessions the tab has been told exist: a
   // session frame for the child, a run the gateway reports, or a bootstrap
   // that listed either. A watch sent before then answers unknown_session, so
@@ -285,6 +293,8 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
     modelGeneration: 0,
     signInGeneration: 0,
     watchedChildren: [],
+    childWatches: {},
+    goneChildren: [],
     knownChildren: [],
     refusedChildren: [],
     childStatuses: {},
@@ -406,7 +416,7 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
         // sidebar's own row clicked again, so the children those rows follow
         // and the refusals they wait on stay. Only a real switch drops the
         // open rows of the previous session and their refusals with them.
-        ...(sessionID === state.selectedSessionId ? {} : { watchedChildren: [], refusedChildren: [] }),
+        ...(sessionID === state.selectedSessionId ? {} : { watchedChildren: [], childWatches: {}, refusedChildren: [] }),
         lastSeen: markSeen(state.lastSeen, sessionID, updatedAtOf(state, sessionID)),
         error: errorForSelection(state.error, sessionID),
       }))
@@ -457,37 +467,50 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
         return patchSession(state, ticket.sessionId, { loadingOlder: false, olderError: error })
       })
     },
-    // watchChild is not ref-counted: a subagent's session id names one tool
-    // call and one message, so a second watch for the same id is the same
-    // watch. The gateway can refuse it while the row stays open; the refusal
-    // drops the watch, and the frame that announces the child takes it again.
+    // watchChild counts its watchers: a subagent's transcript can be open in
+    // its tool row and in the viewer at once, and the last watch is what
+    // subscribes it. The gateway can refuse it while a watcher stays open;
+    // the refusal drops every count, and the frame that announces the child
+    // lets a watcher take it again.
     watchChild: (sessionID: string) => {
       store.set((state) => {
-        if (state.watchedChildren.includes(sessionID)) {
-          return {}
+        const count = state.childWatches[sessionID] ?? 0
+        const childWatches = { ...state.childWatches, [sessionID]: count + 1 }
+        if (count > 0) {
+          return { childWatches }
         }
         const watchedChildren = [...state.watchedChildren, sessionID]
         // A child an open row follows obviously exists, and being known is
         // what keeps that row watching: the cap may not forget it.
-        return { watchedChildren, knownChildren: rememberChild(state.knownChildren, sessionID, watchedChildren) }
+        return {
+          childWatches,
+          watchedChildren,
+          knownChildren: rememberChild(state.knownChildren, sessionID, watchedChildren),
+        }
       })
     },
-    // unwatchChild also drops the child's messages and its run state: nobody
-    // draws them, and the next watch subscribes afresh and gets a new
-    // snapshot. The state goes even when the watch is already gone, because a
-    // selection change clears the watches before the rows unmount.
+    // unwatchChild drops one watch. Only the last one deletes the child's
+    // messages and its run state: nobody draws them then, and the next watch
+    // subscribes afresh and gets a new snapshot. The state goes even when the
+    // watch is already gone, because a selection change clears the watches
+    // before the rows unmount.
     unwatchChild: (sessionID: string) => {
       store.set((state) => {
-        const childStatuses = withoutStatus(state.childStatuses, sessionID)
-        if (!state.watchedChildren.includes(sessionID)) {
+        const count = state.childWatches[sessionID] ?? 0
+        if (count === 0) {
+          const childStatuses = withoutStatus(state.childStatuses, sessionID)
           return childStatuses === state.childStatuses ? {} : { childStatuses }
+        }
+        if (count > 1) {
+          return { childWatches: { ...state.childWatches, [sessionID]: count - 1 } }
         }
         const sessionData = { ...state.sessionData }
         delete sessionData[sessionID]
         return {
+          childWatches: withoutEntry(state.childWatches, sessionID),
           watchedChildren: state.watchedChildren.filter((id) => id !== sessionID),
           sessionData,
-          childStatuses,
+          childStatuses: withoutStatus(state.childStatuses, sessionID),
         }
       })
     },
@@ -807,6 +830,7 @@ export function reduceFrame(state: AppState, frame: ParsedFrame): AppState {
         failures,
         sessionData,
         watchedChildren: state.watchedChildren.filter((id) => id !== error.session_id),
+        childWatches: withoutEntry(state.childWatches, error.session_id),
         knownChildren: withoutId(state.knownChildren, error.session_id),
         refusedChildren: rememberId(state.refusedChildren, error.session_id),
         childStatuses: withoutStatus(state.childStatuses, error.session_id),
@@ -1226,6 +1250,8 @@ function dropSession(state: AppState, sessionID: string): AppState {
     watchedChildren: state.watchedChildren.includes(sessionID)
       ? state.watchedChildren.filter((id) => id !== sessionID)
       : state.watchedChildren,
+    childWatches: withoutEntry(state.childWatches, sessionID),
+    goneChildren: [...state.goneChildren.filter((id) => id !== sessionID), sessionID].slice(-maxKnownChildren),
     knownChildren: state.knownChildren.includes(sessionID)
       ? state.knownChildren.filter((id) => id !== sessionID)
       : state.knownChildren,

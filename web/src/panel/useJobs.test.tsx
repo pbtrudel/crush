@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HttpError } from '../api/http'
 import { panelRequestMs, type Job, type JobList } from './api'
 import { fakePanelApi } from './testing'
-import { isAbort, jobsPollMs, useJobs } from './useJobs'
+import { isAbort } from '../api/abort'
+import { jobsPollMs, useJobs } from './useJobs'
 
 const job: Job = {
   id: 'a',

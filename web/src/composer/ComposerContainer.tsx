@@ -21,6 +21,7 @@ import PlanModeChip from './PlanModeChip'
 import { handlePick, skillFiles, type ArgsRequest } from './picks'
 import { createPending, type Pending } from './pending'
 import { createRecallSelector, lastUserPrompt } from './recall'
+import ReasoningPicker from './ReasoningPicker'
 import SideAnswer from './SideAnswer'
 import { maxPromptMentions, mentionSource, skippedMentionsText } from './sources/mentions'
 import { commandSource, mcpPromptSource, skillSource } from './sources/slash'
@@ -748,6 +749,9 @@ export default function ComposerContainer({
               onModel={onModel}
               onSignIn={() => signIn.open()}
             />
+          ) : null}
+          {model !== null ? (
+            <ReasoningPicker generation={modelGeneration} model={model} api={api} onModel={onModel} />
           ) : null}
           <PermissionPicker mode={permissionMode} onChange={setPermission} />
           <PlanModeChip mode={inputMode} onToggle={togglePlan} />

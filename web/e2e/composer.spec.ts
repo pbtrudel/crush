@@ -373,18 +373,77 @@ test('queues behind a running turn, clears the queue and stops', async ({ page, 
   await expect(log(page).getByRole('note').filter({ hasText: 'Canceled.' })).toBeVisible()
 })
 
-test('switches the model, its effort and the permission mode', async ({ page, composerApp }) => {
+test('switches the reasoning effort and the permission mode', async ({ page, composerApp }) => {
   await page.goto(composerApp.launchUrl)
   await openSession(page, 'Compose a prompt')
-  await page.getByRole('button', { name: /^Model: Model One/ }).click()
-  await page.getByRole('radio', { name: 'high' }).check()
-  await expect(page.getByRole('button', { name: 'Model: Model One · high' })).toBeVisible()
+  // The reasoning menu sits beside the model menu, so the effort is one
+  // click away instead of buried in the model list. The gateway reports no
+  // effort for a fresh model, so the trigger names the control alone.
+  await page.getByRole('button', { name: 'Effort', exact: true }).click()
+  const reasoning = page.getByRole('dialog', { name: 'Reasoning' })
+  await reasoning.getByRole('radio', { name: 'high' }).check()
+  await expect(page.getByRole('button', { name: 'Effort: high' })).toBeVisible()
+  // The reasoning menu stays open on its answer; the press on the
+  // permissions button closes it and opens the next menu.
   await page.getByRole('button', { name: 'Permissions: Ask' }).click()
   // The permission picker closes on the answer, so Playwright's check()
   // post-condition can race the unmount. A click plus the trigger label is
   // the deterministic check; the optimistic radio still draws the click.
   await page.getByRole('radio', { name: /Auto-approve/ }).click()
   await expect(page.getByRole('button', { name: 'Permissions: Auto-approve' })).toBeVisible()
+})
+
+// The effort used to live in the model menu; it has its own menu now, and a
+// model that cannot reason has no menu to open.
+test('hides the reasoning menu for a model that cannot reason', async ({ page, composerApp }) => {
+  await page.goto(composerApp.launchUrl)
+  await openSession(page, 'Compose a prompt')
+  await expect(page.getByRole('button', { name: 'Effort', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Model: Model One' })).toBeVisible()
+  await page.getByRole('button', { name: 'Model: Model One' }).click()
+  await page.getByRole('radio', { name: 'Model Two', exact: true }).check()
+  await expect(page.getByRole('button', { name: 'Model: Model Two' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Effort|^Thinking/ })).toHaveCount(0)
+})
+
+// The model menu lists the recent models first and filters as the search
+// box fills.
+test('filters the model menu by typing and picks a recent model', async ({ page, composerApp }) => {
+  await page.goto(composerApp.launchUrl)
+  await openSession(page, 'Compose a prompt')
+  await page.getByRole('button', { name: 'Model: Model One' }).click()
+  const search = page.getByRole('searchbox', { name: 'Search models' })
+  await expect(search).toBeVisible()
+  await expect(search).toBeFocused()
+  await expect(search).toHaveValue('')
+  await search.fill('two')
+  const recent = page.getByRole('group', { name: 'Recent' })
+  const recentTwo = recent.getByRole('radio', { name: 'Model Two (Provider One)' })
+  await expect(recentTwo).toBeVisible()
+  await expect(page.getByRole('radio', { name: 'Model One', exact: true })).toHaveCount(0)
+  await expect(page.getByText('No model matches.')).toHaveCount(0)
+  await recentTwo.click()
+  await expect(page.getByRole('button', { name: 'Model: Model Two' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Model' })).toHaveCount(0)
+})
+
+// Enter in the search box picks the first row the menu draws.
+test('picks the first model the search matches with Enter', async ({ page, composerApp }) => {
+  const selects: string[] = []
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/models/select')) {
+      selects.push(request.postData() ?? '')
+    }
+  })
+  await page.goto(composerApp.launchUrl)
+  await openSession(page, 'Compose a prompt')
+  await page.getByRole('button', { name: 'Model: Model One' }).click()
+  const search = page.getByRole('searchbox', { name: 'Search models' })
+  await search.fill('two')
+  await search.press('Enter')
+  await expect(page.getByRole('button', { name: 'Model: Model Two' })).toBeVisible()
+  expect(selects, 'Enter did not switch the model').toHaveLength(1)
+  expect(JSON.parse(selects[0])).toEqual({ type: 'main', provider: 'p1', model: 'm2' })
 })
 
 // An arrow moves a native radio group without choosing it: the picker only
@@ -407,8 +466,8 @@ test('previews a model with the arrows and switches with Enter', async ({ page, 
   await openSession(page, 'Compose a prompt')
   await page.getByRole('button', { name: 'Model: Model One' }).click()
   const panel = page.getByRole('dialog', { name: 'Model' })
-  const modelOne = panel.getByRole('radio', { name: 'Model One' })
-  const modelTwo = panel.getByRole('radio', { name: 'Model Two' })
+  const modelOne = panel.getByRole('radio', { name: 'Model One', exact: true })
+  const modelTwo = panel.getByRole('radio', { name: 'Model Two', exact: true })
   await expect(modelOne).toBeVisible()
   await modelOne.focus()
   await expect(modelOne).toBeChecked()

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { isAbort } from '../api/abort'
 import type { JobList, PanelApi } from './api'
 
 // jobsPollMs is how often an open panel reads the job list again once the
@@ -25,10 +26,6 @@ export interface JobsView {
 
 // noJobs is the view of a panel no section asked to read jobs for.
 export const noJobs: JobsView = { list: null, failed: false, refresh: () => undefined }
-
-export function isAbort(cause: unknown): boolean {
-  return cause instanceof DOMException && cause.name === 'AbortError'
-}
 
 // sameList answers whether an answer draws the same rows as the list the
 // panel holds. The poll runs every two seconds, so an unchanged answer

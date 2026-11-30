@@ -17,6 +17,7 @@ import SessionPanelToggle from '../panel/SessionPanelToggle'
 import RightToggle from '../right/RightToggle'
 import type { WireMessage } from '../store/app'
 import { ToolEnvironmentContext } from '../tools/environment'
+import AgentViewerHost from './AgentViewerHost'
 import EndOfTurn, { retryReason } from './EndOfTurn'
 import type { FollowHold } from './followHold'
 import ReplyStatus from './ReplyStatus'
@@ -526,6 +527,7 @@ function Log({
             </button>
           ) : null}
           <SessionPanelHost />
+          <AgentViewerHost />
         </div>
         <ReplyStatus status={status} finish={lastFinish} />
       </section>

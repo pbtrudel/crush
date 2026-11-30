@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { writeFileSync } from 'node:fs'
 
-import { openPanelSession, sessionPanel } from './support/panels'
+import { openPanelSession, runningChild, sessionPanel, subagentRow } from './support/panels'
 import { expect, hideSessionPanel, test } from './support/webfake'
 
 test.beforeEach(({ page }) => hideSessionPanel(page))
@@ -190,10 +190,34 @@ test('the composer has no serious accessibility violations, model picker open', 
   await openComposer(page, composerApp.launchUrl)
   await page.getByRole('button', { name: /^Model:/ }).click()
   const panel = page.getByRole('dialog', { name: 'Model' })
-  await expect(panel.getByRole('radio', { name: 'Model One' })).toBeVisible()
+  await expect(panel.getByRole('radio', { name: 'Model One', exact: true })).toBeVisible()
 
   expect(await seriousViolations(page)).toEqual([])
   expect(violations, 'the model picker broke the content security policy').toEqual([])
+})
+
+test('the composer has no serious accessibility violations, reasoning menu open', async ({ page, composerApp }) => {
+  const violations = await watchCsp(page)
+  await openComposer(page, composerApp.launchUrl)
+  await page.getByRole('button', { name: 'Effort', exact: true }).click()
+  const panel = page.getByRole('dialog', { name: 'Reasoning' })
+  await expect(panel.getByRole('radio', { name: 'high' })).toBeVisible()
+
+  expect(await seriousViolations(page)).toEqual([])
+  expect(violations, 'the reasoning menu broke the content security policy').toEqual([])
+})
+
+test('the filtered model menu has no serious accessibility violations', async ({ page, composerApp }) => {
+  const violations = await watchCsp(page)
+  await openComposer(page, composerApp.launchUrl)
+  await page.getByRole('button', { name: /^Model:/ }).click()
+  const panel = page.getByRole('dialog', { name: 'Model' })
+  await panel.getByRole('searchbox', { name: 'Search models' }).fill('one')
+  await expect(panel.getByRole('radio', { name: 'Model One', exact: true })).toBeVisible()
+  await expect(panel.getByRole('group', { name: 'Recent' })).toBeVisible()
+
+  expect(await seriousViolations(page)).toEqual([])
+  expect(violations, 'the filtered model menu broke the content security policy').toEqual([])
 })
 
 // darkTheme switches through Settings > General, the app's own control, so
@@ -229,10 +253,36 @@ test('the model picker has no serious violations in the dark theme', async ({ pa
   await darkTheme(page)
   await page.getByRole('button', { name: /^Model:/ }).click()
   const panel = page.getByRole('dialog', { name: 'Model' })
-  await expect(panel.getByRole('radio', { name: 'Model One' })).toBeVisible()
+  await expect(panel.getByRole('radio', { name: 'Model One', exact: true })).toBeVisible()
 
   expect(await seriousViolations(page)).toEqual([])
   expect(violations, 'the dark model picker broke the content security policy').toEqual([])
+})
+
+test('the filtered model menu has no serious violations in the dark theme', async ({ page, composerApp }) => {
+  const violations = await watchCsp(page)
+  await openComposer(page, composerApp.launchUrl)
+  await darkTheme(page)
+  await page.getByRole('button', { name: /^Model:/ }).click()
+  const panel = page.getByRole('dialog', { name: 'Model' })
+  await panel.getByRole('searchbox', { name: 'Search models' }).fill('one')
+  await expect(panel.getByRole('radio', { name: 'Model One', exact: true })).toBeVisible()
+  await expect(panel.getByRole('group', { name: 'Recent' })).toBeVisible()
+
+  expect(await seriousViolations(page)).toEqual([])
+  expect(violations, 'the dark filtered model menu broke the content security policy').toEqual([])
+})
+
+test('the reasoning menu has no serious violations in the dark theme', async ({ page, composerApp }) => {
+  const violations = await watchCsp(page)
+  await openComposer(page, composerApp.launchUrl)
+  await darkTheme(page)
+  await page.getByRole('button', { name: 'Effort', exact: true }).click()
+  const panel = page.getByRole('dialog', { name: 'Reasoning' })
+  await expect(panel.getByRole('radio', { name: 'high' })).toBeVisible()
+
+  expect(await seriousViolations(page)).toEqual([])
+  expect(violations, 'the dark reasoning menu broke the content security policy').toEqual([])
 })
 
 // The M4 surfaces are scanned in both themes with no rule exclusions. The
@@ -564,6 +614,28 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(panel).toContainText('Map the tokenizer')
     expect(await seriousViolations(page)).toEqual([])
     expect(violations, `the ${theme} session panel overlay broke the content security policy`).toEqual([])
+  })
+
+  test(`the agent viewer has no serious violations (${theme})`, async ({ page, panelApp }) => {
+    const violations = await watchCsp(page)
+    await openPanelSession(page, panelApp)
+    if (theme === 'dark') {
+      await darkTheme(page)
+    }
+    await page.getByRole('button', { name: /^Session panel/ }).click()
+    const panel = sessionPanel(page)
+    await subagentRow(page, runningChild).click()
+    const viewer = page.getByRole('dialog', { name: runningChild })
+    await expect(viewer.getByText('Scanning lexer.go for the entry points.')).toBeVisible()
+    expect(await seriousViolations(page)).toEqual([])
+
+    // A teammate's viewer carries its status and model in the header.
+    await page.keyboard.press('Escape')
+    await panel.getByRole('button', { name: 'View alice' }).click()
+    const teammate = page.getByRole('dialog', { name: 'alice' })
+    await expect(teammate.getByText('Porting Parse onto the token stream.')).toBeVisible()
+    expect(await seriousViolations(page)).toEqual([])
+    expect(violations, `the ${theme} agent viewer broke the content security policy`).toEqual([])
   })
 
   test(`every Settings section and the shortcuts reference have no serious violations (${theme})`, async ({

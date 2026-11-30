@@ -51,13 +51,27 @@ describe('createComposerApi', () => {
       'GET /api/skills': { skills: [{ name: 'go-tests', disabled: false, disabled_globally: false }] },
       'GET /api/mcp/prompts': { prompts: [] },
       'GET /api/complete/files?q=pa%20r': { files: ['internal/parser.go'], truncated: false },
-      'GET /api/providers': { choices: [{ provider: 'p1', provider_name: 'P', id: 'm1', name: 'M', context_window: 1, can_reason: false }] },
+      'GET /api/providers': {
+        choices: [{ provider: 'p1', provider_name: 'P', id: 'm1', name: 'M', context_window: 1, can_reason: false }],
+        recent: [{ provider: 'p1', id: 'm1' }],
+      },
     })
     expect((await api.listCommands())[0].id).toBe('user:fix')
     expect(await api.listSkills()).toEqual([{ name: 'go-tests', description: '', disabled: false, disabled_globally: false }])
     expect(await api.listMcpPrompts()).toEqual([])
     expect(await api.completeFiles('pa r')).toEqual(['internal/parser.go'])
-    expect((await api.providers())[0].effort_levels).toEqual([])
+    const providerList = await api.providers()
+    expect(providerList.choices[0].effort_levels).toEqual([])
+    expect(providerList.recent).toEqual([{ provider: 'p1', id: 'm1' }])
+  })
+
+  it('reads an answer without a recent list as no recent models', async () => {
+    const { api } = fake({
+      'GET /api/providers': {
+        choices: [{ provider: 'p1', provider_name: 'P', id: 'm1', name: 'M', context_window: 1, can_reason: false }],
+      },
+    })
+    expect((await api.providers()).recent).toEqual([])
   })
 
   it('passes an abort signal to the request it starts', async () => {

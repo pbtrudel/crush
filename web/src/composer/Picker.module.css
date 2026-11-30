@@ -136,3 +136,28 @@
   text-align: left;
   cursor: pointer;
 }
+
+/* The model menu's filter sits above the list, at the panel's own width.
+ * Its ink is the option ink and its surface stays the panel's, so the
+ * contrast the panel already holds applies to it. */
+.search {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--picker-option-fg);
+  font: inherit;
+  font-size: 12px;
+}
+
+.search::placeholder {
+  color: var(--picker-note-fg);
+}
+
+.search:focus {
+  outline: 2px solid var(--picker-pressed-fg);
+  outline-offset: -1px;
+}

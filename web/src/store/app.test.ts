@@ -1070,6 +1070,16 @@ describe('subagent sessions', () => {
     expect(store.get().sessionData[child.id]).toBeUndefined()
   })
 
+  it('records a deleted session so a reader can say it is gone', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrapPayload([top]))
+    store.watchChild(child.id)
+    store.applyFrame(snapshot(child.id, [msg('c1', 'child says', child.id)], 's1'))
+    store.applyFrame({ seq: 5, type: 'session', payload: { type: 'deleted', payload: child } })
+    expect(store.get().goneChildren).toContain(child.id)
+    expect(store.get().sessionData[child.id]).toBeUndefined()
+  })
+
   it('stops watching a child the workspace deleted', () => {
     const store = createAppStore(memoryStorage())
     store.applyBootstrap(bootstrapPayload([top]))
@@ -1092,6 +1102,54 @@ describe('subagent sessions', () => {
     store.unwatchChild(child.id)
     expect(wantedSubscriptions(store.get())).toEqual(['s1'])
     expect(store.get().sessionData[child.id]).toBeUndefined()
+  })
+
+  it('keeps a child until the last of its watchers leaves', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrapPayload([top]))
+    store.watchChild(child.id)
+    store.watchChild(child.id)
+    store.applyFrame(snapshot(child.id, [msg('c1', 'child says', child.id)], 's1'))
+    // A tool row and the viewer can draw the same child at once: the first
+    // one to close must not take the transcript from the other.
+    store.unwatchChild(child.id)
+    expect(store.get().watchedChildren).toEqual([child.id])
+    expect(store.get().sessionData[child.id].messages.map((entry) => entry.id)).toEqual(['c1'])
+    store.unwatchChild(child.id)
+    expect(store.get().watchedChildren).toEqual([])
+    expect(store.get().sessionData[child.id]).toBeUndefined()
+  })
+
+  it('clears the watch counts when the selection changes', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrapPayload([top, { ...top, id: 's2', title: 'Other' }]))
+    store.watchChild(child.id)
+    store.watchChild(child.id)
+    store.selectSession('s2')
+    expect(store.get().watchedChildren).toEqual([])
+    expect(store.get().childWatches).toEqual({})
+    // The rows that unmount after the switch leave their watches; a count
+    // left behind would make the next watch start at two and never unwatch.
+    store.unwatchChild(child.id)
+    store.unwatchChild(child.id)
+    store.watchChild(child.id)
+    expect(store.get().watchedChildren).toEqual([child.id])
+  })
+
+  it('clears the watch counts of a child the gateway refuses', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrapPayload([top]))
+    store.watchChild(child.id)
+    store.watchChild(child.id)
+    store.applyFrame(
+      frame('web_error', { session_id: child.id, code: 'unknown_session', error: 'no such session' }, 6),
+    )
+    expect(store.get().watchedChildren).toEqual([])
+    expect(store.get().childWatches).toEqual({})
+    // The next watch of the announced child starts a fresh subscription.
+    store.applyFrame(runFrame([agentRunOf(child.id)]))
+    store.watchChild(child.id)
+    expect(wantedSubscriptions(store.get())).toEqual(['s1', child.id])
   })
 
   it('stops watching children when the selection changes', () => {

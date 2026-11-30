@@ -11,6 +11,7 @@ import {
 import type { TeamMember, TeamTask } from '../api/wire'
 import { errorText } from '../app/toasts'
 import { isComposingKey } from '../composer/editor/keymap'
+import { useAgentViewer } from '../conversation/agentViewer'
 import { land, useFocusLeave } from '../interactions/focus'
 import { useStore } from '../store/store'
 import { landInPanel, useGone, type SessionPanelServices } from './control'
@@ -26,6 +27,7 @@ import {
   taskStatusText,
   teammatesFor,
   teamProgress,
+  teammateStatusText,
   type TaskState,
 } from './team'
 import { useTwoPress, type TwoPress, type TwoPressState } from './twoPress'
@@ -244,6 +246,7 @@ interface MemberRowProps extends PanelSectionProps {
 function MemberRow({ member, panel, headingId, interrupt }: MemberRowProps) {
   const node = useRef<HTMLLIElement>(null)
   useGone(headingId, node)
+  const openViewer = useAgentViewer()
   const [composing, setComposing] = useState(false)
   // focusMessage is a counter the effect consumes once: the button takes
   // the focus back after the form that held it goes.
@@ -274,6 +277,23 @@ function MemberRow({ member, panel, headingId, interrupt }: MemberRowProps) {
           <span className={styles.memberName}>{member.name}</span>
           {detail === '' ? null : <span className={styles.memberDetail}>{detail}</span>}
         </span>
+        {member.session_id === '' || openViewer === null ? null : (
+          <button
+            type="button"
+            className={styles.action}
+            aria-label={`View ${member.name}`}
+            onClick={() =>
+              openViewer.open({
+                sessionId: member.session_id,
+                name: member.name,
+                status: teammateStatusText(member.status),
+                model: member.model,
+              })
+            }
+          >
+            View
+          </button>
+        )}
         {composing ? null : (
           <button
             ref={messageButton}

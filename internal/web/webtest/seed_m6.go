@@ -114,6 +114,14 @@ func SeedM6(f *Fake, teamDir string, clock time.Time) error {
 		Model: "claude-haiku", Provider: "anthropic",
 		Parts: []message.ContentPart{message.TextContent{Text: "Opening grammar.go."}},
 	})
+	// A teammate's session is a child session too: the viewer watches it the
+	// way it watches a subagent's, and this one has a message to read.
+	f.AddSession(session.Session{ID: "team-m6-alice", ParentSessionID: PanelSession, Title: "alice", CreatedAt: at + 1, UpdatedAt: at + 2})
+	f.AddMessage(message.Message{
+		ID: "team-m6-alice-a", SessionID: "team-m6-alice", Role: message.Assistant, CreatedAt: at + 1, UpdatedAt: at + 1,
+		Model: "claude-sonnet", Provider: "anthropic",
+		Parts: []message.ContentPart{message.TextContent{Text: "Porting Parse onto the token stream."}},
+	})
 	// The s1 jump: a real agent call in s1, named by the subagent's id.
 	f.AddMessage(message.Message{
 		ID: S1Call, SessionID: "s1", Role: message.Assistant, CreatedAt: at + 2, UpdatedAt: at + 2,

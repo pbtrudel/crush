@@ -19,6 +19,15 @@ export function sessionPanel(page: Page) {
   return page.getByRole('complementary', { name: 'Session panel' })
 }
 
+// subagentRow is one subagent's row button in the Subagents section. Its
+// name is its visible text: the agent's name then its state, so a prefix
+// match finds it whatever state the run reports.
+export function subagentRow(page: Page, name: string) {
+  return sessionPanel(page)
+    .getByRole('region', { name: 'Subagents' })
+    .getByRole('button', { name: new RegExp(`^${name}`) })
+}
+
 // panelToggle is the conversation header's toggle. Its name carries the
 // count of running subagents while the panel is hidden, so it is matched by
 // its start.

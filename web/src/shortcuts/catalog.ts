@@ -29,7 +29,8 @@ export const groupTitles: Record<ShortcutGroup, string> = {
 // shows them. Every row is checked against its handler: the reference's own
 // chord (shortcuts/ShortcutsHost), the dialogs, menus and the drawer
 // (interactions/Modal, composer/triggers/menuKeys, composer/ModelPicker,
-// composer/ArgsForm, composer/PlanHandoff, layout/AppFrame), the composer's
+// composer/ReasoningPicker, composer/ArgsForm, composer/PlanHandoff,
+// layout/AppFrame), the composer's
 // keymap, recall and triggers (composer/editor, composer/triggers/detect,
 // composer/draft), the cards (interactions), and the panel's tree, tabs, image
 // preview, divider and session rename (right/, layout/AppFrame,
@@ -100,6 +101,24 @@ export const shortcutCatalog: readonly ShortcutEntry[] = [
     group: 'composer',
     label: 'Choose the model',
     keys: [['Enter'], ['Space']],
+  },
+  {
+    id: 'reasoning.move',
+    group: 'composer',
+    label: 'Move through the reasoning menu without choosing',
+    keys: [['↑'], ['↓'], ['←'], ['→']],
+  },
+  {
+    id: 'reasoning.choose',
+    group: 'composer',
+    label: 'Choose the reasoning setting',
+    keys: [['Enter'], ['Space']],
+  },
+  {
+    id: 'picker.filter',
+    group: 'composer',
+    label: 'Filter the model list by typing, and choose its first match',
+    keys: [['Enter']],
   },
   {
     id: 'menu.move',

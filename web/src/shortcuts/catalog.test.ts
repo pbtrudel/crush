@@ -55,7 +55,7 @@ describe('the shortcut catalog', () => {
     ])
   })
 
-  it('documents the model picker and the word chord', () => {
+  it('documents the model and reasoning pickers and the word chord', () => {
     const word = shortcutCatalog.find((entry) => entry.id === 'composer.word')
     expect(word?.keys).toEqual([
       ['Alt', '←'],
@@ -72,6 +72,17 @@ describe('the shortcut catalog', () => {
       ['Enter'],
       ['Space'],
     ])
+    expect(shortcutCatalog.find((entry) => entry.id === 'reasoning.move')?.keys).toEqual([
+      ['↑'],
+      ['↓'],
+      ['←'],
+      ['→'],
+    ])
+    expect(shortcutCatalog.find((entry) => entry.id === 'reasoning.choose')?.keys).toEqual([
+      ['Enter'],
+      ['Space'],
+    ])
+    expect(shortcutCatalog.find((entry) => entry.id === 'picker.filter')?.keys).toEqual([['Enter']])
   })
 
   // macOS takes the option key for a word at a time: the row drops its Ctrl

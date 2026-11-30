@@ -13,7 +13,7 @@ import { useNow } from './runs'
 import type { PanelSectionDef, PanelSectionProps } from './sections'
 import panelStyles from './SessionPanel.module.css'
 import { useTwoPress, type TwoPress } from './twoPress'
-import { isAbort } from './useJobs'
+import { isAbort } from '../api/abort'
 
 // JobsProgress is the count beside the title, read from the panel's one
 // job read like the body.

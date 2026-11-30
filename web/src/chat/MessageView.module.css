@@ -91,9 +91,17 @@
   font-size: 12px;
 }
 
+/* The error token alone is 4.36:1 on the light page and below AA on the
+ * dark theme's red wash, so the notice's ink mixes toward the far end of
+ * the red ramp in each theme, as the Modal's error ink does. */
 .noticeError {
+  --notice-error-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-900));
   background: var(--dsw-static-red-400-a12);
-  color: var(--dsw-alias-state-error-primary);
+  color: var(--notice-error-fg);
+}
+
+[data-ds-theme='dark'] .noticeError {
+  --notice-error-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100));
 }
 
 .noticeDetails pre {

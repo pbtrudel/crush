@@ -107,10 +107,13 @@ start Crush from a normal WSL terminal where `WSL_DISTRO_NAME` is set.
   commands, skills, MCP prompts and Crush actions (compact, export, goal
   and loop, note, side question); `@` mentions a file; a draft that
   starts with `!` runs a shell command. Attach files by dropping them or
-  with **Attach files**. The model and reasoning picker, the
-  permissions picker (Ask or Auto-approve) and plan mode sit under the
-  field. A prompt sent while a turn runs queues behind it; **Stop**
-  cancels the turn. Each session keeps its own draft in the browser.
+  with **Attach files**. The model menu lists recently used models
+  first and filters by name, id or provider as you type; Enter picks
+  the first match. Beside it sit the reasoning menu (the model's effort
+  levels, or a think switch when it reasons without levels), the
+  permissions picker (Ask or Auto-approve) and plan mode. A prompt sent
+  while a turn runs queues behind it; **Stop** cancels the turn. Each
+  session keeps its own draft in the browser.
 - **Approvals and questions.** A permission request or a question batch
   appears as a card in place of the composer: Enter answers (a request
   flagged as dangerous answers Deny), Escape denies or cancels.
@@ -147,12 +150,13 @@ background, the panel stops reading the job list.
 
 - **Subagents**: each subagent the session started, running ones first,
   with its state and elapsed time, and its own error when it failed.
-  Choosing a subagent the session started directly scrolls the
-  conversation to the call that started it and opens it.
+  Choosing a subagent opens its conversation read-only, live, with
+  **Show the call in the chat** to scroll the conversation to the call
+  that started it and open it. Escape or **Close** returns to the panel.
 - **Shared tasks**: the Agent Team board the session leads, in progress
   first, each task opening to its description, owner and blockers, and
-  the session's teammates with **Message** and **Interrupt** (press
-  twice to confirm).
+  the session's teammates with **View** to read a teammate's
+  conversation, **Message**, and **Interrupt** (press twice to confirm).
 - **Background jobs**: the commands the agent left running in the
   background for this session or its subagents, with their state and
   output. **Stop** (press twice) ends one; the agent is told it ended.
