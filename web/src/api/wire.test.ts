@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import golden from '../../../internal/web/testdata/frames.golden.json'
-import { agentRunSchema, bootstrapSchema, parseFrame, teamStateSchema } from './wire'
+import { agentRunSchema, bootstrapSchema, modelInfoSchema, parseFrame, teamStateSchema } from './wire'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -62,3 +62,23 @@ describe('the bootstrap and the team frame', () => {
     expect(bootstrap.team).toBeUndefined()
   })
 })
+
+describe('modelInfoSchema', () => {
+  // Settings > Models and providers shows the small model beside the main
+  // one, and the gateway sends it with omitempty (internal/web/model.go).
+  it('keeps the small model when the gateway sends one', () => {
+    const info = modelInfoSchema.parse({
+      id: 'm',
+      name: 'M',
+      provider: 'p',
+      context_window: 1,
+      agent_ready: true,
+      small: { id: 's', provider: 'p2' },
+    })
+    expect(info.small).toEqual({ id: 's', provider: 'p2' })
+    expect(
+      modelInfoSchema.parse({ id: 'm', name: 'M', provider: 'p', context_window: 1, agent_ready: true }).small,
+    ).toBeUndefined()
+  })
+})
+

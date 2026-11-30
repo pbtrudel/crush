@@ -70,6 +70,9 @@ export const modelInfoSchema = z
     effort_levels: z.array(z.string()).optional().default([]),
     reasoning_effort: z.string().optional().default(''),
     think: z.boolean().optional().default(false),
+    // small is the small model beside the main one, as model.go sends it
+    // with omitempty: a reference, never a full model (Task 13 carry).
+    small: z.object({ id: z.string(), provider: z.string() }).passthrough().optional(),
   })
   .passthrough()
 export type ModelInfo = z.infer<typeof modelInfoSchema>

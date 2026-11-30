@@ -13,7 +13,7 @@ import {
 } from 'react'
 
 import { isComposingKey } from '../composer/editor/keymap'
-import { land } from '../interactions/focus'
+import { dockCard, land } from '../interactions/focus'
 import { rightToggle, type RightDismissReason } from '../right/control'
 import { createThemeStore, usePaintTheme, type ThemeStore } from '../theme/preference'
 import type { ThemePreference } from '../theme/theme'
@@ -195,7 +195,15 @@ export default function AppFrame({
       return
     }
     coveredDrawer.current = false
-    queueMicrotask(() => land(opener.current))
+    // The drawer's opener is rendered in a narrow frame only, and a card
+    // waiting in the dock is where the keyboard goes (Ruling R17): a frame
+    // that was widened under the dialog, or one with a card, leaves the
+    // dialog's own landing standing (Ruling R23).
+    queueMicrotask(() => {
+      if (opener.current !== null && dockCard() === null) {
+        land(opener.current)
+      }
+    })
   }, [covered])
 
   // stopDrag releases the listeners of the drag in progress, if any.

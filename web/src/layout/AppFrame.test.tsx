@@ -221,6 +221,60 @@ describe('AppFrame', () => {
     expect(document.activeElement, 'no drawer was closed').toBe(watch)
   })
 
+  // Ruling R23: the drawer's hand-back is the narrow frame's answer only.
+  // A dialog that stood over a drawer the person then widened away leaves
+  // the keyboard where the dialog itself put it (the Settings trigger, now
+  // in the sidebar), so the frame lands nothing.
+  it('leaves the keyboard to the dialog when the window widens under it', async () => {
+    const user = userEvent.setup()
+    setMediaQueryMatches(narrowQuery, true)
+    const frame = (covered: boolean) => (
+      <AppFrame sidebar={<p>sidebar</p>} foot={<button type="button">Settings</button>} covered={covered}>
+        <p role="log" tabIndex={-1}>transcript</p>
+      </AppFrame>
+    )
+    const { rerender } = render(frame(false))
+    await user.click(screen.getByRole('button', { name: 'Open sidebar' }))
+    const trigger = screen.getByRole('button', { name: 'Settings' })
+    act(() => trigger.focus())
+    rerender(frame(true))
+    await act(async () => undefined)
+    act(() => setMediaQueryMatches(narrowQuery, false))
+    rerender(frame(false))
+    await act(async () => undefined)
+    expect(trigger, 'the dialog\'s own landing stands').toHaveFocus()
+  })
+
+  // A card waiting in the dock is where the keyboard goes (Ruling R17), so
+  // the drawer's opener does not take it instead.
+  it('leaves the keyboard to a waiting card when the dialog over the drawer closes', async () => {
+    const user = userEvent.setup()
+    setMediaQueryMatches(narrowQuery, true)
+    const frame = (covered: boolean) => (
+      <AppFrame sidebar={<p>sidebar</p>} covered={covered}>
+        <p role="log">transcript</p>
+      </AppFrame>
+    )
+    const { rerender } = render(frame(false))
+    await user.click(screen.getByRole('button', { name: 'Open sidebar' }))
+    rerender(frame(true))
+    await act(async () => undefined)
+    const host = document.createElement('div')
+    const card = document.createElement('section')
+    host.append(card)
+    host.dataset.interactions = ''
+    card.tabIndex = -1
+    document.body.append(host)
+    try {
+      act(() => card.focus())
+      rerender(frame(false))
+      await act(async () => undefined)
+      expect(card, 'the card keeps the keyboard').toHaveFocus()
+    } finally {
+      host.remove()
+    }
+  })
+
   it('returns focus to the opener when the drawer close button is used', async () => {
     const user = userEvent.setup()
     setMediaQueryMatches(narrowQuery, true)
