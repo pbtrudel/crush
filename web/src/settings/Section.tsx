@@ -28,12 +28,14 @@ export function SettingRow({ title, description, error = null, children }: Setti
   )
 }
 
-// SettingsGroup is a titled run of rows inside a section.
+// SettingsGroup is a titled run of rows inside a section. Its heading takes
+// the keyboard when a control inside the group goes and no row is left to
+// hand it to (Ruling R21).
 export function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
   const titleId = useId()
   return (
     <section className={styles.group} aria-labelledby={titleId}>
-      <h4 id={titleId} className={styles.groupTitle}>
+      <h4 id={titleId} className={styles.groupTitle} tabIndex={-1}>
         {title}
       </h4>
       {children}

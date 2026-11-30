@@ -6,7 +6,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HttpError } from '../api/http'
 import type { LspServer, McpServer } from './api'
 import { settingsSections } from './sections'
-import { diagnosticsText, mcpActions, openSignInPage, systemsError, systemsSection } from './SystemsSection'
+import {
+  diagnosticsText,
+  mcpActions,
+  openSignInPage,
+  readFloorMs,
+  systemsError,
+  systemsSection,
+} from './SystemsSection'
 import { fakeSettingsApi, settingsServices } from './testing'
 
 const Systems = systemsSection.Body
@@ -135,7 +142,8 @@ describe('Systems settings', () => {
     expect(api.lspServers).toHaveBeenCalledTimes(1)
     expect(api.mcpServers).toHaveBeenCalledTimes(1)
     act(() => services.store.set({ systemsRevision: 1 }))
-    await vi.waitFor(() => expect(api.lspServers).toHaveBeenCalledTimes(2))
+    // The floor holds the next read to a second after the last one began.
+    await vi.waitFor(() => expect(api.lspServers).toHaveBeenCalledTimes(2), { timeout: 3000 })
     expect(api.mcpServers).toHaveBeenCalledTimes(2)
   })
 
@@ -149,14 +157,55 @@ describe('Systems settings', () => {
           finish = resolve
         }),
     )
-    act(() => services.store.set({ systemsRevision: 1 }))
-    act(() => services.store.set({ systemsRevision: 2 }))
-    act(() => services.store.set({ systemsRevision: 3 }))
-    expect(api.lspServers, 'one read in flight').toHaveBeenCalledTimes(2)
-    await act(async () => finish([]))
-    await vi.waitFor(() => expect(api.lspServers, 'and one trailing read').toHaveBeenCalledTimes(3))
-    await act(async () => finish([]))
-    expect(api.lspServers).toHaveBeenCalledTimes(3)
+    vi.useFakeTimers()
+    try {
+      act(() => services.store.set({ systemsRevision: 1 }))
+      act(() => services.store.set({ systemsRevision: 2 }))
+      act(() => services.store.set({ systemsRevision: 3 }))
+      expect(api.lspServers, 'the floor holds the burst back').toHaveBeenCalledTimes(1)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(readFloorMs)
+      })
+      expect(api.lspServers, 'one read for the whole burst').toHaveBeenCalledTimes(2)
+      act(() => services.store.set({ systemsRevision: 4 }))
+      act(() => services.store.set({ systemsRevision: 5 }))
+      expect(api.lspServers, 'one read in flight').toHaveBeenCalledTimes(2)
+      await act(async () => finish([]))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(readFloorMs)
+      })
+      expect(api.lspServers, 'and one trailing read').toHaveBeenCalledTimes(3)
+      await act(async () => finish([]))
+      expect(api.lspServers).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // Ruling R11 M4's throttle: the trailing read waits out the floor, so a
+  // server that reports every few milliseconds costs about one read a
+  // second, not one per frame.
+  it('keeps a sustained burst to about one read a second', async () => {
+    const { api, services } = mount()
+    await screen.findByRole('group', { name: 'gopls' })
+    expect(api.lspServers).toHaveBeenCalledTimes(1)
+    vi.useFakeTimers()
+    try {
+      for (let frame = 1; frame <= 400; frame += 1) {
+        act(() => services.store.set({ systemsRevision: frame }))
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(5)
+        })
+      }
+      const reads = vi.mocked(api.lspServers).mock.calls.length
+      expect(reads, 'one read per second of frames, not one per frame').toBe(3)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000)
+      })
+      expect(vi.mocked(api.lspServers).mock.calls.length).toBeLessThanOrEqual(5)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('offers each MCP server its own actions', async () => {
@@ -166,6 +215,10 @@ describe('Systems settings', () => {
     await userEvent.click(within(fs).getByRole('button', { name: 'Disable fs' }))
     expect(api.mcpAction).toHaveBeenCalledWith('fs', 'disable')
     const old = screen.getByRole('group', { name: 'old' })
+    // The gateway's disabled flag covers the config and the repository: the
+    // row says one word for it.
+    expect(old).toHaveTextContent('Disabled · 3 tools · 1 prompt')
+    expect(old).not.toHaveTextContent('disabled for this repository')
     await userEvent.click(within(old).getByRole('button', { name: 'Enable old' }))
     expect(api.mcpAction).toHaveBeenCalledWith('old', 'enable')
     const broken = screen.getByRole('group', { name: 'broken' })
@@ -181,8 +234,11 @@ describe('Systems settings', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Sign in to github' }))
     expect(api.mcpAction).toHaveBeenCalledWith('github', 'auth')
     expect(open).toHaveBeenCalledWith('https://github.com/login/oauth', '_blank', 'noopener,noreferrer')
-    // The address is never echoed in a toast.
-    expect(services.toasts.get()).toEqual([])
+    // Ruling R25: a blocked window cannot be told from an opened one, so the
+    // press always says what it asked for - and never repeats the address.
+    expect(services.toasts.get().map((toast) => toast.text)).toEqual([
+      'Opening the sign-in page. If no window opened, sign in from the terminal.',
+    ])
   })
 
   it('opens nothing when the sign-in needs no page', async () => {
@@ -214,20 +270,55 @@ describe('Systems settings', () => {
     )
     vi.mocked(api.lspServers).mockRejectedValue(new Error('down'))
     act(() => services.store.set({ systemsRevision: 2 }))
-    expect(await screen.findByText('The server list could not be refreshed.')).toBeInTheDocument()
+    expect(
+      await screen.findByText('The server list could not be refreshed.', undefined, { timeout: 3000 }),
+    ).toBeInTheDocument()
   })
 
   // Ruling R21: a control that goes takes the keyboard with it, and the
-  // hand-back is the dialog's, not the page's.
-  it('hands the keyboard back when an action takes its row away', async () => {
+  // hand-back stays in the row - the row's own first control, which the new
+  // state rewrote in place.
+  it('keeps the keyboard in the row when its actions change', async () => {
     const { api, dialog } = mount()
+    const github = await screen.findByRole('group', { name: 'github' })
+    vi.mocked(api.mcpServers).mockResolvedValue({
+      servers: servers().map((server) =>
+        server.name === 'github' ? mcp('github', { state: 'disabled', disabled: true }) : server,
+      ),
+      docker: { available: true, enabled: false },
+    })
+    await userEvent.click(within(github).getByRole('button', { name: 'Disable github' }))
+    const enable = await screen.findByRole('button', { name: 'Enable github' }, { timeout: 3000 })
+    await vi.waitFor(() => expect(enable).toHaveFocus(), { timeout: 3000 })
+    expect(dialog.current).not.toHaveFocus()
+  })
+
+  it('hands the keyboard to the next row when the row goes', async () => {
+    const { api } = mount()
     const fs = await screen.findByRole('group', { name: 'fs' })
     vi.mocked(api.mcpServers).mockResolvedValue({
       servers: servers().filter((server) => server.name !== 'fs'),
       docker: { available: true, enabled: false },
     })
     await userEvent.click(within(fs).getByRole('button', { name: 'Disable fs' }))
-    await vi.waitFor(() => expect(screen.queryByRole('group', { name: 'fs' })).toBeNull())
-    expect(dialog.current).toHaveFocus()
+    await vi.waitFor(() => expect(screen.queryByRole('group', { name: 'fs' })).toBeNull(), {
+      timeout: 3000,
+    })
+    expect(screen.getByRole('button', { name: 'Sign in to github' })).toHaveFocus()
+  })
+
+  it('hands the keyboard to the group heading when no row is left', async () => {
+    const { api } = mount()
+    const broken = await screen.findByRole('group', { name: 'broken' })
+    // No Docker control follows, so the group's heading is the last stop.
+    vi.mocked(api.mcpServers).mockResolvedValue({
+      servers: servers().filter((server) => server.name !== 'broken'),
+      docker: { available: false, enabled: false },
+    })
+    await userEvent.click(within(broken).getByRole('button', { name: 'Start broken' }))
+    await vi.waitFor(() => expect(screen.queryByRole('group', { name: 'broken' })).toBeNull(), {
+      timeout: 3000,
+    })
+    expect(screen.getByRole('heading', { name: 'MCP servers' })).toHaveFocus()
   })
 })

@@ -58,6 +58,14 @@ export const startRefusal = 'The language servers could not be started.'
 export const stopRefusal = 'The language servers could not be stopped.'
 export const dockerRefusal = 'The Docker MCP setting could not be changed.'
 
+// signInOpening is what a sign-in press says once it asked the browser for
+// the page: with noopener a blocked window cannot be told from an opened
+// one, so the press always says what it did (Ruling R25). The address is
+// never part of it.
+export const signInOpening = 'Opening the sign-in page. If no window opened, sign in from the terminal.'
+
+const noWebAddress = 'The MCP server did not answer a web address. Open the sign-in from the terminal.'
+
 // systemsError words a refusal the section's way: its own sentence first,
 // then the gateway's, capitalised and closed with a period when the
 // gateway's had no punctuation of its own. A request that never answered
@@ -100,7 +108,17 @@ interface Reader {
   again: boolean
   alive: boolean
   controller: AbortController | null
+  // startedAt is when the last read began and timer the trailing read it
+  // holds back (Ruling R11's throttle).
+  startedAt: number
+  timer: ReturnType<typeof setTimeout> | null
 }
+
+// readFloorMs is the least time between two read starts. A server that
+// reports every few milliseconds would otherwise cost one read per frame:
+// with the floor a sustained burst costs about one read a second, and the
+// last state always lands.
+export const readFloorMs = 1000
 
 // useSystems reads both lists on mount, after each action, and whenever a
 // server frame moves the store's systemsRevision. A burst of frames (every
@@ -110,15 +128,32 @@ interface Reader {
 function useSystems({ services }: SettingsSectionProps, refresh: number): Lists {
   const revision = useStore(services.store, (state) => state.systemsRevision)
   const [lists, setLists] = useState<Lists>({ lsp: null, mcp: null, failed: false })
-  const reader = useRef<Reader>({ busy: false, again: false, alive: true, controller: null })
+  const reader = useRef<Reader>({
+    busy: false,
+    again: false,
+    alive: true,
+    controller: null,
+    startedAt: 0,
+    timer: null,
+  })
   const read = useCallback(
     function read() {
       const state = reader.current
-      if (state.busy) {
+      if (state.busy || state.timer !== null) {
         state.again = true
         return
       }
+      const wait = Math.max(0, readFloorMs - (Date.now() - state.startedAt))
+      if (wait > 0) {
+        state.timer = setTimeout(() => {
+          state.timer = null
+          read()
+        }, wait)
+        return
+      }
+      state.again = false
       state.busy = true
+      state.startedAt = Date.now()
       const controller = new AbortController()
       state.controller = controller
       Promise.all([services.api.lspServers(controller.signal), services.api.mcpServers(controller.signal)])
@@ -152,6 +187,10 @@ function useSystems({ services }: SettingsSectionProps, refresh: number): Lists 
       state.alive = false
       state.again = false
       state.controller?.abort()
+      if (state.timer !== null) {
+        clearTimeout(state.timer)
+        state.timer = null
+      }
     }
   }, [])
   useEffect(() => {
@@ -160,15 +199,50 @@ function useSystems({ services }: SettingsSectionProps, refresh: number): Lists 
   return lists
 }
 
+// actionTargets lists where the keyboard goes when a control goes: the
+// rest of its own row, then the next rows of its group, then the group's
+// heading. It is read while the row still stands, and the hand-back takes
+// the first entry still on the page, so a row whose actions changed keeps
+// the keyboard and a row that went passes it on (Ruling R21).
+function actionTargets(from: HTMLElement): HTMLElement[] {
+  const targets: HTMLElement[] = []
+  const row = from.closest<HTMLElement>('[role="group"]')
+  const section = from.closest<HTMLElement>('section')
+  if (row !== null) {
+    for (const button of row.querySelectorAll<HTMLElement>('button')) {
+      if (button !== from) {
+        targets.push(button)
+      }
+    }
+  }
+  if (row !== null && section !== null) {
+    const rows = [...section.querySelectorAll<HTMLElement>('[role="group"]')]
+    for (const next of rows.slice(rows.indexOf(row) + 1)) {
+      const button = next.querySelector<HTMLElement>('button')
+      if (button !== null) {
+        targets.push(button)
+      }
+    }
+    const heading = section.querySelector<HTMLElement>('h4')
+    if (heading !== null) {
+      targets.push(heading)
+    }
+  }
+  return targets
+}
+
 // ActionButton is one row's control. A control that goes while it holds
-// the keyboard hands it back to the dialog, not to the page (Ruling R21):
-// only when the focus is still nowhere, and only while the dialog stands.
+// the keyboard hands it back into the section, not to the page (Ruling
+// R21): only when the focus is still nowhere, and only while the dialog
+// stands.
 function ActionButton({ label, onClick, children }: { label: string; onClick(): void; children: ReactNode }) {
   const node = useRef<HTMLButtonElement>(null)
   useFocusLeave(node, (held) => {
     if (!held) {
       return
     }
+    const from = node.current
+    const targets = from === null ? [] : actionTargets(from)
     queueMicrotask(() => {
       const focus = document.activeElement
       if (focus !== null && focus !== document.body) {
@@ -177,7 +251,7 @@ function ActionButton({ label, onClick, children }: { label: string; onClick(): 
       if (topDialog() === null) {
         return
       }
-      land(null)
+      land(targets.find((target) => target.isConnected) ?? null)
     })
   })
   return (
@@ -209,15 +283,18 @@ function SystemsBody(props: SettingsSectionProps) {
       return
     }
     // A sign-in answers the page to open, or nothing at all when the flow
-    // needs no browser. The address is never repeated in a toast.
+    // needs no browser.
     perform(mcpRefusal, async () => {
       const answer = await services.api.mcpAction(server.name, 'auth')
-      if (answer.url !== undefined && answer.url !== '' && !openSignInPage(answer.url)) {
-        services.toasts.push(
-          'error',
-          'The MCP server did not answer a web address. Open the sign-in from the terminal.',
-        )
+      const url = answer.url
+      if (url === undefined || url === '') {
+        return
       }
+      if (openSignInPage(url)) {
+        services.toasts.push('info', signInOpening)
+        return
+      }
+      services.toasts.push('error', noWebAddress)
     })
   }
   if (lsp === null || mcp === null) {
@@ -265,17 +342,21 @@ function SystemsBody(props: SettingsSectionProps) {
             key={server.name}
             title={server.name}
             description={[
-              server.state,
+              // The gateway sets disabled for the config and the repository
+              // alike, so the row says one word for both.
+              server.disabled ? 'Disabled' : server.state,
               plural(server.tools, 'tool', 'tools'),
               plural(server.prompts, 'prompt', 'prompts'),
-              ...(server.disabled ? ['disabled for this repository'] : []),
               ...(server.channel ? ['channel'] : []),
             ].join(' · ')}
             error={server.error === '' ? null : server.error}
           >
-            {mcpActions(server).map((action) => (
+            {mcpActions(server).map((action, slot) => (
               <ActionButton
-                key={action}
+                // Keyed by slot, not by action: a state change rewrites the
+                // buttons in place, so the one that holds the keyboard keeps
+                // it and only its label and action change.
+                key={slot}
                 label={
                   action === 'auth' ? `Sign in to ${server.name}` : `${actionText[action]} ${server.name}`
                 }
