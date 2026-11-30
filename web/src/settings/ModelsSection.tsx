@@ -21,9 +21,9 @@ interface Lists {
   providersFailed: boolean
 }
 
-// useSignedIn answers whether the sign-in dialog stands: the two reads
+// useSigningIn answers whether the sign-in dialog stands: the two reads
 // happen again when it closes, which is when either list can change.
-function useSignedIn({ services }: SettingsSectionProps): boolean {
+function useSigningIn({ services }: SettingsSectionProps): boolean {
   return useSyncExternalStore(services.signIn.subscribe, () => services.signIn.get() !== null)
 }
 
@@ -32,7 +32,7 @@ function useSignedIn({ services }: SettingsSectionProps): boolean {
 // note of their own: a gateway that cannot list the providers must not hide
 // the models (Task 13 fix round 1).
 function useLists({ services }: SettingsSectionProps): Lists {
-  const signingIn = useSignedIn({ services })
+  const signingIn = useSigningIn({ services })
   const [choices, setChoices] = useState<ModelChoice[] | null>(null)
   const [choicesFailed, setChoicesFailed] = useState(false)
   const [providers, setProviders] = useState<SignInTarget[] | null>(null)
@@ -75,6 +75,8 @@ function useLists({ services }: SettingsSectionProps): Lists {
 // switchRefusal is the section's own sentence for a refused switch, with
 // the gateway's after it as a detail when it gave one, capitalised: a
 // lowercase gateway sentence must never be the whole toast (Ruling R24).
+// A detail the gateway left without punctuation gets a period, so the
+// toast always closes its sentence.
 export const switchRefusal = 'The model could not be switched.'
 
 export function switchError(cause: unknown): string {
@@ -82,7 +84,7 @@ export function switchError(cause: unknown): string {
     return switchRefusal
   }
   const detail = cause.message.charAt(0).toUpperCase() + cause.message.slice(1)
-  return `${switchRefusal} ${detail}`
+  return `${switchRefusal} ${/[.!?]$/.test(detail) ? detail : `${detail}.`}`
 }
 
 function ModelSelect({

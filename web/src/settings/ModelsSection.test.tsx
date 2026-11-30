@@ -7,7 +7,7 @@ import { HttpError } from '../api/http'
 import { bootstrapSchema } from '../api/wire'
 import type { ModelChoice } from '../composer/api'
 import Modal from '../interactions/Modal'
-import { choiceKey, modelsSection } from './ModelsSection'
+import { choiceKey, modelsSection, switchError } from './ModelsSection'
 import type { SettingsServices } from './services'
 import { fakeSettingsApi, settingsServices } from './testing'
 
@@ -87,7 +87,7 @@ describe('Models and providers', () => {
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Small model' }), 'GPT')
     expect(value.api.selectModel).toHaveBeenCalledWith('small', 'openai', 'gpt')
     expect(value.toasts.get().map((toast) => toast.text)).toEqual([
-      'The model could not be switched. The agent is busy',
+      'The model could not be switched. The agent is busy.',
     ])
     expect(screen.getByRole('combobox', { name: 'Small model' }), 'a refused switch shows the model in use').toHaveDisplayValue('Claude Haiku')
   })
@@ -117,6 +117,18 @@ describe('Models and providers', () => {
     )
     expect(main, 'the model frame enables the select').toBeEnabled()
     expect(screen.queryByText(/Finish setting up Crush in the terminal/)).toBeNull()
+  })
+
+  // Task 14 carry: a detail the gateway left without punctuation gets a
+  // period, and one that ends its own sentence keeps it.
+  it('closes the gateway detail whatever punctuation it had', () => {
+    expect(switchError(new HttpError(409, 'busy', 'the agent is busy'))).toBe(
+      'The model could not be switched. The agent is busy.',
+    )
+    expect(switchError(new HttpError(409, 'busy', 'Try again in a moment.'))).toBe(
+      'The model could not be switched. Try again in a moment.',
+    )
+    expect(switchError(new HttpError(409, 'busy', ''))).toBe('The model could not be switched.')
   })
 
   it('says only its own sentence when the gateway gave none', async () => {
