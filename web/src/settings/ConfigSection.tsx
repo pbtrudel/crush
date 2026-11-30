@@ -5,6 +5,7 @@ import { useTwoPress, type TwoPressState } from '../panel/twoPress'
 import { useStore } from '../store/store'
 import type { ConfigInfo } from './api'
 import {
+  actionPerformer,
   refusalText,
   SettingRow,
   SettingsButton,
@@ -140,18 +141,7 @@ function ConfigBody(props: SettingsSectionProps) {
       stopButton.current?.focus()
     }
   }, [stopState])
-  // perform runs one action, says it is done when it is, words a refusal
-  // its own way, and reads the lists again either way.
-  const perform = (refusal: string, run: () => Promise<unknown>, done?: string) => {
-    run()
-      .then(() => {
-        if (done !== undefined) {
-          services.toasts.push('info', done)
-        }
-      })
-      .catch((cause: unknown) => services.toasts.push('error', refusalText(refusal, cause)))
-      .finally(() => setRefresh((count) => count + 1))
-  }
+  const perform = actionPerformer(services, () => setRefresh((count) => count + 1))
   // initialize opens the session the project notes are written in, which is
   // where the person wants to be next. One press starts one run: the button
   // is aria-disabled and ignores the presses that land while it is out.

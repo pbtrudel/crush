@@ -2,6 +2,7 @@ import { createContext, useContext, useId, useRef, type ReactNode } from 'react'
 
 import { errorText } from '../app/toasts'
 import { land, topDialog, useFocusLeave } from '../interactions/focus'
+import type { SettingsServices } from './services'
 import styles from './Settings.module.css'
 
 export interface SettingRowProps {
@@ -66,6 +67,22 @@ export function SettingsGroup({ title, children }: { title: string; children: Re
       {children}
     </section>
   )
+}
+
+// actionPerformer builds a section's action runner: it runs one action, says
+// it is done when it is, words a refusal the section's own way, and reads the
+// section's lists again either way.
+export function actionPerformer(services: SettingsServices, refresh: () => void) {
+  return (refusal: string, run: () => Promise<unknown>, done?: string) => {
+    run()
+      .then(() => {
+        if (done !== undefined) {
+          services.toasts.push('info', done)
+        }
+      })
+      .catch((cause: unknown) => services.toasts.push('error', refusalText(refusal, cause)))
+      .finally(refresh)
+  }
 }
 
 // refusalText words a refused action the settings way: its own sentence

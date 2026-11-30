@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useStore } from '../store/store'
 import { lspStateText, type LspServer, type McpAction, type McpList, type McpServer } from './api'
-import { SettingRow, SettingsButton, SettingsGroup, refusalText } from './Section'
+import { actionPerformer, SettingRow, SettingsButton, SettingsGroup } from './Section'
 import type { SettingsSectionDef, SettingsSectionProps } from './sections'
 import styles from './Settings.module.css'
 
@@ -226,18 +226,7 @@ function SystemsBody(props: SettingsSectionProps) {
   const { services } = props
   const [refresh, setRefresh] = useState(0)
   const { lsp, mcp, failed } = useSystems(props, refresh)
-  // perform runs one action, says it is done when it is, words a refusal
-  // its own way, and reads the lists again either way.
-  const perform = (refusal: string, run: () => Promise<unknown>, done?: string) => {
-    run()
-      .then(() => {
-        if (done !== undefined) {
-          services.toasts.push('info', done)
-        }
-      })
-      .catch((cause: unknown) => services.toasts.push('error', refusalText(refusal, cause)))
-      .finally(() => setRefresh((count) => count + 1))
-  }
+  const perform = actionPerformer(services, () => setRefresh((count) => count + 1))
   const mcpAct = (server: McpServer, action: McpAction) => {
     if (action !== 'auth') {
       perform(mcpRefusal, () => services.api.mcpAction(server.name, action))

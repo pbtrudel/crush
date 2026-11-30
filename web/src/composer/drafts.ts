@@ -144,8 +144,6 @@ export function saveDraft(storage: Storage, sessionId: string | null, draft: Dra
   return writeBounded(storage, drafts, key)
 }
 
-// pruneDrafts forgets the drafts of sessions the gateway no longer lists,
-// so the map does not grow with every session the workspace ever had.
 // clearDrafts forgets every saved draft, Settings' "Clear saved drafts".
 // The draft in an open composer stays on screen until it is sent or
 // cleared, and saves again on its next edit.
@@ -158,6 +156,8 @@ export function clearDrafts(storage: Storage): boolean {
   }
 }
 
+// pruneDrafts forgets the drafts of sessions the gateway no longer lists,
+// so the map does not grow with every session the workspace ever had.
 export function pruneDrafts(storage: Storage, liveIds: readonly string[]): void {
   const drafts = readAll(storage)
   const live = new Set([...liveIds, newSessionKey])
