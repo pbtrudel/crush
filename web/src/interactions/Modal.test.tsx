@@ -136,7 +136,51 @@ function StackedDialogsHarness() {
   )
 }
 
+// HeadingHarness stands a heading the tab order skips, the way a hand-back
+// leaves the focus on a settings group's heading (Ruling R21): the dialog
+// has to wrap around it.
+function HeadingHarness({ at }: { at: 'middle' | 'end' }) {
+  const heading = (
+    <h3 tabIndex={-1} aria-label="Deep heading">
+      Deep
+    </h3>
+  )
+  return (
+    <Modal labelledBy="t" onEscape={() => undefined}>
+      <h2 id="t">Unlock</h2>
+      <input aria-label="Passphrase" data-autofocus="" />
+      {at === 'middle' ? heading : null}
+      <button type="button">{'Close'}</button>
+      {at === 'end' ? heading : null}
+    </Modal>
+  )
+}
+
 describe('Modal', () => {
+  // A heading a hand-back focused is not in the tab order: Tab and Shift+Tab
+  // follow where it sits, so the dialog still holds the keyboard.
+  it('wraps from a heading after every item', () => {
+    render(<HeadingHarness at="end" />)
+    const heading = screen.getByRole('heading', { name: 'Deep heading' })
+    heading.focus()
+    fireEvent.keyDown(heading, { key: 'Tab' })
+    expect(screen.getByLabelText('Passphrase')).toHaveFocus()
+    heading.focus()
+    fireEvent.keyDown(heading, { key: 'Tab', shiftKey: true })
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus()
+  })
+
+  it('tabs from a heading between two items by where it sits', () => {
+    render(<HeadingHarness at="middle" />)
+    const heading = screen.getByRole('heading', { name: 'Deep heading' })
+    heading.focus()
+    fireEvent.keyDown(heading, { key: 'Tab' })
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus()
+    heading.focus()
+    fireEvent.keyDown(heading, { key: 'Tab', shiftKey: true })
+    expect(screen.getByLabelText('Passphrase')).toHaveFocus()
+  })
+
   it('takes the focus, keeps Tab inside and gives the focus back', async () => {
     render(<Harness />)
     const opener = screen.getByRole('button', { name: 'Open' })

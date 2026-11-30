@@ -1,6 +1,6 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createRef } from 'react'
+import { createRef, StrictMode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { HttpError } from '../api/http'
@@ -203,6 +203,60 @@ describe('Systems settings', () => {
         await vi.advanceTimersByTimeAsync(2000)
       })
       expect(vi.mocked(api.lspServers).mock.calls.length).toBeLessThanOrEqual(5)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // Ruling R26: only a frame's read waits out the floor. A read the person's
+  // own action asks for starts as soon as nothing is in flight, even when a
+  // floored read is still waiting to begin.
+  it('starts an action\'s read at once, without the floor', async () => {
+    const { api, services } = mount()
+    await screen.findByRole('group', { name: 'gopls' })
+    expect(api.lspServers).toHaveBeenCalledTimes(1)
+    vi.useFakeTimers()
+    try {
+      act(() => services.store.set({ systemsRevision: 1 }))
+      expect(api.lspServers, 'the frame read waits for the floor').toHaveBeenCalledTimes(1)
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Refresh fs' }))
+      })
+      expect(api.lspServers, 'the action read does not wait').toHaveBeenCalledTimes(2)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(readFloorMs * 2)
+      })
+      expect(api.lspServers, 'the frame read the action replaced is gone').toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows the list on a StrictMode mount without the floor', async () => {
+    vi.useFakeTimers()
+    try {
+      const api = fakeSettingsApi()
+      vi.mocked(api.lspServers).mockResolvedValue([gopls])
+      vi.mocked(api.mcpServers).mockResolvedValue({
+        servers: servers(),
+        docker: { available: true, enabled: false },
+      })
+      const services = settingsServices({ api })
+      const dialog = createRef<HTMLDivElement>()
+      render(
+        <StrictMode>
+          <div ref={dialog} role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1}>
+            <Systems services={services} />
+          </div>
+        </StrictMode>,
+      )
+      await act(async () => undefined)
+      expect(screen.getByRole('group', { name: 'gopls' }), 'the remount reads at once').toBeInTheDocument()
+      expect(api.lspServers, 'the remount reads at once').toHaveBeenCalledTimes(2)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(readFloorMs * 2)
+      })
+      expect(api.lspServers, 'and nothing is read again').toHaveBeenCalledTimes(2)
     } finally {
       vi.useRealTimers()
     }

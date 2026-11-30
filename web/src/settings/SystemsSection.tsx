@@ -103,9 +103,11 @@ interface Lists {
 }
 
 interface Reader {
-  // busy is a read in flight; again is a read asked for meanwhile.
+  // busy is a read in flight; again is a read asked for meanwhile, and
+  // againFloored whether every request behind it was a server frame's.
   busy: boolean
   again: boolean
+  againFloored: boolean
   alive: boolean
   controller: AbortController | null
   // startedAt is when the last read began and timer the trailing read it
@@ -131,27 +133,45 @@ function useSystems({ services }: SettingsSectionProps, refresh: number): Lists 
   const reader = useRef<Reader>({
     busy: false,
     again: false,
+    againFloored: false,
     alive: true,
     controller: null,
     startedAt: 0,
     timer: null,
   })
   const read = useCallback(
-    function read() {
+    function read(floored: boolean) {
       const state = reader.current
-      if (state.busy || state.timer !== null) {
+      // note records a request that has to wait: the trailing read is
+      // floored only when every request behind it was.
+      const note = () => {
+        state.againFloored = state.again ? state.againFloored && floored : floored
         state.again = true
+      }
+      if (state.busy) {
+        note()
         return
       }
-      const wait = Math.max(0, readFloorMs - (Date.now() - state.startedAt))
+      if (state.timer !== null) {
+        if (floored) {
+          note()
+          return
+        }
+        // Ruling R26: a read the person's own action asks for does not wait
+        // for the floor a server frame's read is held by.
+        clearTimeout(state.timer)
+        state.timer = null
+      }
+      const wait = floored ? Math.max(0, readFloorMs - (Date.now() - state.startedAt)) : 0
       if (wait > 0) {
         state.timer = setTimeout(() => {
           state.timer = null
-          read()
+          read(true)
         }, wait)
         return
       }
       state.again = false
+      state.againFloored = false
       state.busy = true
       state.startedAt = Date.now()
       const controller = new AbortController()
@@ -171,8 +191,10 @@ function useSystems({ services }: SettingsSectionProps, refresh: number): Lists 
           state.busy = false
           state.controller = null
           if (state.alive && state.again) {
+            const next = state.againFloored
             state.again = false
-            read()
+            state.againFloored = false
+            read(next)
           }
         })
     },
@@ -186,6 +208,7 @@ function useSystems({ services }: SettingsSectionProps, refresh: number): Lists 
     return () => {
       state.alive = false
       state.again = false
+      state.againFloored = false
       state.controller?.abort()
       if (state.timer !== null) {
         clearTimeout(state.timer)
@@ -193,9 +216,21 @@ function useSystems({ services }: SettingsSectionProps, refresh: number): Lists 
       }
     }
   }, [])
+  // The mount and an action's own refresh read at once; only a frame's
+  // read waits for the floor (Ruling R26).
   useEffect(() => {
-    read()
-  }, [read, refresh, revision])
+    read(false)
+  }, [read, refresh])
+  // The revision the mount already read is not a frame: StrictMode's second
+  // effect run finds it unchanged and reads nothing.
+  const seenRevision = useRef(revision)
+  useEffect(() => {
+    if (seenRevision.current === revision) {
+      return
+    }
+    seenRevision.current = revision
+    read(true)
+  }, [read, revision])
   return lists
 }
 

@@ -16,6 +16,11 @@ export interface ModalProps {
   children: ReactNode
 }
 
+// follows reports whether later stands after earlier in the document.
+function follows(later: HTMLElement, earlier: HTMLElement): boolean {
+  return (earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+}
+
 const focusable =
   'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
 
@@ -134,13 +139,30 @@ export default function Modal({
     }
     const first = items[0]
     const last = items[items.length - 1]
-    if (event.shiftKey && (document.activeElement === first || document.activeElement === node)) {
+    const active = document.activeElement
+    if (event.shiftKey && (active === first || active === node)) {
       event.preventDefault()
       last.focus()
-    } else if (!event.shiftKey && document.activeElement === last) {
+      return
+    }
+    if (!event.shiftKey && active === last) {
       event.preventDefault()
       first.focus()
+      return
     }
+    if (active !== null && items.includes(active as HTMLElement)) {
+      // A Tab between two items is the browser's business.
+      return
+    }
+    // The focus is on something the tab order skips (a heading a hand-back
+    // put it on, Ruling R21): the wrap follows where it sits, so the dialog
+    // still holds the keyboard.
+    const from = active as HTMLElement | null
+    const following = from === null ? items : items.filter((item) => follows(item, from))
+    const preceding = from === null ? items : items.filter((item) => follows(from, item))
+    event.preventDefault()
+    const target = event.shiftKey ? (preceding[preceding.length - 1] ?? last) : (following[0] ?? first)
+    target.focus()
   }
 
   return (
