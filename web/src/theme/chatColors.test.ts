@@ -19,6 +19,7 @@ const lightCaps = vars(caps, 'light')
 const darkCaps = vars(caps, 'dark')
 const lightCopy = vars(copy, 'light')
 const lightMessage = vars(message, 'light')
+const darkMessage = vars(message, 'dark')
 const lightMarkdown = vars(markdown, 'light')
 const darkMarkdown = vars(markdown, 'dark')
 
@@ -86,6 +87,35 @@ describe('chat colours', () => {
     const darkSurface = rgbOf('var(--dsw-alias-bg-layer-2)', dark)
     const darkInk = rgbOf('var(--dsw-alias-label-primary)', dark)
     expect(contrast(blend(darkInk, darkSurface, fade), darkSurface)).toBeGreaterThanOrEqual(4.5)
+  })
+
+  // A turn that stopped with an error paints the notice ink on the red wash.
+  // The theme's error token is 4.36:1 on the light page, so each theme mixes
+  // the ink toward the far end of the red ramp.
+  it('keeps the turn notice’s error ink at 4.5:1 on its wash', () => {
+    const lightInk = lightMessage.get('notice-error-fg') ?? ''
+    const darkInk = darkMessage.get('notice-error-fg') ?? ''
+    expect(lightInk).toBe(
+      'color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-900))',
+    )
+    expect(darkInk).toBe(
+      'color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100))',
+    )
+    const cases = [
+      [light, 'light', lightInk],
+      [dark, 'dark', darkInk],
+    ] as const
+    for (const [sheet, theme, ink] of cases) {
+      const wash = rgbOf('var(--dsw-static-red-400)', sheet)
+      for (const surface of [
+        'var(--dsw-alias-bg-base)',
+        'var(--dsw-alias-bg-layer-1)',
+        'var(--dsw-alias-bg-layer-2)',
+      ]) {
+        const blended = blend(wash, rgbOf(surface, sheet), 0.12)
+        expect(contrast(rgbOf(ink, sheet), blended), `${theme} ${surface}`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
   })
 
   // The light business token is 4.23:1 on the page; the darker mix reaches

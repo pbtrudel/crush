@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { writeFileSync } from 'node:fs'
 
-import { openPanelSession, sessionPanel } from './support/panels'
+import { openPanelSession, runningChild, sessionPanel } from './support/panels'
 import { expect, hideSessionPanel, test } from './support/webfake'
 
 test.beforeEach(({ page }) => hideSessionPanel(page))
@@ -614,6 +614,28 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(panel).toContainText('Map the tokenizer')
     expect(await seriousViolations(page)).toEqual([])
     expect(violations, `the ${theme} session panel overlay broke the content security policy`).toEqual([])
+  })
+
+  test(`the agent viewer has no serious violations (${theme})`, async ({ page, panelApp }) => {
+    const violations = await watchCsp(page)
+    await openPanelSession(page, panelApp)
+    if (theme === 'dark') {
+      await darkTheme(page)
+    }
+    await page.getByRole('button', { name: /^Session panel/ }).click()
+    const panel = sessionPanel(page)
+    await panel.getByRole('button', { name: `View ${runningChild}` }).click()
+    const viewer = page.getByRole('dialog', { name: runningChild })
+    await expect(viewer.getByText('Scanning lexer.go for the entry points.')).toBeVisible()
+    expect(await seriousViolations(page)).toEqual([])
+
+    // A teammate's viewer carries its status and model in the header.
+    await page.keyboard.press('Escape')
+    await panel.getByRole('button', { name: 'View alice' }).click()
+    const teammate = page.getByRole('dialog', { name: 'alice' })
+    await expect(teammate.getByText('Porting Parse onto the token stream.')).toBeVisible()
+    expect(await seriousViolations(page)).toEqual([])
+    expect(violations, `the ${theme} agent viewer broke the content security policy`).toEqual([])
   })
 
   test(`every Settings section and the shortcuts reference have no serious violations (${theme})`, async ({

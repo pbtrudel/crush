@@ -55,3 +55,19 @@ export function teamProgress(tasks: readonly TeamTask[]): string {
     ...(pending > 0 ? [`${pending} pending`] : []),
   ].join(' · ')
 }
+
+// teammateStatusText is a member's status in words, as the agent viewer's
+// header shows it. A status a later gateway adds reads as it is.
+export function teammateStatusText(status: string): string {
+  switch (status) {
+    case 'running':
+      return 'Running'
+    case 'provisioning':
+      return 'Provisioning'
+    case 'failed':
+      return 'Failed'
+    case 'inactive':
+      return 'Inactive'
+  }
+  return status === '' ? 'Unknown' : status
+}

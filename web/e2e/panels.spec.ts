@@ -195,12 +195,52 @@ test('lays the panel over a narrow conversation, and Escape hands the focus back
   await expect(panelToggle(page)).toBeFocused()
 })
 
+test('views a subagent’s conversation read-only and hands the focus back on Escape', async ({
+  page,
+  panelApp,
+}) => {
+  await openPanelSession(page, panelApp)
+  const panel = sessionPanel(page)
+  await expect(panel).toHaveAttribute('data-session-panel', 'docked')
+  const view = panel.getByRole('button', { name: `View ${runningChild}` })
+  await view.click()
+  const dialog = page.getByRole('dialog', { name: runningChild })
+  await expect(dialog).toBeVisible()
+  // The child's own transcript, and nothing to type into.
+  await expect(dialog).toContainText('Running')
+  await expect(dialog.getByText('Scanning lexer.go for the entry points.')).toBeVisible()
+  await expect(dialog.getByRole('textbox')).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(view).toBeFocused()
+})
+
+test('views a teammate’s conversation from its View button', async ({ page, panelApp }) => {
+  await openPanelSession(page, panelApp)
+  const panel = sessionPanel(page)
+  await expect(panel).toHaveAttribute('data-session-panel', 'docked')
+  await panel.getByRole('button', { name: 'View alice' }).click()
+  const dialog = page.getByRole('dialog', { name: 'alice' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('Running')
+  await expect(dialog).toContainText('claude-sonnet')
+  await expect(dialog.getByText('Porting Parse onto the token stream.')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Show the call in the chat' })).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'View alice' })).toBeFocused()
+})
+
 test('jumps from a subagent to the call that started it', async ({ page, panelApp }) => {
   await openPanelSession(page, panelApp, 1000)
   await panelToggle(page).click()
   await sessionPanel(page)
-    .getByRole('button', { name: `Show ${runningChild} in the conversation` })
+    .getByRole('button', { name: `View ${runningChild}` })
     .click()
+  const dialog = page.getByRole('dialog', { name: runningChild })
+  await dialog.getByRole('button', { name: 'Show the call in the chat' }).click()
+  await expect(dialog).toHaveCount(0)
   await expect(sessionPanel(page), 'the overlay makes way for the call').toHaveCount(0)
   const call = page.getByTestId('conversation-log').locator('[data-call-id="m6-tc-agent"] > button')
   await expect(call).toHaveAttribute('aria-expanded', 'true')
@@ -215,7 +255,11 @@ test('jumps from an s1 subagent to the call its session id names', async ({ page
   const panel = sessionPanel(page)
   await expect(panel).toHaveAttribute('data-session-panel', 'overlay')
   // The m6 seed gives s1 a subagent named by a real call in its own log.
-  await panel.getByRole('button', { name: 'Show Map the parser in the conversation' }).click()
+  await panel.getByRole('button', { name: 'View Map the parser' }).click()
+  await page
+    .getByRole('dialog', { name: 'Map the parser' })
+    .getByRole('button', { name: 'Show the call in the chat' })
+    .click()
   const call = page.getByTestId('conversation-log').locator('[data-call-id="s1-m6-tc-agent"] > button')
   await expect(call).toHaveAttribute('aria-expanded', 'true')
   await expect(call).toBeFocused()

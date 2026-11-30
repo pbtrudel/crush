@@ -17,6 +17,8 @@ import SessionPanelToggle from '../panel/SessionPanelToggle'
 import RightToggle from '../right/RightToggle'
 import type { WireMessage } from '../store/app'
 import { ToolEnvironmentContext } from '../tools/environment'
+import AgentViewer from './AgentViewer'
+import { AgentViewerContext, type AgentViewerRequest } from './agentViewer'
 import EndOfTurn, { retryReason } from './EndOfTurn'
 import type { FollowHold } from './followHold'
 import ReplyStatus from './ReplyStatus'
@@ -145,6 +147,12 @@ function Log({
   const pinned = useRef(true)
   const shape = useRef<Shape | null>(null)
   const [away, setAway] = useState(false)
+  // viewed is the child conversation the session panel opened, or null. A
+  // new session remounts this log (Conversation keys it), which closes the
+  // viewer with the parent it belonged to.
+  const [viewed, setViewed] = useState<AgentViewerRequest | null>(null)
+  const openViewer = useCallback((request: AgentViewerRequest) => setViewed(request), [])
+  const closeViewer = useCallback(() => setViewed(null), [])
 
   // The index is rebuilt only when a result changes, so a streamed token
   // renders the message it lands in and no other.
@@ -525,7 +533,10 @@ function Log({
               Back to bottom
             </button>
           ) : null}
-          <SessionPanelHost />
+          <AgentViewerContext.Provider value={openViewer}>
+            <SessionPanelHost />
+            <AgentViewer request={viewed} onClose={closeViewer} />
+          </AgentViewerContext.Provider>
         </div>
         <ReplyStatus status={status} finish={lastFinish} />
       </section>

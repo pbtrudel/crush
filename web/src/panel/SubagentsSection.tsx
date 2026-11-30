@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from 'react'
 
 import type { WebError } from '../api/wire'
-import { callNotOnScreen, useConversationReveal } from '../conversation/reveal'
+import { useAgentViewer } from '../conversation/agentViewer'
+import { useConversationReveal } from '../conversation/reveal'
 import { useFocusLeave } from '../interactions/focus'
 import { useStore } from '../store/store'
 import { landInPanel } from './control'
@@ -35,18 +36,31 @@ function SubagentsBody(props: PanelSectionProps) {
   const childErrors = useStore(panel.store, (state) => state.childErrors)
   const now = useNow(rows.some((row) => runState(row.run) === 'running'))
   const reveal = useConversationReveal()
+  const openViewer = useAgentViewer()
   const [unfolded, setUnfolded] = useState(false)
   // The roster draws no section without rows (isEmpty below), so the body
   // always has one.
   const folds = foldable(rows.length)
   const shown = folds && !unfolded ? rows.slice(0, foldLimit) : rows
+  // Every row opens the viewer for its child conversation. The viewer
+  // carries the call's jump for a subagent whose id names one.
   const show = (row: RunRow) => {
     const call = callOf(row.run.session_id)
-    if (call === null || reveal === null || !reveal.reveal(call.messageId, call.callId)) {
-      panel.toasts.push('info', callNotOnScreen)
-      return
-    }
-    dismiss()
+    openViewer?.({
+      sessionId: row.run.session_id,
+      name: row.run.name === '' ? 'Subagent' : row.run.name,
+      status: runStatusText[runState(row.run)],
+      revealCall:
+        call !== null && reveal !== null
+          ? () => {
+              if (!reveal.reveal(call.messageId, call.callId)) {
+                return false
+              }
+              dismiss()
+              return true
+            }
+          : undefined,
+    })
   }
   return (
     <>
@@ -58,9 +72,7 @@ function SubagentsBody(props: PanelSectionProps) {
               headingId={headingId}
               now={now}
               error={childErrors[row.run.session_id] ?? null}
-              onShow={
-                row.depth === 0 && callOf(row.run.session_id) !== null && reveal !== null ? () => show(row) : null
-              }
+              onOpen={openViewer === null ? null : () => show(row)}
             />
           </li>
         ))}
@@ -82,10 +94,10 @@ interface RunLineProps {
   headingId: string
   now: number
   error: WebError | null
-  onShow: (() => void) | null
+  onOpen: (() => void) | null
 }
 
-function RunLine({ row, headingId, now, error, onShow }: RunLineProps) {
+function RunLine({ row, headingId, now, error, onOpen }: RunLineProps) {
   const node = useRef<HTMLDivElement>(null)
   // A run that leaves the registry takes its row with it, and the focus
   // goes with it in Chrome without a blur: the section's heading takes the
@@ -113,10 +125,10 @@ function RunLine({ row, headingId, now, error, onShow }: RunLineProps) {
   )
   return (
     <div ref={node} data-session-panel-row="" data-depth={row.depth}>
-      {onShow === null ? (
+      {onOpen === null ? (
         <div data-row-part="body">{body}</div>
       ) : (
-        <button type="button" data-row-part="body" aria-label={`Show ${name} in the conversation`} onClick={onShow}>
+        <button type="button" data-row-part="body" aria-label={`View ${name}`} onClick={onOpen}>
           {body}
         </button>
       )}
