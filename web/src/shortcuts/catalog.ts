@@ -74,11 +74,23 @@ export const shortcutCatalog: readonly ShortcutEntry[] = [
   {
     id: 'composer.word',
     group: 'composer',
-    label: 'Move a word at a time, over a chip',
+    label: 'Move a word at a time, over a chip (Ctrl+arrow too)',
     keys: [
-      ['Ctrl', '←'],
-      ['Ctrl', '→'],
+      ['Alt', '←'],
+      ['Alt', '→'],
     ],
+  },
+  {
+    id: 'picker.move',
+    group: 'composer',
+    label: 'Move through the model list without choosing',
+    keys: [['↑'], ['↓'], ['←'], ['→']],
+  },
+  {
+    id: 'picker.choose',
+    group: 'composer',
+    label: 'Choose the model',
+    keys: [['Enter'], ['Space']],
   },
   {
     id: 'menu.move',
@@ -105,7 +117,18 @@ export const shortcutCatalog: readonly ShortcutEntry[] = [
     label: 'Deny a request, or cancel the questions',
     keys: [['Esc']],
   },
-  { id: 'pane.close', group: 'panels', label: 'Close the side panel tab', keys: [['Delete']] },
+  {
+    id: 'pane.move',
+    group: 'panels',
+    label: 'Move through the side panel tabs',
+    keys: [['←'], ['→'], ['Home'], ['End']],
+  },
+  {
+    id: 'pane.close',
+    group: 'panels',
+    label: 'Close the side panel tab',
+    keys: [['Delete'], ['Backspace']],
+  },
   {
     id: 'tree.move',
     group: 'panels',
@@ -153,6 +176,9 @@ export const shortcutCatalog: readonly ShortcutEntry[] = [
 export function keyLabel(key: string, mac: boolean): string {
   if (key === 'Mod') {
     return mac ? '⌘' : 'Ctrl'
+  }
+  if (key === 'Alt') {
+    return mac ? '⌥' : 'Alt'
   }
   return key
 }

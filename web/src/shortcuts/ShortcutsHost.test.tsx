@@ -7,7 +7,15 @@ import Modal from '../interactions/Modal'
 import { createShortcutsLauncher, type ShortcutsLauncher } from './launcher'
 import ShortcutsHost, { useShortcutKeys } from './ShortcutsHost'
 
-function Harness({ launcher, other = false }: { launcher: ShortcutsLauncher; other?: boolean }) {
+function Harness({
+  launcher,
+  other = false,
+  settings = false,
+}: {
+  launcher: ShortcutsLauncher
+  other?: boolean
+  settings?: boolean
+}) {
   useShortcutKeys(launcher, false)
   const openId = useSyncExternalStore(launcher.subscribe, launcher.get)
   return (
@@ -16,6 +24,13 @@ function Harness({ launcher, other = false }: { launcher: ShortcutsLauncher; oth
       {other ? (
         <Modal labelledBy="other">
           <h2 id="other">Other dialog</h2>
+        </Modal>
+      ) : null}
+      {settings ? (
+        <Modal labelledBy="settings">
+          <div data-settings-dialog="">
+            <h2 id="settings">Settings</h2>
+          </div>
         </Modal>
       ) : null}
       {openId === null ? null : <ShortcutsHost key={openId} launcher={launcher} />}
@@ -70,6 +85,19 @@ describe('the Mod+/ key', () => {
     render(<Harness launcher={launcher} other />)
     press()
     expect(launcher.get(), 'another dialog owns the keyboard').toBeNull()
+  })
+
+  // Ruling R28: Settings is the one dialog the chord reaches through, so
+  // the reference opens over it and the same chord closes it again.
+  it('opens over Settings and toggles there', async () => {
+    const launcher = createShortcutsLauncher()
+    render(<Harness launcher={launcher} settings />)
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument()
+    press()
+    expect(launcher.get(), 'Settings lets the chord through').not.toBeNull()
+    expect(await screen.findByRole('searchbox', { name: 'Search shortcuts' })).toBeInTheDocument()
+    press()
+    expect(launcher.get(), 'the same chord closes it').toBeNull()
   })
 
   // The composer binds keys of its own, but it has no use for this chord:

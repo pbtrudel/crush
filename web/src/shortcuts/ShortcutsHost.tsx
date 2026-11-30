@@ -38,8 +38,14 @@ export function useShortcutKeys(launcher: ShortcutsLauncher, mac: boolean = isMa
       if (event.defaultPrevented || event.repeat || isComposingKey(event) || !isReferenceChord(event, mac)) {
         return
       }
+      // Settings is the one dialog the chord reaches through (Ruling R28):
+      // it opens the reference over Settings, and the same chord closes it.
+      // Every other dialog owns the keyboard.
       const top = topDialog()
-      if (top !== null && top.querySelector('[data-shortcuts-reference]') === null) {
+      if (
+        top !== null &&
+        top.querySelector('[data-shortcuts-reference], [data-settings-dialog]') === null
+      ) {
         return
       }
       event.preventDefault()

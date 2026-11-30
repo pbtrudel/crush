@@ -37,7 +37,7 @@ export default function SettingsHost({ services, request, sections }: SettingsHo
   const titleId = useId()
   return (
     <Modal labelledBy={titleId} wide onEscape={() => services.launcher.close()}>
-      <div className={styles.panel}>
+      <div className={styles.panel} data-settings-dialog="">
         <h2 id={titleId} className={styles.navTitle} tabIndex={-1}>
           Settings
         </h2>

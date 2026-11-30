@@ -1,5 +1,3 @@
-import { createContext, useContext } from 'react'
-
 // ShortcutsLauncher opens and closes the reference. Its value is the open's
 // own number, which keys the dialog, or null while it is closed.
 export interface ShortcutsLauncher {
@@ -46,18 +44,3 @@ export function createShortcutsLauncher(): ShortcutsLauncher {
   return launcher
 }
 
-const inert: ShortcutsLauncher = {
-  get: () => null,
-  open: () => undefined,
-  close: () => undefined,
-  toggle: () => undefined,
-  subscribe: () => () => undefined,
-}
-
-// ShortcutsContext carries the launcher to the controls that open it: the
-// Settings section's row, and anything else that wants the reference.
-export const ShortcutsContext = createContext<ShortcutsLauncher>(inert)
-
-export function useShortcuts(): ShortcutsLauncher {
-  return useContext(ShortcutsContext)
-}

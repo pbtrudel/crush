@@ -24,7 +24,7 @@ function ShortcutsBody({ services }: SettingsSectionProps) {
           Search
         </button>
       </SettingRow>
-      <ShortcutList entries={shortcutCatalog} mac={mac} />
+      <ShortcutList entries={shortcutCatalog} mac={mac} level={4} />
     </>
   )
 }

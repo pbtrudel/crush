@@ -13,29 +13,44 @@ const order: ShortcutGroup[] = ['app', 'composer', 'menus', 'cards', 'panels']
 export default function ShortcutList({
   entries,
   mac,
+  level = 3,
 }: {
   entries: readonly ShortcutEntry[]
   mac: boolean
+  // level is the group headings' place in the page: h3 in the reference,
+  // h4 under a Settings section's own title.
+  level?: 3 | 4
 }) {
   return (
     <>
       {order.map((group) => {
         const rows = entries.filter((entry) => entry.group === group)
         return rows.length === 0 ? null : (
-          <Group key={group} title={groupTitles[group]} rows={rows} mac={mac} />
+          <Group key={group} title={groupTitles[group]} rows={rows} mac={mac} level={level} />
         )
       })}
     </>
   )
 }
 
-function Group({ title, rows, mac }: { title: string; rows: ShortcutEntry[]; mac: boolean }) {
+function Group({
+  title,
+  rows,
+  mac,
+  level,
+}: {
+  title: string
+  rows: ShortcutEntry[]
+  mac: boolean
+  level: 3 | 4
+}) {
   const titleId = useId()
+  const Heading = level === 4 ? 'h4' : 'h3'
   return (
     <section aria-labelledby={titleId}>
-      <h3 id={titleId} className={styles.group}>
+      <Heading id={titleId} className={styles.group}>
         {title}
-      </h3>
+      </Heading>
       <ul className={styles.rows}>
         {rows.map((entry) => (
           <li key={entry.id} className={styles.row}>

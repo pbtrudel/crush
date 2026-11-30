@@ -33,6 +33,23 @@ describe('the shortcuts reference', () => {
     expect(screen.getByRole('region', { name: 'Anywhere' })).toBeInTheDocument()
   })
 
+  // A heading inside Settings sits under the section's own title, so the
+  // list draws it one level down there.
+  it('draws its group headings one level down inside Settings', () => {
+    const services = settingsServices()
+    const Section = shortcutsSection.Body
+    render(<Section services={services} />)
+    expect(screen.getByRole('heading', { level: 4, name: 'Anywhere' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 3, name: 'Anywhere' })).toBeNull()
+  })
+
+  it('draws its group headings as h3 in the reference', async () => {
+    const services = settingsServices()
+    render(<ShortcutsHost launcher={services.shortcuts} />)
+    await screen.findByRole('searchbox', { name: 'Search shortcuts' })
+    expect(screen.getByRole('heading', { level: 3, name: 'Composer' })).toBeInTheDocument()
+  })
+
   it('names the platform modifier in the rows it shows', async () => {
     const services = settingsServices()
     render(<ShortcutsHost launcher={services.shortcuts} />)

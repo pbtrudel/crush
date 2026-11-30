@@ -32,6 +32,41 @@ describe('the shortcut catalog', () => {
     }
   })
 
+  // The Task 16 review's four missing rows, each read from its handler.
+  it('names the option key and the panel tab order', () => {
+    expect(keyLabel('Alt', true)).toBe('⌥')
+    expect(keyLabel('Alt', false)).toBe('Alt')
+    expect(shortcutCatalog.find((entry) => entry.id === 'pane.move')?.keys).toEqual([
+      ['←'],
+      ['→'],
+      ['Home'],
+      ['End'],
+    ])
+    expect(shortcutCatalog.find((entry) => entry.id === 'pane.close')?.keys).toEqual([
+      ['Delete'],
+      ['Backspace'],
+    ])
+  })
+
+  it('documents the model picker and the word chord', () => {
+    const word = shortcutCatalog.find((entry) => entry.id === 'composer.word')
+    expect(word?.keys).toEqual([
+      ['Alt', '←'],
+      ['Alt', '→'],
+    ])
+    expect(word?.label, 'Ctrl moves a word too').toMatch(/Ctrl/)
+    expect(shortcutCatalog.find((entry) => entry.id === 'picker.move')?.keys).toEqual([
+      ['↑'],
+      ['↓'],
+      ['←'],
+      ['→'],
+    ])
+    expect(shortcutCatalog.find((entry) => entry.id === 'picker.choose')?.keys).toEqual([
+      ['Enter'],
+      ['Space'],
+    ])
+  })
+
   it('matches a description or a key, case aside', () => {
     expect(matchShortcuts('NEW LINE', false).map((entry) => entry.id)).toEqual(['composer.newline'])
     expect(matchShortcuts('tab', false).map((entry) => entry.id)).toContain('menu.pick')
