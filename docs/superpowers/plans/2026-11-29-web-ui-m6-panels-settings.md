@@ -7,8 +7,9 @@
 settings dialog (General with theme, font sizes and saved drafts; Models
 and providers; Systems with LSP and MCP servers; Config with reload,
 Agent Teams, project init, skills and Stop web mode), a keyboard shortcuts
-reference on `Mod+/`, the preview banner gone, the chat screen's visual
-baselines, and a rewritten `docs/web-mode.md`.
+reference on `Mod+/`, the preview banner gone, and a rewritten
+`docs/web-mode.md`. The preflight's rulings R1 to R11 are applied
+throughout (see "Preflight rulings applied" at the end).
 
 **Architecture:** The gateway gains three token-guarded routes for the
 background jobs of a session (`GET /api/sessions/{sid}/jobs`, `GET
@@ -22,7 +23,8 @@ and the settings show already reaches the tab: `team_state`, `agent_runs`,
 the systems, models, sign-in, config, skills, project and detach routes.
 The frontend gains `web/src/panel/` (a first-paint toggle and host in the
 conversation, and one lazy chunk, marker `crush-lazy:session-panel`, with
-the three sections), `web/src/settings/` (a sidebar-foot trigger, a
+the three sections and the panel's one job poll; the panel docks by
+default and an empty section draws nothing, as in DSH), `web/src/settings/` (a sidebar-foot trigger, a
 launcher, and one lazy chunk, marker `crush-lazy:settings`, with the
 dialog and its five sections) and `web/src/shortcuts/` (a global `Mod+/`
 key, a launcher, and one lazy chunk, marker `crush-lazy:shortcuts`, with
@@ -44,8 +46,8 @@ the kept Models, Config, Systems and team endpoints), "Browser-side state"
 (theme and font sizes in `localStorage`), "Frontend structure" (`panel/`,
 `settings/`, `theme/`), "Porting rule", "Bundle budget", every "Known
 limitations" section (M3's "no clear-drafts control until M6" is closed
-here), "Testing" (the chat screen's baselines land with M6's polish pass)
-and "Cleanup in M0" (`docs/web-mode.md` keeps its note until M6) before
+here), "Testing" (the chat screen's baselines, which Ruling R5 moves out
+of M6) and "Cleanup in M0" (`docs/web-mode.md` keeps its note until M6) before
 Task 1. The M5 plan (`docs/superpowers/plans/2026-11-29-web-ui-m5-right-sidebar.md`)
 shows the conventions this plan follows; the M4 and M5 ledgers
 (`/tmp/m4-archive/progress.md`, `/tmp/m5-archive/progress.md`) and their
@@ -69,18 +71,18 @@ Date: 2026-11-29.
 | Subagents | `agent_runs` frame and `bootstrap.agent_runs` (`agentrun.Run`: `id`, `kind` `subagent`/`teammate`, `name`, `session_id`, `parent_session_id`, `status` `running`/`done`/`failed`, `started_at`, `finished_at`; a finished run stays two minutes); the store reads only `session_id` to learn children | exists; the store keeps no list: **Task 4** |
 | A subagent's error | `web_error` with the child's `session_id`; the store puts it in the open session's `error` slot (Ruling M13), which `AgentView` reads | moves to its own map: **Task 4** (M4 carry) |
 | Agent Team board | `team_state` frame and `bootstrap.team` (`TeamState`: `team_id`, `members[]`, `tasks[]` with `status` `pending`/`in_progress`/`in_review`/`completed`, `owner_name`, `blocked_by`, `ready`, `session_id` = the Lead session) | exists; wire schema reads `team_id` only and the store drops it: **Task 4** |
-| Teammate message and interrupt | `POST /api/team/members/{member}/message` (`{session_id, text}`, 64 KiB cap, 409 `teams_disabled`/`team_refused`), `…/interrupt` (`{session_id}`) | exists, no client: **Task 7** |
-| Background jobs | none; `shell.BackgroundShellManager` keeps jobs in process (`List()` gives ids only, `Get`, `Kill`) | new: **Tasks 1, 2, 8** |
-| Appearance | theme select in the banner (`AppFrame`, `theme/theme.ts`, key `crush.theme`); `--crush-font-size-text`, `-code`, `-terminal` in `theme/app.css` with no control | moves to Settings: **Tasks 10, 15** |
-| Saved drafts | `crush.drafts` (`composer/drafts.ts`), no clear control (M3 limitation) | **Task 10** |
-| Models and providers | `GET /api/providers`, `POST /api/models/select` (`type` `main`/`small`), `GET /api/auth/providers`, the sign-in launcher | exists: **Task 11** |
-| LSP and MCP servers | `GET /api/lsp`, `POST /api/lsp/start`, `/stop`, `GET /api/mcp` (with `docker`), `POST /api/mcp/{name}/{action}`, `/api/docker-mcp/enable`, `/disable`; `lsp_event`, `mcp_event` frames | exists, no client: **Task 12** |
-| Config | `GET /api/config` (`agent_teams` only), `POST /api/config/reload`, `POST /api/agent-teams`, `POST /api/project/init`, `POST /api/detach`, `GET /api/skills`, `POST /api/skills/reload`, `/api/skills/{name}/enable`, `/disable`; `config_changed`, `config_stale` frames | exists; `GET /api/config` gains one field: **Tasks 3, 13** |
-| Shortcuts reference | no global key exists | **Task 14** |
-| Preview banner | `AppFrame`'s `.banner` row ("Preview: the new web UI is incomplete", the theme select, the narrow opener) | **Task 15** |
-| `docs/web-mode.md` | the old UI's guide under an M0 "being rebuilt" note | **Task 16** |
-| webfake | `SeedHolodeck` already writes `team.json` and `agents.json` for `s1` in every scenario; `m5` is the newest scenario | the `m6` scenario: **Task 17** |
-| Chat baselines | none (spec "Testing": they land with M6's polish pass) | **Task 18** |
+| Teammate message and interrupt | `POST /api/team/members/{member}/message` (`{session_id, text}`, 64 KiB cap, 409 `teams_disabled`/`team_refused`), `…/interrupt` (`{session_id}`) | exists, no client: **Task 8** |
+| Background jobs | none; `shell.BackgroundShellManager` keeps jobs in process (`List()` gives ids only, `Get`, `Kill`) | new: **Tasks 1, 2, 5, 9** |
+| Appearance | theme select in the banner (`AppFrame`, `theme/theme.ts`, key `crush.theme`); `--crush-font-size-text`, `-code`, `-terminal` in `theme/app.css` with no control | moves to Settings: **Tasks 12, 17** |
+| Saved drafts | `crush.drafts` (`composer/drafts.ts`), no clear control (M3 limitation) | **Task 12** |
+| Models and providers | `GET /api/providers`, `POST /api/models/select` (`type` `main`/`small`), `GET /api/auth/providers`, the sign-in launcher | exists: **Task 13** |
+| LSP and MCP servers | `GET /api/lsp`, `POST /api/lsp/start`, `/stop`, `GET /api/mcp` (with `docker`), `POST /api/mcp/{name}/{action}`, `/api/docker-mcp/enable`, `/disable`; `lsp_event`, `mcp_event` frames | exists, no client: **Task 14** |
+| Config | `GET /api/config` (`agent_teams` only), `POST /api/config/reload`, `POST /api/agent-teams`, `POST /api/project/init`, `POST /api/detach`, `GET /api/skills`, `POST /api/skills/reload`, `/api/skills/{name}/enable`, `/disable`; `config_changed`, `config_stale` frames | exists; `GET /api/config` gains one field: **Tasks 3, 15** |
+| Shortcuts reference | no global key exists | **Task 16** |
+| Preview banner | `AppFrame`'s `.banner` row ("Preview: the new web UI is incomplete", the theme select, the narrow opener) | **Task 17** |
+| `docs/web-mode.md` | the old UI's guide under an M0 "being rebuilt" note | **Task 18** |
+| webfake | `SeedHolodeck` already writes `team.json` and `agents.json` for `s1` in every scenario; `m5` is the newest scenario | the `m6` scenario: **Task 19** |
+| Chat baselines | none (spec "Testing": they were to land with M6's polish pass) | not in M6 (Ruling R5): the spec's note moves them to a run in the pinned Playwright container image, **Task 20** |
 
 Three routes are added; `TestEveryRouteRequiresTheToken` walks
 `g.apiRoutes` and its `want` list gains the three patterns (Task 2). No
@@ -104,12 +106,12 @@ lifted:
 
 | Lifted into | From (`packages/client/…`) | Task |
 |---|---|---|
-| `web/src/panel/SessionPanel.module.css` | `ui-session-panel/src/client/SessionPanel.module.css` (the panel box, sections, title row, the shared row parts, the fold row) | 5 |
-| `web/src/panel/SessionPanelToggle.module.css` | `ui-session-panel/src/client/SessionPanelToggle.module.css` | 5 |
-| `web/src/panel/TeamBoard.module.css` | `ui-agent-team/src/client/TeamBoard.module.css` | 7 |
-| `web/src/panel/JobsSection.module.css` | `ui-jobs/src/client/JobsSection.module.css` (row line, glyph, label, duration, two-press stop, output panel) | 8 |
-| `web/src/settings/Settings.module.css` | `ui-settings-general/src/client/SettingsRoot.module.css` (trigger row, panel grid, nav rail and cells, header, close, options, the narrow layout) and the `.setting` row rules of `ui-shortcuts/src/client/Reference.module.css` | 9 |
-| `web/src/shortcuts/Reference.module.css` | `ui-shortcuts/src/client/Reference.module.css` (header, search field, list, group heading, rows, key badges) | 14 |
+| `web/src/panel/SessionPanel.module.css` | `ui-session-panel/src/client/SessionPanel.module.css` (the panel box, sections, title row, the shared row parts, the fold row) | 6 |
+| `web/src/panel/SessionPanelToggle.module.css` | `ui-session-panel/src/client/SessionPanelToggle.module.css` | 6 |
+| `web/src/panel/TeamBoard.module.css` | `ui-agent-team/src/client/TeamBoard.module.css` | 8 |
+| `web/src/panel/JobsSection.module.css` | `ui-jobs/src/client/JobsSection.module.css` (row line, glyph, label, duration, two-press stop, output panel) | 9 |
+| `web/src/settings/Settings.module.css` | `ui-settings-general/src/client/SettingsRoot.module.css` (trigger row, panel grid, nav rail and cells, header, close, options, the narrow layout) and the `.setting` row rules of `ui-shortcuts/src/client/Reference.module.css` | 11 |
+| `web/src/shortcuts/Reference.module.css` | `ui-shortcuts/src/client/Reference.module.css` (header, search field, list, group heading, rows, key badges) | 16 |
 
 Not copied: section drag reordering (a drag with no single-pointer
 alternative, WCAG 2.2 2.5.7, and nothing to reorder three fixed sections
@@ -126,19 +128,24 @@ controls use text glyphs with `aria-label`s, as M5 did).
 ### Execution order
 
 The tasks run in order on `crush/web-ui-m6`, one reviewer gate each, and
-the branch merges as one PR after Task 19, as M3 to M5 did. Each task
+the branch merges as one PR after Task 21, as M3 to M5 did. Each task
 stays near 400 changed lines, excluding `web/package-lock.json` and the
 committed `internal/web/dist` build output, so the lead can still cut any
-task into its own PR. Tasks 2 and 3 edit `internal/web/webtest/fake.go`;
-Tasks 5 to 8 edit `web/src/panel/sections.ts`; Tasks 9 to 14 edit
-`web/src/settings/sections.ts`; Tasks 5, 9, 10 and 14 edit
-`web/src/App.tsx`; Tasks 9, 10 and 15 edit `web/src/layout/AppFrame.tsx`
-and Tasks 5, 9 and 14 edit `web/scripts/budget.mjs`: out-of-order or
+task into its own PR; Ruling R9 split the two largest, the panel frame
+(Tasks 5 and 6) and the settings frame (Tasks 10 and 11), into a model
+task and a view task each. Tasks 2 and 3 edit
+`internal/web/webtest/fake.go`; Tasks 5 to 9 edit
+`web/src/panel/sections.ts`; Tasks 10 to 16 edit
+`web/src/settings/sections.ts`; Tasks 6, 11, 12 and 16 edit
+`web/src/App.tsx`; Tasks 11, 12 and 17 edit `web/src/layout/AppFrame.tsx`
+and Tasks 6, 11 and 16 edit `web/scripts/budget.mjs`: out-of-order or
 parallel work guarantees a conflict.
 
 Every task that touches `web/` ends by rebuilding the committed bundle
 (`npm run build` in `web/`) and committing `internal/web/dist` with it,
-because CI fails on a stale build.
+because CI fails on a stale build. Tasks 5 and 10 write modules nothing
+reaches yet, so their rebuild leaves `internal/web/dist` unchanged and
+they check that it does.
 
 | Task | Scope |
 |---|---|
@@ -146,21 +153,23 @@ because CI fails on a stale build.
 | 2 | Go: the session jobs routes |
 | 3 | Go: the config answer says whether the project needs initializing |
 | 4 | Web: the store keeps the team, the runs, each subagent's error and the systems and config revisions |
-| 5 | Web: the session panel frame, its toggle and the lazy chunk |
-| 6 | Web: the Subagents section and showing a subagent's call |
-| 7 | Web: the Shared tasks section, with teammate message and interrupt |
-| 8 | Web: the Background jobs section |
-| 9 | Web: the settings dialog, its trigger and the lazy chunk |
-| 10 | Web: General settings (theme, font sizes, saved drafts) |
-| 11 | Web: Models and providers settings |
-| 12 | Web: Systems settings (LSP, MCP, Docker MCP) |
-| 13 | Web: Config settings (reload, Agent Teams, project init, skills, Stop web mode) |
-| 14 | Web: the shortcuts reference on `Mod+/` and its settings section |
-| 15 | Web: the preview banner goes |
-| 16 | Docs: `docs/web-mode.md` rewritten, the README's web mode section updated |
-| 17 | The webfake `m6` panels-and-settings scenario |
-| 18 | The Playwright panels-and-settings spec, the axe scans, the chat baselines and the spec's M6 notes |
-| 19 | Whole-branch verification |
+| 5 | Web: the session panel's client, docking state, jobs poll and roster |
+| 6 | Web: the session panel's toggle, host and lazy chunk, wired into the conversation |
+| 7 | Web: the Subagents section and showing a subagent's call |
+| 8 | Web: the Shared tasks section, with teammate message and interrupt |
+| 9 | Web: the Background jobs section |
+| 10 | Web: the settings API client, launcher, services and roster |
+| 11 | Web: the settings dialog, its sidebar trigger and the lazy chunk |
+| 12 | Web: General settings (theme, font sizes, saved drafts) |
+| 13 | Web: Models and providers settings |
+| 14 | Web: Systems settings (LSP, MCP, Docker MCP) |
+| 15 | Web: Config settings (reload, Agent Teams, project init, skills, Stop web mode) |
+| 16 | Web: the shortcuts reference on `Mod+/` and its settings section |
+| 17 | Web: the preview banner goes |
+| 18 | Docs: `docs/web-mode.md` rewritten, the README's web mode section updated |
+| 19 | The webfake `m6` panels-and-settings scenario |
+| 20 | The Playwright panels-and-settings spec, the axe scans and the spec's M6 notes |
+| 21 | Whole-branch verification |
 
 ## Global Constraints
 
@@ -178,7 +187,7 @@ because CI fails on a stale build.
   only for the virtualizer's geometry in
   `web/src/conversation/Conversation.tsx`. A size rides a custom property
   set through `element.style.setProperty` from an effect, the way
-  `AppFrame` sets `--crush-sidebar-width`: the font sizes of Task 10 go on
+  `AppFrame` sets `--crush-sidebar-width`: the font sizes of Task 12 go on
   `document.documentElement` that way. Command lines, job output, task
   text, teammate names, server errors and MCP auth URLs render as React
   text, never as markup; an MCP sign-in URL opens only through
@@ -188,8 +197,8 @@ because CI fails on a stale build.
   (`web/scripts/budget.mjs`; 252.5 KiB at the M5 merge). The five lazy
   markers (`ShikiError`, `KaTeX parse error`, `crush-lazy:composer-extras`,
   `crush-lazy:trigger-menu`, `crush-lazy:right-panel`) stay out of first
-  paint and in some chunk; Task 5 adds `crush-lazy:session-panel`, Task 9
-  `crush-lazy:settings` and Task 14 `crush-lazy:shortcuts`. Every web task
+  paint and in some chunk; Task 6 adds `crush-lazy:session-panel`, Task
+  11 `crush-lazy:settings` and Task 16 `crush-lazy:shortcuts`. Every web task
   runs `npm run budget`. Only `panel/api.ts`, `panel/control.ts`,
   `panel/visibility.ts`, `panel/SessionPanelHost.tsx` and
   `panel/SessionPanelToggle.tsx`, `settings/api.ts`,
@@ -216,8 +225,8 @@ because CI fails on a stale build.
 - Text colours meet 4.5:1 in both themes (P4), pinned by unit tests
   through `web/src/theme/contrast.ts` and the `below`/`themes`/
   `lightSheet`/`darkSheet` helpers of `web/src/theme/sheetContrast.ts`,
-  in the new `web/src/theme/panelColors.test.ts` (Tasks 5 to 8) and
-  `web/src/theme/settingsColors.test.ts` (Tasks 9 to 14). The M3 sheet
+  in the new `web/src/theme/panelColors.test.ts` (Tasks 6 to 9) and
+  `web/src/theme/settingsColors.test.ts` (Tasks 11 to 16). The M3 sheet
   rule holds: the dark map is the light block with the dark block on top;
   every surface an ink is measured on is opaque (the panel paints
   `--dsw-alias-bg-base`, the settings dialog the Modal's
@@ -248,11 +257,15 @@ because CI fails on a stale build.
   `land()` from `web/src/interactions/focus.ts` (Ruling M27), from a
   `useFocusLeave` cleanup (Ruling M6). The session panel hands it to its
   toggle; a stopped job's row hands it to the Background jobs heading; a
-  closed dialog hands it back to its opener through `Modal`. Effects are
+  control whose section went with it (an empty section draws nothing)
+  hands it to `land(panelToggle())` through `landInPanel` (Ruling R6b); a
+  Stop that goes because its job ended hands it to its row (Ruling R11);
+  a closed dialog hands it back to its opener through `Modal`. Effects are
   StrictMode-safe: a focus request is a counter or a ref the effect
   consumes once, and every timer belongs to an effect that clears it.
 - Storage: the docked preference under `crush.panel` (`"docked"` or
-  `"hidden"`), the font sizes under `crush.fonts` (JSON, zod-validated on
+  `"hidden"`), read as `!== 'hidden'` so the panel docks by default, as
+  DSH's does (Ruling R6), the font sizes under `crush.fonts` (JSON, zod-validated on
   read), the theme under `crush.theme` as before; a corrupt value reads as
   the default. `Clear saved drafts` removes `crush.drafts` only. Nothing
   M6 stores holds a secret, a job's output or a teammate message.
@@ -261,13 +274,16 @@ because CI fails on a stale build.
 - Tests: Vitest 4 with jsdom; any test that needs storage injects
   `memoryStorage()` from `web/src/app/storage.ts`, never `localStorage`.
   jsdom has no `ResizeObserver`; a test that needs one installs the
-  `stubResizeObserver` helper Task 5 adds to `web/src/test/layout.ts` and
+  `stubResizeObserver` helper Task 6 adds to `web/src/test/layout.ts` and
   restores it. A test that drives time uses `vi.useFakeTimers()` and
   restores real timers in `afterEach`.
 - E2E: every browser spec runs against `internal/web/cmd/webfake`; the M6
-  surfaces use the `m6` scenario of Task 17 through the `panelApp`
-  fixture; axe scans run in light and dark with no rule exclusions and a
-  CSP listener that fails a scan which broke the policy.
+  surfaces use the `m6` scenario of Task 19 through the `panelApp`
+  fixture; a spec that does not test the panel saves it hidden through
+  `hideSessionPanel` in a `beforeEach` (Ruling R6c); axe scans run in
+  light and dark with no rule exclusions and a CSP listener that fails a
+  scan which broke the policy; no spec writes or compares a screenshot
+  (Ruling R5).
 - Go: testify `require`, `t.Parallel()`, `t.TempDir()`, `gofumpt -w`;
   comments on their own line start with a capital letter and end with a
   period, wrapped at 78 columns; log messages start with a capital
@@ -291,41 +307,53 @@ because CI fails on a stale build.
    outlives the 5 s wait answers 202. Pinned by
    `TestJobsListOnlyTheSessionsOwn`, `TestJobsRefuseAnotherSessionsJob`
    and `TestJobKillAnswersEachOutcome` (Task 2), the "a stop that finds
-   the job gone" case of `web/src/panel/JobsSection.test.tsx` (Task 8)
-   and the e2e "stops a job with two presses" case (Task 18).
+   the job gone" case of `web/src/panel/JobsSection.test.tsx` (Task 9)
+   and the e2e "stops a job with two presses" case (Task 20).
 2. A burst of output or a command that never ends must not flood the tab
-   or the gateway: output answers the last 64 KiB cut on a rune boundary,
-   the list polls every 2 s and the open output every 1 s only while the
-   section is mounted, a poll that fails keeps the last rows and says so
-   in plain text, and an unmounted section leaves no timer and no request
-   behind. Pinned by `TestJobOutputKeepsTheTailOnARuneBoundary` (Task 2),
-   the "stops polling when it unmounts" and "keeps the rows a failed poll
-   left" cases of `JobsSection.test.tsx` (Task 8).
+   or the gateway: output answers the last 64 KiB cut on a rune boundary;
+   the open panel reads the list once for every section (Ruling R6a),
+   every 2 s, never while the tab is hidden and never again after the
+   gateway says it is not available (Ruling R6d); the open output reads
+   every 1 s; a poll that fails keeps the last rows and says so in plain
+   text; an unmounted panel leaves no timer and no request behind; one
+   list request walks each job session's parents at most once (Ruling
+   R6d). Pinned by `TestJobOutputKeepsTheTailOnARuneBoundary` and
+   `TestJobsResolveEachSessionOncePerRequest` (Task 2), every case of
+   `web/src/panel/useJobs.test.tsx` (Task 5) and the "keeps the rows a
+   failed poll left" case of `JobsSection.test.tsx` (Task 9).
 3. Opening, closing and moving between the panel, the settings, the
    reference and the sign-in dialog must never drop the keyboard to the
    body: Escape on the overlay panel hands it to the toggle, a panel that
-   unmounts while focused hands it to the toggle, a stopped job's row
-   hands it to the section heading, Settings closes to its trigger, a
+   unmounts while focused hands it to the toggle, a section that empties
+   while focused hands it to the toggle, a stopped job's row hands it to
+   the section heading (or the toggle when it was the last), a Stop whose
+   job ended hands it to its row, Settings closes to its trigger, a
    sign-in opened from Settings closes back into Settings, the reference
-   opened from Settings closes back into Settings. Pinned by the "hands
-   the focus to the toggle" cases of `SessionPanelHost.test.tsx` (Task
-   5), `SettingsDialog.test.tsx` (Task 9), `ModelsSection.test.tsx`
-   (Task 11), `ShortcutsReference.test.tsx` (Task 14) and the e2e focus
-   cases (Task 18).
+   opened from Settings closes back into Settings. Pinned by
+   `web/src/panel/control.test.ts` (Task 5), the "hands the focus to the
+   toggle" cases of `SessionPanelHost.test.tsx` and `SessionPanel.test.tsx`
+   (Task 6), the focus cases of `JobsSection.test.tsx` (Task 9),
+   `SettingsDialog.test.tsx` (Task 11), `ModelsSection.test.tsx`
+   (Task 13), `ShortcutsReference.test.tsx` (Task 16) and the e2e focus
+   cases (Task 20).
 4. A key typed in a text field, in an IME composition or held down must
    not fire a global action: `Mod+/` inside the composer opens the
    reference only when it is the plain chord (the composer has no other
    use for it), never while composing, never on a repeat and never while
    another dialog stands; Escape in the teammate message field cancels the
-   field, not the panel; Enter in the reference's search does nothing.
+   field, not the panel, and so does an Escape the composer acted on
+   (Ruling R11); Enter in the reference's search does nothing.
    Pinned by `web/src/shortcuts/keys.test.ts` and the
-   `useShortcutKeys` cases of `ShortcutsHost.test.tsx` (Task 14) and the
-   "Escape in the message field" case of `TeamSection.test.tsx` (Task 7).
+   `useShortcutKeys` cases of `ShortcutsHost.test.tsx` (Task 16) and the
+   "Escape in the message field" case of `TeamSection.test.tsx` (Task 8)
+   and the "takes an Escape that closes a card" case of
+   `ComposerContainer.test.tsx` (Task 6).
 5. A corrupt or hand-edited `crush.fonts`, `crush.panel` or `crush.theme`
    value, a font size out of range, or a team or run row the tab cannot
-   read must not break the page: the value reads as the default, a size
+   read must not break the page: the value reads as the default (docked,
+   for `crush.panel`), a size
    clamps to its range, and a bad row is dropped while its neighbours
-   draw. Pinned by `web/src/theme/fonts.test.ts` (Task 10),
+   draw. Pinned by `web/src/theme/fonts.test.ts` (Task 12),
    `web/src/panel/visibility.test.ts` (Task 5) and the "drops a row it
    cannot read" cases of `web/src/api/wire.test.ts` (Task 4).
 
@@ -351,38 +379,41 @@ Go:
   (Task 2); `internal/web/webtest/fake.go` (Task 2: the jobs fields;
   Task 3: `ProjectNeedsInitialization`).
 - `internal/web/webtest/seed_m6.go`, `internal/web/webtest/seed_m6_test.go`,
-  `internal/web/cmd/webfake/main.go` (Task 17).
+  `internal/web/cmd/webfake/main.go` (Task 19).
 
 `web/src/panel/` (new):
 
-- `api.ts`, `api.test.ts` (Task 5; Tasks 7 and 8 use it).
-- `control.ts`, `visibility.ts`, `visibility.test.ts`, `sections.ts`,
-  `Fold.tsx`, `SessionPanelToggle.tsx`, `SessionPanelToggle.module.css`,
+- `api.ts`, `api.test.ts`, `control.ts`, `control.test.ts`,
+  `visibility.ts`, `visibility.test.ts`, `useJobs.ts`, `useJobs.test.tsx`,
+  `sections.ts`, `Fold.tsx`, `testing.ts` (Task 5; Tasks 7 to 9 add to
+  `sections.ts`, Tasks 8 and 9 use the client).
+- `SessionPanelToggle.tsx`, `SessionPanelToggle.module.css`,
   `SessionPanelToggle.test.tsx`, `SessionPanelHost.tsx`,
   `SessionPanelHost.test.tsx`, `SessionPanel.tsx`, `SessionPanel.module.css`,
-  `SessionPanel.test.tsx`, `testing.ts` (Task 5; Tasks 6 to 8 add to
-  `sections.ts`).
+  `SessionPanel.test.tsx` (Task 6).
 - `runs.ts`, `runs.test.ts`, `SubagentsSection.tsx`,
-  `SubagentsSection.test.tsx` (Task 6).
+  `SubagentsSection.test.tsx` (Task 7).
 - `team.ts`, `team.test.ts`, `twoPress.ts`, `TeamSection.tsx`,
-  `TeamBoard.module.css`, `TeamSection.test.tsx` (Task 7).
+  `TeamBoard.module.css`, `TeamSection.test.tsx` (Task 8).
 - `jobs.ts`, `jobs.test.ts`, `JobsSection.tsx`, `JobsSection.module.css`,
-  `JobsSection.test.tsx` (Task 8).
+  `JobsSection.test.tsx` (Task 9).
 
 `web/src/settings/` (new):
 
-- `api.ts`, `api.test.ts`, `launcher.ts`, `services.ts`, `sections.ts`,
-  `testing.ts`, `SettingsTrigger.tsx`, `SettingsHost.tsx`,
-  `SettingsDialog.tsx`, `Settings.module.css`, `Section.tsx`,
-  `SettingsDialog.test.tsx` (Task 9; Tasks 10 to 14 add to `sections.ts`,
-  and Tasks 10 and 14 to `services.ts` and `testing.ts`).
-- `GeneralSection.tsx`, `GeneralSection.test.tsx` (Task 10).
-- `ModelsSection.tsx`, `ModelsSection.test.tsx` (Task 11).
-- `SystemsSection.tsx`, `SystemsSection.test.tsx` (Task 12).
-- `ConfigSection.tsx`, `ConfigSection.test.tsx` (Task 13).
-- `ShortcutsSection.tsx` (Task 14).
+- `api.ts`, `api.test.ts`, `launcher.ts`, `launcher.test.ts`,
+  `services.ts`, `sections.ts`, `testing.ts` (Task 10; Tasks 12 to 16 add
+  to `sections.ts`, and Tasks 12 and 16 to `services.ts` and
+  `testing.ts`).
+- `SettingsTrigger.tsx`, `SettingsHost.tsx`, `SettingsDialog.tsx`,
+  `Settings.module.css`, `Section.tsx`, `SettingsDialog.test.tsx`
+  (Task 11).
+- `GeneralSection.tsx`, `GeneralSection.test.tsx` (Task 12).
+- `ModelsSection.tsx`, `ModelsSection.test.tsx` (Task 13).
+- `SystemsSection.tsx`, `SystemsSection.test.tsx` (Task 14).
+- `ConfigSection.tsx`, `ConfigSection.test.tsx` (Task 15).
+- `ShortcutsSection.tsx` (Task 16).
 
-`web/src/shortcuts/` (new, Task 14): `catalog.ts`, `catalog.test.ts`,
+`web/src/shortcuts/` (new, Task 16): `catalog.ts`, `catalog.test.ts`,
 `keys.ts`, `keys.test.ts`, `launcher.ts`, `ShortcutsHost.tsx`,
 `ShortcutsHost.test.tsx`, `ShortcutsReference.tsx`, `ShortcutList.tsx`,
 `Reference.module.css`, `ShortcutsReference.test.tsx`.
@@ -393,31 +424,35 @@ Elsewhere in `web/`:
   `src/store/app.test.ts`, `src/tools/views/AgentView.tsx`,
   `src/tools/views/AgentView.test.tsx` (Task 4; `package-lock.json` is
   untouched, `npm ci` only).
-- `src/App.tsx` (Tasks 5, 9, 10, 14), `src/conversation/Conversation.tsx`,
-  `src/conversation/Conversation.module.css` (Tasks 5, 6),
-  `src/conversation/reveal.ts` (Task 6),
-  `src/tools/ToolCall.tsx` (Task 6: `data-call-id`),
-  `src/test/layout.ts` (Task 5: `stubResizeObserver`),
-  `scripts/budget.mjs` (Tasks 5, 9, 14).
+- `src/App.tsx` (Tasks 6, 11, 12, 16), `src/main.tsx` (Task 12: the
+  font sizes before render), `src/conversation/Conversation.tsx`,
+  `src/conversation/Conversation.module.css` (Tasks 6, 7),
+  `src/conversation/reveal.ts` (Task 7),
+  `src/tools/ToolCall.tsx` (Task 7: `data-call-id`),
+  `src/composer/Composer.tsx`, `src/composer/ComposerContainer.tsx`,
+  `src/composer/ComposerContainer.test.tsx` (Task 6: the composer takes
+  an Escape it acted on),
+  `src/test/layout.ts` (Task 6: `stubResizeObserver`),
+  `scripts/budget.mjs` (Tasks 6, 11, 16).
 - `src/layout/AppFrame.tsx`, `src/layout/AppFrame.module.css`,
-  `src/layout/AppFrame.test.tsx` (Task 9: the sidebar foot; Task 10: the
-  theme store; Task 15: the banner), `src/theme/app.css` (Task 15).
+  `src/layout/AppFrame.test.tsx` (Task 11: the sidebar foot; Task 12: the
+  theme store; Task 17: the banner), `src/theme/app.css` (Task 17).
 - `src/interactions/Modal.tsx`, `src/interactions/Modal.module.css`,
-  `src/interactions/Modal.test.tsx` (Task 9: the `wide` size).
+  `src/interactions/Modal.test.tsx` (Task 11: the `wide` size).
 - `src/theme/preference.ts`, `src/theme/preference.test.ts`,
   `src/theme/fonts.ts`, `src/theme/fonts.test.ts`,
   `src/composer/drafts.ts`, `src/composer/drafts.test.ts`,
-  `src/tools/Terminal.module.css` (Task 10).
-- `src/theme/panelColors.test.ts` (Tasks 5, 7, 8),
-  `src/theme/settingsColors.test.ts` (Tasks 9, 14).
-- `THIRD_PARTY_NOTICES.md` (Tasks 5, 7, 8, 9, 14).
-- `e2e/support/webfake.ts`, `e2e/panels.spec.ts`,
-  `e2e/accessibility.spec.ts`, `e2e/shell.spec.ts`,
-  `e2e/baselines.spec.ts`, `e2e/__screenshots__/` (Tasks 15, 18),
-  `playwright.config.ts` (Task 18).
+  `src/tools/Terminal.module.css` (Task 12).
+- `src/theme/panelColors.test.ts` (Tasks 6, 8, 9),
+  `src/theme/settingsColors.test.ts` (Tasks 11, 16).
+- `THIRD_PARTY_NOTICES.md` (Tasks 6, 8, 9, 11, 16).
+- `e2e/support/webfake.ts` (Task 6: `hideSessionPanel`; Task 20: the
+  `panelApp` fixture), every M1 to M5 spec (Task 6: one `beforeEach`
+  each), `e2e/shell.spec.ts`, `e2e/accessibility.spec.ts` (Tasks 17, 20),
+  `e2e/panels.spec.ts` (Task 20).
 
-Docs: `docs/web-mode.md`, `README.md` (Task 16);
-`docs/superpowers/specs/2026-11-27-web-ui-dsh-design.md` (Task 18).
+Docs: `docs/web-mode.md`, `README.md` (Task 18);
+`docs/superpowers/specs/2026-11-27-web-ui-dsh-design.md` (Task 20).
 
 ---
 ## Task 1: Background job snapshots in the shell and the in-process workspace
@@ -712,7 +747,7 @@ git commit -m "feat(shell): snapshot background jobs for the web panel"
 ---
 ## Task 2: The session jobs routes
 
-The Background jobs section (Task 8) lists the jobs that run under the
+The Background jobs section (Task 9) lists the jobs that run under the
 open session (its own and its subagents'), reads one job's output while
 it is expanded, and stops one. Three routes do that, under the session's
 path so the session decides what a tab may touch: a job of another
@@ -720,7 +755,11 @@ session answers 404, which keeps an id the tab guessed from reaching
 another conversation's work. The gateway reads jobs through `jobSource`,
 an optional capability like `messagePager`: the in-process workspace has
 it (Task 1); a client/server workspace does not, and the list then says
-`"available": false` so the tab can tell "none" from "not listed here".
+`"available": false` so the tab can tell "none" from "not listed here"
+(Ruling R2; the tab then stops asking, Ruling R6d). Each request resolves
+a job's session to its top-level session once: a session that failed to
+resolve (each failure can cost the 2 s walk timeout) is not walked again
+for the next job of the same request (Ruling R6d).
 
 **Files:**
 - Create: `internal/web/jobs.go`
@@ -736,7 +775,7 @@ it (Task 1); a client/server workspace does not, and the list then says
   (`roots.go`), `(*Gateway).sessionExists(w, r, sid) bool` (`files.go`),
   `writeError`, `writeJSON`, `g.route`; test helpers `startTest`,
   `authedClient`, `doJSON`; `Fake.AddSession`, `Fake.record`,
-  `Fake.CallLog`.
+  `Fake.CallLog`, `Fake.GetSessionCalls`.
 - Produces (Go):
   - `const maxJobOutput = 64 << 10`
   - `type jobSource interface { BackgroundJobs() []shell.BackgroundShellInfo; BackgroundJobOutput(id string) (string, string, bool); KillBackgroundJob(ctx context.Context, id string) error }`
@@ -974,6 +1013,23 @@ func TestJobsAnswerUnavailableWithoutTheCapability(t *testing.T) {
 	rsp.Body.Close()
 	require.Equal(t, http.StatusNotFound, rsp.StatusCode)
 }
+
+// TestJobsResolveEachSessionOncePerRequest pins Ruling R6d: three jobs of
+// a session the store cannot find cost one failed walk, not three.
+func TestJobsResolveEachSessionOncePerRequest(t *testing.T) {
+	t.Parallel()
+	g, fake := startTest(t)
+	c := authedClient(t, g)
+	at := time.Unix(1_800_000_000, 0)
+	for _, id := range []string{"G1", "G2", "G3"} {
+		fake.SetJob(shell.BackgroundShellInfo{ID: id, Command: "sleep 9", SessionID: "ghost", StartedAt: at}, "", "")
+	}
+	before := fake.GetSessionCalls()
+	status, list := listJobs(t, g, c, "s1")
+	require.Equal(t, http.StatusOK, status)
+	require.Empty(t, list.Jobs, "a job whose session cannot be read belongs to nobody")
+	require.Equal(t, before+2, fake.GetSessionCalls(), "one read for s1 itself, one failed walk for ghost")
+}
 ```
 
 In `internal/web/auth_test.go`, `TestEveryRouteRequiresTheToken`, add to
@@ -1165,11 +1221,24 @@ func jobInfoFrom(job shell.BackgroundShellInfo) jobInfo {
 
 // sessionJobs answers the jobs that run under the top-level session sid:
 // its own and its subagents', newest start first. A job with no session
-// belongs to nobody the panel shows.
+// belongs to nobody the panel shows. Each job session is resolved once
+// per request: resolveRoot remembers a walk that worked but not one that
+// failed, and a failed walk can take its whole timeout, so the request
+// keeps its own answers and skips a session that already failed
+// (Ruling R6d).
 func (g *Gateway) sessionJobs(ctx context.Context, src jobSource, sid string) []shell.BackgroundShellInfo {
 	var out []shell.BackgroundShellInfo
+	roots := map[string]string{}
 	for _, job := range src.BackgroundJobs() {
-		if job.SessionID == "" || g.resolveRoot(ctx, job.SessionID) != sid {
+		if job.SessionID == "" {
+			continue
+		}
+		root, seen := roots[job.SessionID]
+		if !seen {
+			root = g.resolveRoot(ctx, job.SessionID)
+			roots[job.SessionID] = root
+		}
+		if root != sid {
 			continue
 		}
 		out = append(out, job)
@@ -1298,7 +1367,10 @@ the project is not initialized; the tab should say which state it is in
 rather than offer a re-run silently. `GET /api/config` gains
 `project_needs_init`, read from `ProjectNeedsInitialization`, which every
 workspace already implements. A read that fails answers `false` and logs,
-so the button still works and only its hint is lost.
+so the button still works and only its hint is lost; so does a read that
+takes longer than 2 s (Ruling R11): the call takes no context, so the
+gateway waits for it under its own deadline and leaves a slow one to
+finish on its own.
 
 **Files:**
 - Modify: `internal/web/api_config.go` (`handleConfigGet`)
@@ -1306,13 +1378,16 @@ so the button still works and only its hint is lost.
   (`TestConfigGetAnswersAgentTeams`, new
   `TestConfigGetAnswersProjectInit`)
 - Modify: `internal/web/webtest/fake.go` (`ProjectNeedsInitialization`,
-  `SetProjectNeedsInit`)
+  `SetProjectNeedsInit`, `HoldProjectNeedsInit`)
 
 **Interfaces:**
 - Consumes: `workspace.Workspace.ProjectNeedsInitialization() (bool, error)`.
-- Produces (Go): `func (f *Fake) SetProjectNeedsInit(needs bool, err error)`.
+- Produces (Go): `func (f *Fake) SetProjectNeedsInit(needs bool, err error)`,
+  `func (f *Fake) HoldProjectNeedsInit() (release func())`,
+  `const projectInitTimeout = 2 * time.Second`,
+  `func (g *Gateway) projectNeedsInit() bool`.
 - Produces (wire): `GET /api/config` → `{"agent_teams":false,"project_needs_init":true}`.
-  Task 9's `settings/api.ts` reads it.
+  Task 10's `settings/api.ts` reads it.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1323,7 +1398,7 @@ In `internal/web/api_config_test.go`, change the expected body of
 	require.JSONEq(t, `{"agent_teams":false,"project_needs_init":false}`, string(body))
 ```
 
-and add (with `"errors"` in the imports):
+and add (with `"errors"` and `"time"` in the imports):
 
 ```go
 func TestConfigGetAnswersProjectInit(t *testing.T) {
@@ -1343,6 +1418,24 @@ func TestConfigGetAnswersProjectInit(t *testing.T) {
 	fake.SetProjectNeedsInit(true, errors.New("stat failed"))
 	require.JSONEq(t, `{"agent_teams":false,"project_needs_init":false}`, read())
 }
+
+// TestConfigGetDoesNotWaitOnASlowProjectRead pins Ruling R11: a project
+// read that hangs (a stat on a dead network mount) costs the page its
+// hint after 2 s, never the page.
+func TestConfigGetDoesNotWaitOnASlowProjectRead(t *testing.T) {
+	t.Parallel()
+	g, fake := startTest(t)
+	c := authedClient(t, g)
+	fake.SetProjectNeedsInit(true, nil)
+	release := fake.HoldProjectNeedsInit()
+	t.Cleanup(release)
+	started := time.Now()
+	rsp, body := doJSON(t, c, http.MethodGet, g.URL()+"/api/config", "")
+	rsp.Body.Close()
+	require.Equal(t, http.StatusOK, rsp.StatusCode)
+	require.JSONEq(t, `{"agent_teams":false,"project_needs_init":false}`, string(body))
+	require.Less(t, time.Since(started), projectInitTimeout+time.Second)
+}
 ```
 
 - [ ] **Step 2: Run it to verify it fails**
@@ -1356,19 +1449,45 @@ In `internal/web/webtest/fake.go`, add two fields to the `Fake` struct
 after `teamErr    error`:
 
 ```go
-	projectNeedsInit    bool
-	projectNeedsInitErr error
+	projectNeedsInit     bool
+	projectNeedsInitErr  error
+	projectNeedsInitHold chan struct{}
 ```
 
 and after `MarkProjectInitialized`:
 
 ```go
 // ProjectNeedsInitialization answers what SetProjectNeedsInit set: false
-// with no error by default.
+// with no error by default. While HoldProjectNeedsInit holds it, it waits
+// for the release first, as a stat on a dead mount would.
 func (f *Fake) ProjectNeedsInitialization() (bool, error) {
+	f.mu.Lock()
+	hold := f.projectNeedsInitHold
+	f.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.projectNeedsInit, f.projectNeedsInitErr
+}
+
+// HoldProjectNeedsInit makes ProjectNeedsInitialization wait until the
+// returned release is called; release may be called more than once.
+func (f *Fake) HoldProjectNeedsInit() (release func()) {
+	hold := make(chan struct{})
+	f.mu.Lock()
+	f.projectNeedsInitHold = hold
+	f.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			close(hold)
+			f.mu.Lock()
+			f.projectNeedsInitHold = nil
+			f.mu.Unlock()
+		})
+	}
 }
 
 // SetProjectNeedsInit sets what ProjectNeedsInitialization answers.
@@ -1387,23 +1506,51 @@ package web
 import (
 	"log/slog"
 	"net/http"
+	"time"
 )
+
+// projectInitTimeout bounds the project-state read: a stat that hangs (a
+// dead network mount) must not hold the settings page (Ruling R11).
+const projectInitTimeout = 2 * time.Second
 
 // handleConfigGet answers the settings a tab renders: the Agent Teams
 // toggle and whether the project still needs the onboarding's
-// initialization. A failed read of the second answers false: the button
-// still works, and only its hint is lost.
+// initialization.
 func (g *Gateway) handleConfigGet(w http.ResponseWriter, _ *http.Request) {
 	teams := false
 	if cfg := g.ws.Config(); cfg != nil {
 		teams = cfg.Options.GetAgentTeams()
 	}
-	needsInit, err := g.ws.ProjectNeedsInitialization()
-	if err != nil {
-		slog.Warn("Web config could not read the project state", "error", err)
-		needsInit = false
+	writeJSON(w, http.StatusOK, map[string]any{"agent_teams": teams, "project_needs_init": g.projectNeedsInit()})
+}
+
+// projectNeedsInit reads whether the project still needs initializing,
+// under projectInitTimeout. A read that fails or runs out of time answers
+// false: the button still works, and only its hint is lost. The read takes
+// no context, so a slow one finishes on its own and its answer is dropped.
+func (g *Gateway) projectNeedsInit() bool {
+	type answer struct {
+		needs bool
+		err   error
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"agent_teams": teams, "project_needs_init": needsInit})
+	done := make(chan answer, 1)
+	go func() {
+		needs, err := g.ws.ProjectNeedsInitialization()
+		done <- answer{needs: needs, err: err}
+	}()
+	timer := time.NewTimer(projectInitTimeout)
+	defer timer.Stop()
+	select {
+	case got := <-done:
+		if got.err != nil {
+			slog.Warn("Web config could not read the project state", "error", got.err)
+			return false
+		}
+		return got.needs
+	case <-timer.C:
+		slog.Warn("Web config timed out reading the project state", "timeout", projectInitTimeout)
+		return false
+	}
 }
 ```
 
@@ -1431,7 +1578,7 @@ them. It also closes the M4 carry on subagent errors: a watched child's
 `web_error` no longer takes the `error` slot the open session's end-of-log
 row reads (Ruling M13 left it there "until M6's session panel"); it goes
 to `childErrors` by the child's id, where the child's tool row
-(`AgentView`) and its panel row (Task 6) read it.
+(`AgentView`) and its panel row (Task 7) read it.
 
 **Files:**
 - Modify: `web/src/api/wire.ts` (`agentRunSchema`, new `teamMemberSchema`,
@@ -1936,49 +2083,33 @@ git commit -m "feat(web): keep the team, the runs and each subagent's error"
 ```
 
 ---
-## Task 5: The session panel frame, its toggle and the lazy chunk
+## Task 5: The session panel's client, docking state, jobs poll and roster
 
 DSH floats the session panel in the conversation's end gutter: docked
 when the gutter holds it, laid over the transcript when it does not, and
-shown or hidden by a header toggle. This task builds that frame: a
-first-paint toggle beside the side-panel toggle, a first-paint host in the
-conversation body that measures the body with a `ResizeObserver` and
-decides the presentation, and the lazy `SessionPanel` chunk (marker
-`crush-lazy:session-panel`) that draws the sections Tasks 6 to 8
-register. Docking is one preference for every session, saved under
-`crush.panel` and off by default; an overlay belongs to one session, and
-closes on Escape, on a press outside, on a switch of session and once the
-body has room to dock. The panel's API client is written here whole,
-because the services object the shell builds carries it.
+shown or hidden by a header toggle. This task writes the panel's model,
+with no view yet: the API client (written whole, because the services
+object the shell builds carries it), the docking state, the one jobs poll
+the open panel runs (Ruling R6a), the section roster Tasks 7 to 9 fill,
+the fold row, the focus hand-back a section control uses (Ruling R6b)
+and the test helpers. Docking follows DSH (Ruling R6): one preference for
+every session, saved under `crush.panel`, docked unless the saved value
+is `"hidden"`; an overlay belongs to one session. Nothing reaches these
+modules from the shell until Task 6, so the build output does not move.
 
 **Files:**
 - Create: `web/src/panel/api.ts`, `web/src/panel/api.test.ts`
-- Create: `web/src/panel/control.ts`, `web/src/panel/visibility.ts`,
-  `web/src/panel/visibility.test.ts`
+- Create: `web/src/panel/control.ts`, `web/src/panel/control.test.ts`
+- Create: `web/src/panel/visibility.ts`, `web/src/panel/visibility.test.ts`
+- Create: `web/src/panel/useJobs.ts`, `web/src/panel/useJobs.test.tsx`
 - Create: `web/src/panel/sections.ts`, `web/src/panel/Fold.tsx`
-- Create: `web/src/panel/SessionPanelToggle.tsx`,
-  `web/src/panel/SessionPanelToggle.module.css` (lifted),
-  `web/src/panel/SessionPanelToggle.test.tsx`
-- Create: `web/src/panel/SessionPanelHost.tsx`,
-  `web/src/panel/SessionPanelHost.test.tsx`
-- Create: `web/src/panel/SessionPanel.tsx`,
-  `web/src/panel/SessionPanel.module.css` (lifted),
-  `web/src/panel/SessionPanel.test.tsx`, `web/src/panel/testing.ts`
-- Create: `web/src/theme/panelColors.test.ts`
-- Modify: `web/src/test/layout.ts` (`stubResizeObserver`)
-- Modify: `web/src/conversation/Conversation.tsx` (`Log`),
-  `web/src/conversation/Conversation.module.css`
-- Modify: `web/src/App.tsx` (`Shell`)
-- Modify: `web/scripts/budget.mjs` (`lazyMarkers`)
-- Modify: `web/THIRD_PARTY_NOTICES.md`
+- Create: `web/src/panel/testing.ts`
 
 **Interfaces:**
 - Consumes: `ApiClient.get`, `ApiClient.send`, `HttpError` (`api/http.ts`);
-  `rowsOf` (`api/wire.ts`); `AppState.agentRuns` (Task 4); `useStore`,
-  `createStore` (`store/store.ts`); `land`, `useFocusLeave`
-  (`interactions/focus.ts`); `isComposingKey`
-  (`composer/editor/keymap.ts`); `memoryStorage`; the four
-  `sheetContrast.ts` helpers.
+  `rowsOf` (`api/wire.ts`); `AppState`, `AppStore`, `createAppStore`
+  (`store/app.ts`, with Task 4's fields); `createStore` (`store/store.ts`);
+  `land` (`interactions/focus.ts`); `memoryStorage`; `createToasts`.
 - Produces (TS):
   - `panel/api.ts`: `type Job = { id; command; description; session_id; started_at: number; finished_at: number; done: boolean; exit_code: number }`,
     `type JobList = { available: boolean; jobs: Job[] }`,
@@ -1988,28 +2119,27 @@ because the services object the shell builds carries it.
     `isUnknownJob(cause: unknown): boolean`.
   - `panel/control.ts`: `interface SessionPanelServices { sessionId: string; store: Store<AppState> & AppStore; api: PanelApi; visibility: PanelVisibility; toasts: Toasts }`,
     `SessionPanelContext`, `useSessionPanel()`, `panelId = 'crush-session-panel'`,
-    `panelToggle(): HTMLElement | null`.
+    `panelToggle(): HTMLElement | null`, `landInPanel(headingId: string): void`.
   - `panel/visibility.ts`: `panelKey = 'crush.panel'`, `dockWidth = 748`,
     `interface PanelView { docked: boolean; overlay: string | null; fits: boolean }`,
     `type Presentation = 'docked' | 'overlay' | 'hidden'`,
     `interface PanelVisibility extends Store<PanelView> { toggle(sessionId: string): void; closeOverlay(sessionId: string): void; reportFit(fits: boolean): void }`,
     `createPanelVisibility(storage: Storage): PanelVisibility`,
     `presentationOf(view: PanelView, sessionId: string): Presentation`.
-  - `panel/sections.ts`: `interface PanelSectionProps { panel: SessionPanelServices; headingId: string; dismiss(): void }`,
-    `interface PanelSectionDef { id: string; title: string; Body: ComponentType<PanelSectionProps>; Progress?: ComponentType<PanelSectionProps> }`,
-    `panelSections: readonly PanelSectionDef[]` (empty here; Tasks 6 to 8
+  - `panel/useJobs.ts`: `jobsPollMs = 2000`,
+    `interface JobsView { list: JobList | null; failed: boolean; refresh(): void }`,
+    `noJobs: JobsView`, `isAbort(cause: unknown): boolean`,
+    `useJobs(api: PanelApi, sessionId: string, enabled: boolean): JobsView`.
+  - `panel/sections.ts`: `interface PanelSectionProps { panel: SessionPanelServices; headingId: string; dismiss(): void; jobs: JobsView }`,
+    `interface PanelSectionDef { id: string; title: string; Body: ComponentType<PanelSectionProps>; Progress?: ComponentType<PanelSectionProps>; isEmpty(state: AppState, sessionId: string, jobs: JobsView): boolean; readsJobs?: boolean }`,
+    `panelSections: readonly PanelSectionDef[]` (empty here; Tasks 7 to 9
     add one each).
   - `panel/Fold.tsx`: `foldLimit = 5`, `foldable(count: number): boolean`,
     `default function Fold({ expanded, hidden, onToggle })`.
   - `panel/testing.ts`: `fakePanelApi(): PanelApi` (every method a `vi.fn`),
     `panelServices(options?): SessionPanelServices`.
-  - `test/layout.ts`: `stubResizeObserver(): { resize(width: number): void; restore(): void }`.
-- Produces (DOM): the toggle `button[data-session-panel-toggle]` named
-  "Session panel"; the host `aside#crush-session-panel` named "Session
-  panel" with `data-session-panel="docked" | "overlay"`; each section a
-  `section[aria-labelledby]` whose `h2` takes `tabIndex={-1}`.
 
-- [ ] **Step 1: Write the failing API and visibility tests**
+- [ ] **Step 1: Write the failing API, visibility, control and poll tests**
 
 `web/src/panel/api.test.ts`:
 
@@ -2081,31 +2211,33 @@ import { memoryStorage } from '../app/storage'
 import { createPanelVisibility, panelKey, presentationOf } from './visibility'
 
 describe('createPanelVisibility', () => {
-  it('starts hidden, and reads only "docked" as docked', () => {
-    expect(createPanelVisibility(memoryStorage()).get().docked).toBe(false)
+  it('starts docked, and reads only "hidden" as hidden', () => {
+    expect(createPanelVisibility(memoryStorage()).get().docked).toBe(true)
+    expect(createPanelVisibility(memoryStorage({ [panelKey]: 'hidden' })).get().docked).toBe(false)
     expect(createPanelVisibility(memoryStorage({ [panelKey]: 'docked' })).get().docked).toBe(true)
-    expect(createPanelVisibility(memoryStorage({ [panelKey]: '{"docked":true}' })).get().docked).toBe(false)
+    expect(createPanelVisibility(memoryStorage({ [panelKey]: '{"docked":false}' })).get().docked, 'a corrupt value reads as the default').toBe(true)
   })
 
-  it('reads a storage that throws as hidden', () => {
+  it('reads a storage that throws as docked', () => {
     const broken = { ...memoryStorage(), getItem: () => { throw new Error('blocked') } } as Storage
-    expect(createPanelVisibility(broken).get().docked).toBe(false)
+    expect(createPanelVisibility(broken).get().docked).toBe(true)
   })
 
   it('flips the saved preference when the body has room', () => {
     const storage = memoryStorage()
     const panel = createPanelVisibility(storage)
     panel.reportFit(true)
-    panel.toggle('s1')
     expect(presentationOf(panel.get(), 's1')).toBe('docked')
     expect(presentationOf(panel.get(), 's2'), 'docking is one preference for every session').toBe('docked')
-    expect(storage.getItem(panelKey)).toBe('docked')
     panel.toggle('s1')
+    expect(presentationOf(panel.get(), 's1')).toBe('hidden')
     expect(storage.getItem(panelKey)).toBe('hidden')
+    panel.toggle('s1')
+    expect(storage.getItem(panelKey)).toBe('docked')
   })
 
   it('opens one session’s overlay when the body has no room', () => {
-    const panel = createPanelVisibility(memoryStorage({ [panelKey]: 'docked' }))
+    const panel = createPanelVisibility(memoryStorage())
     panel.reportFit(false)
     expect(presentationOf(panel.get(), 's1'), 'a docked preference without room shows nothing').toBe('hidden')
     panel.toggle('s1')
@@ -2118,7 +2250,7 @@ describe('createPanelVisibility', () => {
   })
 
   it('closes the overlay once the body has room to dock', () => {
-    const panel = createPanelVisibility(memoryStorage())
+    const panel = createPanelVisibility(memoryStorage({ [panelKey]: 'hidden' }))
     panel.reportFit(false)
     panel.toggle('s1')
     panel.reportFit(true)
@@ -2127,12 +2259,164 @@ describe('createPanelVisibility', () => {
 })
 ```
 
+`web/src/panel/control.test.ts`:
+
+```ts
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { landInPanel } from './control'
+
+afterEach(() => document.body.replaceChildren())
+
+function button(attribute: string): HTMLButtonElement {
+  const node = document.createElement('button')
+  node.setAttribute(attribute, '')
+  document.body.append(node)
+  return node
+}
+
+describe('landInPanel', () => {
+  it('hands the focus to the section heading', () => {
+    button('data-session-panel-toggle')
+    const heading = document.createElement('h2')
+    heading.id = 'h'
+    heading.tabIndex = -1
+    document.body.append(heading)
+    landInPanel('h')
+    expect(heading).toHaveFocus()
+  })
+
+  it('hands it to the toggle when the section went too', () => {
+    const toggle = button('data-session-panel-toggle')
+    landInPanel('gone')
+    expect(toggle).toHaveFocus()
+  })
+
+  it('hands it to the toggle when the heading cannot take it', () => {
+    const toggle = button('data-session-panel-toggle')
+    const hidden = document.createElement('div')
+    hidden.hidden = true
+    const heading = document.createElement('h2')
+    heading.id = 'h'
+    hidden.append(heading)
+    document.body.append(hidden)
+    landInPanel('h')
+    expect(toggle).toHaveFocus()
+  })
+})
+```
+
+`web/src/panel/useJobs.test.tsx`:
+
+```tsx
+import { act, renderHook } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { HttpError } from '../api/http'
+import type { Job } from './api'
+import { fakePanelApi } from './testing'
+import { isAbort, jobsPollMs, useJobs } from './useJobs'
+
+const job: Job = { id: 'a', command: 'npm run dev', description: '', session_id: 's1', started_at: 1, finished_at: 0, done: false, exit_code: 0 }
+
+let hidden = false
+beforeEach(() => {
+  vi.useFakeTimers()
+  hidden = false
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+})
+afterEach(() => {
+  vi.useRealTimers()
+  Reflect.deleteProperty(document, 'hidden')
+})
+
+async function settle() {
+  await act(async () => undefined)
+}
+
+describe('useJobs', () => {
+  it('reads at once, every two seconds, and stops when it unmounts', async () => {
+    const api = fakePanelApi()
+    vi.mocked(api.listJobs).mockResolvedValue({ available: true, jobs: [job] })
+    const { result, unmount } = renderHook(() => useJobs(api, 's1', true))
+    await settle()
+    expect(result.current.list?.jobs).toEqual([job])
+    await act(async () => vi.advanceTimersByTime(jobsPollMs))
+    expect(api.listJobs).toHaveBeenCalledTimes(2)
+    unmount()
+    await act(async () => vi.advanceTimersByTime(jobsPollMs * 3))
+    expect(api.listJobs).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads nothing while no section asks for the jobs', async () => {
+    const api = fakePanelApi()
+    renderHook(() => useJobs(api, 's1', false))
+    await act(async () => vi.advanceTimersByTime(jobsPollMs * 3))
+    expect(api.listJobs).not.toHaveBeenCalled()
+  })
+
+  it('stops for good once the list is not available', async () => {
+    const api = fakePanelApi()
+    vi.mocked(api.listJobs).mockResolvedValue({ available: false, jobs: [] })
+    const { result } = renderHook(() => useJobs(api, 's1', true))
+    await settle()
+    expect(result.current.list?.available).toBe(false)
+    await act(async () => vi.advanceTimersByTime(jobsPollMs * 5))
+    expect(api.listJobs).toHaveBeenCalledTimes(1)
+  })
+
+  it('pauses while the tab is hidden and reads again when it comes back', async () => {
+    const api = fakePanelApi()
+    renderHook(() => useJobs(api, 's1', true))
+    await settle()
+    hidden = true
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await act(async () => vi.advanceTimersByTime(jobsPollMs * 5))
+    expect(api.listJobs).toHaveBeenCalledTimes(1)
+    hidden = false
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await settle()
+    expect(api.listJobs).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the list a failed read left, and says the read failed', async () => {
+    const api = fakePanelApi()
+    vi.mocked(api.listJobs).mockResolvedValue({ available: true, jobs: [job] })
+    const { result } = renderHook(() => useJobs(api, 's1', true))
+    await settle()
+    vi.mocked(api.listJobs).mockRejectedValue(new HttpError(500, 'list_jobs', 'the workspace could not complete the request'))
+    await act(async () => vi.advanceTimersByTime(jobsPollMs))
+    expect(result.current.failed).toBe(true)
+    expect(result.current.list?.jobs).toEqual([job])
+  })
+
+  it('reads again at once on refresh', async () => {
+    const api = fakePanelApi()
+    const { result } = renderHook(() => useJobs(api, 's1', true))
+    await settle()
+    act(() => result.current.refresh())
+    await settle()
+    expect(api.listJobs).toHaveBeenCalledTimes(2)
+  })
+
+  it('tells an aborted request from a failed one', () => {
+    expect(isAbort(new DOMException('stop', 'AbortError'))).toBe(true)
+    expect(isAbort(new Error('boom'))).toBe(false)
+  })
+})
+```
+
 - [ ] **Step 2: Run them to verify they fail**
 
 Run: `cd web && npx vitest run src/panel; cd ..`
-Expected: FAIL with `Failed to resolve import "./api"` and `"./visibility"`.
+Expected: FAIL with `Failed to resolve import "./api"`, `"./visibility"`,
+`"./control"`, `"./testing"` and `"./useJobs"`.
 
-- [ ] **Step 3: Write the API client, the control and the visibility**
+- [ ] **Step 3: Write the API client, the visibility and the control**
 
 `web/src/panel/api.ts`:
 
@@ -2217,7 +2501,8 @@ export function createPanelApi(client: ApiClient): PanelApi {
 ```ts
 import { createStore, type Store } from '../store/store'
 
-// panelKey holds the docking preference: "docked" or "hidden".
+// panelKey holds the docking preference: "docked" or "hidden". The panel
+// docks unless the saved value is "hidden", as DSH's does (Ruling R6).
 export const panelKey = 'crush.panel'
 
 // dockWidth is the conversation body width that holds the docked panel:
@@ -2244,11 +2529,13 @@ export interface PanelVisibility extends Store<PanelView> {
   reportFit(fits: boolean): void
 }
 
+// readDocked reads a missing, corrupt or unreadable value as the default,
+// docked.
 function readDocked(storage: Storage): boolean {
   try {
-    return storage.getItem(panelKey) === 'docked'
+    return storage.getItem(panelKey) !== 'hidden'
   } catch {
-    return false
+    return true
   }
 }
 
@@ -2297,6 +2584,7 @@ export function createPanelVisibility(storage: Storage): PanelVisibility {
 import { createContext, useContext } from 'react'
 
 import type { Toasts } from '../app/toasts'
+import { land } from '../interactions/focus'
 import type { AppState, AppStore } from '../store/app'
 import type { Store } from '../store/store'
 import type { PanelApi } from './api'
@@ -2327,52 +2615,186 @@ export const panelId = 'crush-session-panel'
 export function panelToggle(): HTMLElement | null {
   return document.querySelector<HTMLElement>('[data-session-panel-toggle]')
 }
+
+// landInPanel hands the focus to a section's heading after a control in
+// it went. An empty section draws nothing (Ruling R6), so when the
+// control was the section's last row the heading went with it, and the
+// toggle takes the focus instead (Ruling R6b); so it does when the
+// heading is in a panel that no longer shows.
+export function landInPanel(headingId: string): void {
+  const heading = document.getElementById(headingId)
+  heading?.focus()
+  if (heading === null || document.activeElement !== heading) {
+    land(panelToggle())
+  }
+}
 ```
 
-- [ ] **Step 4: Run the API and visibility tests**
+- [ ] **Step 4: Write the jobs poll, the roster, the fold row and the test helpers**
 
-Run: `cd web && npx vitest run src/panel/api.test.ts src/panel/visibility.test.ts; cd ..`
-Expected: PASS.
-
-- [ ] **Step 5: Write the failing toggle, host and panel tests**
-
-Add to `web/src/test/layout.ts`:
+`web/src/panel/useJobs.ts`:
 
 ```ts
-// stubResizeObserver installs a ResizeObserver jsdom lacks. resize(width)
-// reports that width for every observed element; restore puts back what
-// was there before.
-export function stubResizeObserver(): { resize(width: number): void; restore(): void } {
-  const original = globalThis.ResizeObserver
-  const live = new Set<{ callback: ResizeObserverCallback; targets: Element[] }>()
-  class StubObserver {
-    private readonly entry: { callback: ResizeObserverCallback; targets: Element[] }
-    constructor(callback: ResizeObserverCallback) {
-      this.entry = { callback, targets: [] }
-      live.add(this.entry)
+import { useCallback, useEffect, useMemo, useState } from 'react'
+
+import type { JobList, PanelApi } from './api'
+
+// jobsPollMs is how often an open panel reads the job list again.
+export const jobsPollMs = 2000
+
+// JobsView is the panel's one read of the session's background jobs
+// (Ruling R6a): the Background jobs section draws it, the roster asks it
+// whether that section is empty, and no section polls on its own.
+export interface JobsView {
+  // list is the last answer, null before the first one arrives.
+  list: JobList | null
+  // failed is whether the last read failed; the list of the one before
+  // stays.
+  failed: boolean
+  // refresh reads the list again now, as a stop does.
+  refresh(): void
+}
+
+// noJobs is the view of a panel no section asked to read jobs for.
+export const noJobs: JobsView = { list: null, failed: false, refresh: () => undefined }
+
+export function isAbort(cause: unknown): boolean {
+  return cause instanceof DOMException && cause.name === 'AbortError'
+}
+
+// useJobs reads a session's background jobs while the panel shows and a
+// section asks for them: at once, every jobsPollMs and on refresh. It
+// stops for good once the gateway says the list is not available (the
+// jobs run in a server process), and pauses while the document is hidden,
+// reading again as the tab comes back (Ruling R6d). An unmount aborts the
+// read in flight and stops the clock.
+export function useJobs(api: PanelApi, sessionId: string, enabled: boolean): JobsView {
+  const [list, setList] = useState<JobList | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [refreshes, setRefreshes] = useState(0)
+  const refresh = useCallback(() => setRefreshes((count) => count + 1), [])
+  const unavailable = list !== null && !list.available
+  useEffect(() => {
+    if (!enabled || unavailable) {
+      return
     }
-    observe(target: Element) {
-      this.entry.targets.push(target)
+    let alive = true
+    let controller: AbortController | null = null
+    let timer: number | undefined
+    const read = () => {
+      controller?.abort()
+      const own = new AbortController()
+      controller = own
+      api
+        .listJobs(sessionId, own.signal)
+        .then((answer) => {
+          if (alive && !own.signal.aborted) {
+            setList(answer)
+            setFailed(false)
+          }
+        })
+        .catch((cause: unknown) => {
+          if (alive && !isAbort(cause)) {
+            setFailed(true)
+          }
+        })
     }
-    unobserve() {}
-    disconnect() {
-      live.delete(this.entry)
-    }
-  }
-  globalThis.ResizeObserver = StubObserver as unknown as typeof ResizeObserver
-  return {
-    resize: (width) => {
-      for (const entry of [...live]) {
-        const entries = entry.targets.map(
-          (target) => ({ target, contentRect: { width, height: 600 } }) as unknown as ResizeObserverEntry,
-        )
-        entry.callback(entries, {} as ResizeObserver)
+    const start = () => {
+      if (timer === undefined) {
+        read()
+        timer = window.setInterval(read, jobsPollMs)
       }
-    },
-    restore: () => {
-      globalThis.ResizeObserver = original
-    },
-  }
+    }
+    const pause = () => {
+      window.clearInterval(timer)
+      timer = undefined
+      controller?.abort()
+    }
+    const onVisibility = () => (document.hidden ? pause() : start())
+    if (!document.hidden) {
+      start()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      alive = false
+      pause()
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [api, enabled, refreshes, sessionId, unavailable])
+  return useMemo(() => ({ list, failed, refresh }), [failed, list, refresh])
+}
+```
+
+`web/src/panel/sections.ts`:
+
+```ts
+import type { ComponentType } from 'react'
+
+import type { AppState } from '../store/app'
+import type { SessionPanelServices } from './control'
+import type { JobsView } from './useJobs'
+
+export interface PanelSectionProps {
+  panel: SessionPanelServices
+  // headingId is the section's h2: a control that removes itself hands
+  // the focus to it through landInPanel.
+  headingId: string
+  // dismiss closes the panel's overlay, as a section that sends the
+  // reader to the transcript does.
+  dismiss(): void
+  // jobs is the panel's one read of the background jobs.
+  jobs: JobsView
+}
+
+export interface PanelSectionDef {
+  id: string
+  title: string
+  Body: ComponentType<PanelSectionProps>
+  // Progress is the short count beside the title.
+  Progress?: ComponentType<PanelSectionProps>
+  // isEmpty reports a section with nothing to show for the session: the
+  // panel draws no <section> for it, docked or laid over (Ruling R6a).
+  isEmpty(state: AppState, sessionId: string, jobs: JobsView): boolean
+  // readsJobs asks the panel to read the job list while it shows.
+  readsJobs?: boolean
+}
+
+// panelSections is the panel's roster, in display order. Tasks 7 to 9 of
+// the M6 plan add Subagents, Shared tasks and Background jobs.
+export const panelSections: readonly PanelSectionDef[] = []
+```
+
+`web/src/panel/Fold.tsx`:
+
+```tsx
+// foldLimit is how many rows a list shows before its fold row.
+export const foldLimit = 5
+
+// foldable reports a list long enough to fold: the fold row takes a row
+// itself, so folding holds back two rows or more (DSH).
+export function foldable(count: number): boolean {
+  return count > foldLimit + 1
+}
+
+export interface FoldProps {
+  expanded: boolean
+  hidden: number
+  onToggle(): void
+}
+
+// Fold is a list's last row: it shows the rows held back or folds them
+// again, in the quieter type of the counts.
+export default function Fold({ expanded, hidden, onToggle }: FoldProps) {
+  return (
+    <div data-session-panel-row="fold">
+      <button type="button" data-row-part="body" aria-expanded={expanded} onClick={onToggle}>
+        <span data-row-part="icon" aria-hidden="true">
+          {expanded ? '▴' : '▾'}
+        </span>
+        <span data-row-part="content">{expanded ? 'Show less' : `Show ${hidden} more`}</span>
+      </button>
+    </div>
+  )
 }
 ```
 
@@ -2412,6 +2834,129 @@ export function panelServices(
     api: options.api ?? fakePanelApi(),
     visibility: createPanelVisibility(storage),
     toasts: options.toasts ?? createToasts(),
+  }
+}
+```
+
+- [ ] **Step 5: Run the tests and the type check**
+
+Run: `cd web && npm run typecheck && npx vitest run src/panel; cd ..`
+Expected: PASS.
+
+- [ ] **Step 6: Check the build and commit**
+
+Run: `cd web && npm test && npm run build && npm run budget; cd .. && git status --porcelain internal/web/dist`
+Expected: every test passes; five lazy markers as at M5; the status
+prints nothing, because nothing in the shell reaches `web/src/panel` yet.
+
+```bash
+git add web/src/panel
+git commit -m "feat(web): add the session panel's client, docking and jobs poll"
+```
+
+---
+## Task 6: The session panel's toggle, host and lazy chunk, wired into the conversation
+
+This task draws Task 5's model: a first-paint toggle beside the
+side-panel toggle, a first-paint host in the conversation body that
+measures the body with a `ResizeObserver` and decides the presentation,
+and the lazy `SessionPanel` chunk (marker `crush-lazy:session-panel`)
+that runs the one jobs poll and draws the sections Tasks 7 to 9 register.
+Following DSH (Ruling R6), the panel docks by default and an empty
+section draws nothing, docked or laid over (Ruling R6a). When every
+section is empty the docked panel draws nothing at all and the
+conversation keeps its full width (the 348 px gutter is kept only for a
+docked panel with something in it); the overlay then shows the one line
+"Nothing is running in this session.", so the press that opened it is
+answered; the toggle always stays. A section that empties with the focus
+inside it hands the focus to the toggle (Ruling R6b). An overlay belongs
+to one session and closes on Escape, on a press outside, on a switch of
+session and once the body has room to dock; an Escape the composer acts
+on is taken, so it does not also close the overlay (Ruling R11). Because
+the panel now docks on every wide session, the M1 to M5 browser specs
+seed `crush.panel=hidden` through an init script, and this task ends by
+running the whole e2e suite (Ruling R6c).
+
+**Files:**
+- Create: `web/src/panel/SessionPanelToggle.tsx`,
+  `web/src/panel/SessionPanelToggle.module.css` (lifted),
+  `web/src/panel/SessionPanelToggle.test.tsx`
+- Create: `web/src/panel/SessionPanelHost.tsx`,
+  `web/src/panel/SessionPanelHost.test.tsx`
+- Create: `web/src/panel/SessionPanel.tsx`,
+  `web/src/panel/SessionPanel.module.css` (lifted),
+  `web/src/panel/SessionPanel.test.tsx`
+- Create: `web/src/theme/panelColors.test.ts`
+- Modify: `web/src/test/layout.ts` (`stubResizeObserver`)
+- Modify: `web/src/conversation/Conversation.tsx` (`Log`),
+  `web/src/conversation/Conversation.module.css`
+- Modify: `web/src/composer/Composer.tsx` (`ComposerProps.onEscape`,
+  `onComposerKeyDown`), `web/src/composer/ComposerContainer.tsx`,
+  `web/src/composer/ComposerContainer.test.tsx`
+- Modify: `web/src/App.tsx` (`Shell`)
+- Modify: `web/scripts/budget.mjs` (`lazyMarkers`)
+- Modify: `web/THIRD_PARTY_NOTICES.md`
+- Modify: `web/e2e/support/webfake.ts` (`hideSessionPanel`), and
+  `web/e2e/shell.spec.ts`, `chat.spec.ts`, `composer.spec.ts`,
+  `interactions.spec.ts`, `right.spec.ts`, `right-overlay.spec.ts`,
+  `image-zoom.spec.ts` and `accessibility.spec.ts` (one `beforeEach` each)
+
+**Interfaces:**
+- Consumes: everything Task 5 produces; `AppState.agentRuns` (Task 4);
+  `useStore` (`store/store.ts`); `land`, `useFocusLeave`
+  (`interactions/focus.ts`); `isComposingKey`
+  (`composer/editor/keymap.ts`); `memoryStorage`; the four
+  `sheetContrast.ts` helpers.
+- Produces (TS):
+  - `panel/SessionPanelHost.tsx`: `default function SessionPanelHost({ sections }: { sections?: readonly PanelSectionDef[] })`.
+  - `panel/SessionPanel.tsx`: `sessionPanelMarker`, `interface SessionPanelProps { panel; dismiss(); presentation: 'docked' | 'overlay'; onContent?(has: boolean): void; sections? }`.
+  - `test/layout.ts`: `stubResizeObserver(): { resize(width: number): void; restore(): void }`.
+  - `Composer`'s `onEscape?(): boolean` (true when it acted).
+  - `e2e/support/webfake.ts`: `hideSessionPanel(page: Page): Promise<void>`.
+- Produces (DOM): the toggle `button[data-session-panel-toggle]` named
+  "Session panel"; the host `aside#crush-session-panel` named "Session
+  panel" with `data-session-panel="docked" | "overlay"`, `hidden` while
+  docked with nothing to show; each section with something to show a
+  `section[aria-labelledby]` whose `h2` takes `tabIndex={-1}`.
+
+- [ ] **Step 1: Write the failing toggle, panel and host tests**
+
+Add to `web/src/test/layout.ts`:
+
+```ts
+// stubResizeObserver installs a ResizeObserver jsdom lacks. resize(width)
+// reports that width for every observed element; restore puts back what
+// was there before.
+export function stubResizeObserver(): { resize(width: number): void; restore(): void } {
+  const original = globalThis.ResizeObserver
+  const live = new Set<{ callback: ResizeObserverCallback; targets: Element[] }>()
+  class StubObserver {
+    private readonly entry: { callback: ResizeObserverCallback; targets: Element[] }
+    constructor(callback: ResizeObserverCallback) {
+      this.entry = { callback, targets: [] }
+      live.add(this.entry)
+    }
+    observe(target: Element) {
+      this.entry.targets.push(target)
+    }
+    unobserve() {}
+    disconnect() {
+      live.delete(this.entry)
+    }
+  }
+  globalThis.ResizeObserver = StubObserver as unknown as typeof ResizeObserver
+  return {
+    resize: (width) => {
+      for (const entry of [...live]) {
+        const entries = entry.targets.map(
+          (target) => ({ target, contentRect: { width, height: 600 } }) as unknown as ResizeObserverEntry,
+        )
+        entry.callback(entries, {} as ResizeObserver)
+      }
+    },
+    restore: () => {
+      globalThis.ResizeObserver = original
+    },
   }
 }
 ```
@@ -2478,34 +3023,92 @@ describe('SessionPanelToggle', () => {
 `web/src/panel/SessionPanel.test.tsx`:
 
 ```tsx
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { act, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 
 import SessionPanel from './SessionPanel'
 import type { PanelSectionDef } from './sections'
 import { panelServices } from './testing'
 
-const section: PanelSectionDef = {
+const filled: PanelSectionDef = {
   id: 'demo',
   title: 'Demo',
   Body: ({ headingId }) => <p data-heading={headingId}>Demo body</p>,
   Progress: () => <span>2 running</span>,
+  isEmpty: () => false,
 }
 
+const empty: PanelSectionDef = { id: 'none', title: 'None', Body: () => <p>None body</p>, isEmpty: () => true }
+
+// runs shows while the session has a run, as the Subagents section does.
+const runs: PanelSectionDef = {
+  id: 'runs',
+  title: 'Runs',
+  Body: () => <button type="button">Run row</button>,
+  isEmpty: (state) => state.agentRuns.length === 0,
+}
+
+const run = { id: 'r', kind: 'subagent', name: 'Map', session_id: 'm$$c', parent_session_id: 's1', status: 'running', started_at: '', finished_at: '' }
+
 describe('SessionPanel', () => {
-  it('says so when no section is registered', () => {
-    render(<SessionPanel panel={panelServices()} dismiss={() => undefined} sections={[]} />)
-    expect(screen.getByText('Nothing to show for this session yet.')).toBeInTheDocument()
+  it('renders nothing docked when every section is empty', () => {
+    const onContent = vi.fn()
+    const { container } = render(
+      <SessionPanel panel={panelServices()} dismiss={() => undefined} presentation="docked" onContent={onContent} sections={[empty]} />,
+    )
+    expect(container).toBeEmptyDOMElement()
+    expect(onContent).toHaveBeenLastCalledWith(false)
   })
 
-  it('draws each section under a heading that labels it', () => {
-    render(<SessionPanel panel={panelServices()} dismiss={() => undefined} sections={[section]} />)
+  it('says nothing runs when every section is empty and the panel lays over', () => {
+    render(<SessionPanel panel={panelServices()} dismiss={() => undefined} presentation="overlay" sections={[empty]} />)
+    expect(screen.getByText('Nothing is running in this session.')).toBeInTheDocument()
+    expect(screen.queryByRole('region')).toBeNull()
+  })
+
+  it('draws only the sections with something to show, each under a heading that labels it', () => {
+    const onContent = vi.fn()
+    render(
+      <SessionPanel panel={panelServices()} dismiss={() => undefined} presentation="docked" onContent={onContent} sections={[empty, filled]} />,
+    )
+    expect(screen.queryByRole('region', { name: 'None' })).toBeNull()
     const region = screen.getByRole('region', { name: 'Demo' })
     expect(region).toHaveTextContent('Demo body')
     expect(region).toHaveTextContent('2 running')
     const heading = screen.getByRole('heading', { level: 2, name: 'Demo' })
     expect(heading).toHaveAttribute('tabindex', '-1')
     expect(screen.getByText('Demo body')).toHaveAttribute('data-heading', heading.id)
+    expect(onContent).toHaveBeenLastCalledWith(true)
+  })
+
+  it('reads the jobs only when a section asks for them', async () => {
+    const quiet = panelServices()
+    render(<SessionPanel panel={quiet} dismiss={() => undefined} presentation="docked" sections={[filled]} />)
+    await act(async () => undefined)
+    expect(quiet.api.listJobs).not.toHaveBeenCalled()
+    const asking = panelServices()
+    render(<SessionPanel panel={asking} dismiss={() => undefined} presentation="docked" sections={[{ ...empty, readsJobs: true }]} />)
+    await act(async () => undefined)
+    expect(asking.api.listJobs).toHaveBeenCalledWith('s1', expect.any(AbortSignal))
+  })
+
+  it('shows a section once the store gives it something, and hands the focus to the toggle when it empties', async () => {
+    const panel = panelServices()
+    render(
+      <>
+        <button type="button" data-session-panel-toggle="">
+          Session panel
+        </button>
+        <SessionPanel panel={panel} dismiss={() => undefined} presentation="docked" sections={[runs]} />
+      </>,
+    )
+    expect(screen.queryByRole('region', { name: 'Runs' })).toBeNull()
+    act(() => panel.store.set({ agentRuns: [run] }))
+    screen.getByRole('button', { name: 'Run row' }).focus()
+    act(() => panel.store.set({ agentRuns: [] }))
+    await act(async () => undefined)
+    expect(screen.queryByRole('region', { name: 'Runs' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Session panel' })).toHaveFocus()
   })
 })
 ```
@@ -2517,13 +3120,14 @@ import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { memoryStorage } from '../app/storage'
 import { stubResizeObserver } from '../test/layout'
 import { SessionPanelContext, type SessionPanelServices } from './control'
+import type { PanelSectionDef } from './sections'
 import SessionPanelHost from './SessionPanelHost'
 import SessionPanelToggle from './SessionPanelToggle'
 import { panelServices } from './testing'
 import { panelKey } from './visibility'
-import { memoryStorage } from '../app/storage'
 
 let observer: ReturnType<typeof stubResizeObserver>
 beforeEach(() => {
@@ -2531,32 +3135,60 @@ beforeEach(() => {
 })
 afterEach(() => observer.restore())
 
-function mount(panel: SessionPanelServices) {
+const filled: PanelSectionDef = { id: 'demo', title: 'Demo', Body: () => <p>Demo body</p>, isEmpty: () => false }
+const empty: PanelSectionDef = { id: 'none', title: 'None', Body: () => <p>None body</p>, isEmpty: () => true }
+
+function mount(panel: SessionPanelServices, sections: readonly PanelSectionDef[] = [filled]) {
   return render(
     <SessionPanelContext.Provider value={panel}>
       <SessionPanelToggle />
       <p>Transcript</p>
-      <SessionPanelHost />
+      <SessionPanelHost sections={sections} />
     </SessionPanelContext.Provider>,
   )
 }
 
 describe('SessionPanelHost', () => {
-  it('docks the panel when the body has room and the preference says so', async () => {
-    const panel = panelServices({ storage: memoryStorage({ [panelKey]: 'docked' }) })
-    mount(panel)
+  it('docks the panel by default when the body has room', async () => {
+    mount(panelServices())
     expect(screen.queryByRole('complementary', { name: 'Session panel' })).toBeNull()
     act(() => observer.resize(900))
     const aside = await screen.findByRole('complementary', { name: 'Session panel' })
     expect(aside).toHaveAttribute('data-session-panel', 'docked')
-    expect(await screen.findByText('Nothing to show for this session yet.')).toBeInTheDocument()
+    expect(await screen.findByText('Demo body')).toBeInTheDocument()
     act(() => observer.resize(600))
     expect(screen.queryByRole('complementary', { name: 'Session panel' }), 'a docked panel with no room hides').toBeNull()
   })
 
+  it('renders nothing docked when every section is empty, and keeps the toggle', async () => {
+    mount(panelServices(), [empty])
+    act(() => observer.resize(900))
+    await act(async () => undefined)
+    expect(screen.queryByRole('complementary', { name: 'Session panel' })).toBeNull()
+    expect(document.getElementById('crush-session-panel')).toHaveAttribute('hidden')
+    expect(screen.queryByText('None body')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Session panel' })).toBeInTheDocument()
+  })
+
+  it('stays hidden when the saved preference says so', async () => {
+    mount(panelServices({ storage: memoryStorage({ [panelKey]: 'hidden' }) }))
+    act(() => observer.resize(900))
+    await act(async () => undefined)
+    expect(screen.queryByRole('complementary', { name: 'Session panel' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Session panel' })).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('says nothing runs in an overlay whose sections are all empty', async () => {
+    mount(panelServices(), [empty])
+    act(() => observer.resize(600))
+    await userEvent.click(screen.getByRole('button', { name: 'Session panel' }))
+    const aside = await screen.findByRole('complementary', { name: 'Session panel' })
+    expect(aside).toHaveAttribute('data-session-panel', 'overlay')
+    expect(await screen.findByText('Nothing is running in this session.')).toBeInTheDocument()
+  })
+
   it('lays the panel over the transcript, and Escape hands the focus to the toggle', async () => {
-    const panel = panelServices()
-    mount(panel)
+    mount(panelServices())
     act(() => observer.resize(600))
     await userEvent.click(screen.getByRole('button', { name: 'Session panel' }))
     const aside = await screen.findByRole('complementary', { name: 'Session panel' })
@@ -2578,7 +3210,8 @@ describe('SessionPanelHost', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', repeat: true, bubbles: true }))
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }))
     })
-    // A control that took the key first (a menu, a field) owns it.
+    // A control that took the key first (a menu, a field, the composer
+    // closing a card) owns it.
     const take = (event: KeyboardEvent) => event.preventDefault()
     window.addEventListener('keydown', take, { capture: true })
     act(() => {
@@ -2601,7 +3234,7 @@ describe('SessionPanelHost', () => {
   })
 
   it('hands the focus to the toggle when a docked panel it holds goes', async () => {
-    const panel = panelServices({ storage: memoryStorage({ [panelKey]: 'docked' }) })
+    const panel = panelServices()
     mount(panel)
     act(() => observer.resize(900))
     const aside = await screen.findByRole('complementary', { name: 'Session panel' })
@@ -2611,6 +3244,32 @@ describe('SessionPanelHost', () => {
     expect(screen.getByRole('button', { name: 'Session panel' })).toHaveFocus()
   })
 })
+```
+
+In `web/src/composer/ComposerContainer.test.tsx`, add after `it('closes the side answer on Escape and gives the focus back to the editor', …)`:
+
+```tsx
+  // An Escape the composer acts on is taken, so the session panel's
+  // overlay does not close on the same press; one it does not act on is
+  // left for the overlay (Ruling R11).
+  it('takes an Escape that closes a card and leaves one that closes nothing', async () => {
+    const { client, store } = setup({
+      'POST /api/sessions/s1/ask': new Response(JSON.stringify({ answer: 'Recursive descent.' }), { status: 200 }),
+    })
+    const storage = chipDraft('ask', '/ask', ' How?', 's1')
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />)
+    pressKey(box(), 'Enter')
+    expect(await screen.findByRole('region', { name: 'Side question' })).toBeInTheDocument()
+    let kept = true
+    act(() => {
+      kept = fireEvent.keyDown(box(), { key: 'Escape', cancelable: true })
+    })
+    expect(kept, 'the Escape that closed the card is taken').toBe(false)
+    act(() => {
+      kept = fireEvent.keyDown(box(), { key: 'Escape', cancelable: true })
+    })
+    expect(kept, 'an Escape with no card to close is left alone').toBe(true)
+  })
 ```
 
 `web/src/theme/panelColors.test.ts`:
@@ -2624,7 +3283,7 @@ import { rgbOf } from './contrast'
 import { below, darkSheet, lightSheet, themes } from './sheetContrast'
 
 // pinned measures one sheet's ink and surface pairs in both themes, and
-// checks every surface it names is opaque. Tasks 7 and 8 add their sheets
+// checks every surface it names is opaque. Tasks 8 and 9 add their sheets
 // to this file.
 function pinned(name: string, css: string, pairs: [string, string][]) {
   describe(name, () => {
@@ -2661,79 +3320,14 @@ pinned('the session panel toggle', toggleCss, [
 ])
 ```
 
-- [ ] **Step 6: Run them to verify they fail**
+- [ ] **Step 2: Run them to verify they fail**
 
-Run: `cd web && npx vitest run src/panel src/theme/panelColors.test.ts; cd ..`
+Run: `cd web && npx vitest run src/panel src/theme/panelColors.test.ts src/composer/ComposerContainer.test.tsx; cd ..`
 Expected: FAIL with `Failed to resolve import "./SessionPanelToggle"`,
-`"./SessionPanelHost"`, `"./SessionPanel"` and the two `?raw` sheets.
+`"./SessionPanelHost"`, `"./SessionPanel"` and the two `?raw` sheets;
+the composer case fails on `kept` being `true` for the first Escape.
 
-- [ ] **Step 7: Write the sections registry and the fold row**
-
-`web/src/panel/sections.ts`:
-
-```ts
-import type { ComponentType } from 'react'
-
-import type { SessionPanelServices } from './control'
-
-export interface PanelSectionProps {
-  panel: SessionPanelServices
-  // headingId is the section's h2: a control that removes itself hands
-  // the focus to it.
-  headingId: string
-  // dismiss closes the panel's overlay, as a section that sends the
-  // reader to the transcript does.
-  dismiss(): void
-}
-
-export interface PanelSectionDef {
-  id: string
-  title: string
-  Body: ComponentType<PanelSectionProps>
-  // Progress is the short count beside the title.
-  Progress?: ComponentType<PanelSectionProps>
-}
-
-// panelSections is the panel's roster, in display order. Tasks 6 to 8 of
-// the M6 plan add Subagents, Shared tasks and Background jobs.
-export const panelSections: readonly PanelSectionDef[] = []
-```
-
-`web/src/panel/Fold.tsx`:
-
-```tsx
-// foldLimit is how many rows a list shows before its fold row.
-export const foldLimit = 5
-
-// foldable reports a list long enough to fold: the fold row takes a row
-// itself, so folding holds back two rows or more (DSH).
-export function foldable(count: number): boolean {
-  return count > foldLimit + 1
-}
-
-export interface FoldProps {
-  expanded: boolean
-  hidden: number
-  onToggle(): void
-}
-
-// Fold is a list's last row: it shows the rows held back or folds them
-// again, in the quieter type of the counts.
-export default function Fold({ expanded, hidden, onToggle }: FoldProps) {
-  return (
-    <div data-session-panel-row="fold">
-      <button type="button" data-row-part="body" aria-expanded={expanded} onClick={onToggle}>
-        <span data-row-part="icon" aria-hidden="true">
-          {expanded ? '▴' : '▾'}
-        </span>
-        <span data-row-part="content">{expanded ? 'Show less' : `Show ${hidden} more`}</span>
-      </button>
-    </div>
-  )
-}
-```
-
-- [ ] **Step 8: Write the lifted sheets**
+- [ ] **Step 3: Write the lifted sheets**
 
 `web/src/panel/SessionPanel.module.css`:
 
@@ -2793,6 +3387,12 @@ export default function Fold({ expanded, hidden, onToggle }: FoldProps) {
 .panel[data-session-panel='overlay'] {
   width: min(280px, calc(100% - 16px));
   box-shadow: var(--dsw-elevation-prominent);
+}
+
+/* A docked panel with nothing to show is hidden (Ruling R6a); the rule
+ * keeps the attribute winning over any display a later rule sets. */
+.panel[hidden] {
+  display: none;
 }
 
 .panel:focus-visible {
@@ -3101,7 +3701,7 @@ export default function Fold({ expanded, hidden, onToggle }: FoldProps) {
 }
 ```
 
-- [ ] **Step 9: Write the toggle, the host and the panel**
+- [ ] **Step 4: Write the toggle, the host and the panel**
 
 `web/src/panel/SessionPanelToggle.tsx`:
 
@@ -3151,28 +3751,39 @@ function Toggle({ panel }: { panel: SessionPanelServices }) {
 `web/src/panel/SessionPanelHost.tsx`:
 
 ```tsx
-import { Component, Suspense, lazy, useCallback, useEffect, useRef, type ReactNode } from 'react'
+import { Component, Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { isComposingKey } from '../composer/editor/keymap'
 import { land, useFocusLeave } from '../interactions/focus'
 import { useStore } from '../store/store'
 import { panelId, panelToggle, useSessionPanel, type SessionPanelServices } from './control'
+import type { PanelSectionDef } from './sections'
 import styles from './SessionPanel.module.css'
 import { dockWidth, presentationOf, type Presentation } from './visibility'
 
-// The sections are one chunk of their own: a tab that never opens the
+// The sections are one chunk of their own: a tab that never shows the
 // panel never loads them.
 const SessionPanel = lazy(() => import('./SessionPanel'))
+
+interface BoundaryProps {
+  onFailed(): void
+  children: ReactNode
+}
 
 interface BoundaryState {
   failed: boolean
 }
 
-class PanelBoundary extends Component<{ children: ReactNode }, BoundaryState> {
+class PanelBoundary extends Component<BoundaryProps, BoundaryState> {
   state: BoundaryState = { failed: false }
 
   static getDerivedStateFromError(): BoundaryState {
     return { failed: true }
+  }
+
+  // A chunk that failed to load has something to say, docked too.
+  componentDidCatch() {
+    this.props.onFailed()
   }
 
   render() {
@@ -3183,15 +3794,20 @@ class PanelBoundary extends Component<{ children: ReactNode }, BoundaryState> {
   }
 }
 
+export interface SessionPanelHostProps {
+  // sections replaces the roster in a test.
+  sections?: readonly PanelSectionDef[]
+}
+
 // SessionPanelHost is the first-paint half of the session panel. It sits
 // over the conversation body, measures it, and shows the panel docked in
 // its end gutter or laid over the transcript.
-export default function SessionPanelHost() {
+export default function SessionPanelHost({ sections }: SessionPanelHostProps) {
   const panel = useSessionPanel()
-  return panel === null ? null : <Host key={panel.sessionId} panel={panel} />
+  return panel === null ? null : <Host key={panel.sessionId} panel={panel} sections={sections} />
 }
 
-function Host({ panel }: { panel: SessionPanelServices }) {
+function Host({ panel, sections }: { panel: SessionPanelServices; sections?: readonly PanelSectionDef[] }) {
   const layer = useRef<HTMLDivElement>(null)
   const presentation = useStore(panel.visibility, (view) => presentationOf(view, panel.sessionId))
   const { visibility, sessionId } = panel
@@ -3217,7 +3833,8 @@ function Host({ panel }: { panel: SessionPanelServices }) {
 
   // The overlay closes on Escape and on a press outside it; the toggle and
   // an open menu count as inside. An Escape that is held, composing or
-  // already taken, or one under a modal, is not the panel's (Ruling R8).
+  // already taken (the composer takes one it acted on), or one under a
+  // modal, is not the panel's (Rulings R8, R11).
   useEffect(() => {
     if (presentation !== 'overlay') {
       return
@@ -3252,7 +3869,9 @@ function Host({ panel }: { panel: SessionPanelServices }) {
 
   return (
     <div ref={layer} className={styles.layer} data-session-panel-layer="">
-      {presentation === 'hidden' ? null : <PanelAside panel={panel} presentation={presentation} dismiss={dismiss} />}
+      {presentation === 'hidden' ? null : (
+        <PanelAside panel={panel} presentation={presentation} dismiss={dismiss} sections={sections} />
+      )}
     </div>
   )
 }
@@ -3261,18 +3880,24 @@ interface PanelAsideProps {
   panel: SessionPanelServices
   presentation: Exclude<Presentation, 'hidden'>
   dismiss(): void
+  sections?: readonly PanelSectionDef[]
 }
 
 // PanelAside mounts only while the panel shows, so its layout-effect
 // cleanup is where a panel that goes with the focus inside hands it to
-// the toggle (Rulings M6, M27).
-function PanelAside({ panel, presentation, dismiss }: PanelAsideProps) {
+// the toggle (Rulings M6, M27). A docked panel stays hidden until the
+// chunk says a section has something to show, so an empty session never
+// flashes an empty box and the conversation keeps its width (Ruling R6a).
+function PanelAside({ panel, presentation, dismiss, sections }: PanelAsideProps) {
   const aside = useRef<HTMLElement>(null)
+  const [content, setContent] = useState(false)
+  const failed = useCallback(() => setContent(true), [])
   useFocusLeave(aside, (held) => {
     if (held) {
       queueMicrotask(() => land(panelToggle()))
     }
   })
+  const shows = presentation === 'overlay' || content
   return (
     <aside
       ref={aside}
@@ -3280,11 +3905,12 @@ function PanelAside({ panel, presentation, dismiss }: PanelAsideProps) {
       className={styles.panel}
       aria-label="Session panel"
       data-session-panel={presentation}
+      hidden={!shows}
       tabIndex={-1}
     >
-      <PanelBoundary>
-        <Suspense fallback={<p className={styles.note}>Loading the session panel…</p>}>
-          <SessionPanel panel={panel} dismiss={dismiss} />
+      <PanelBoundary onFailed={failed}>
+        <Suspense fallback={presentation === 'overlay' ? <p className={styles.note}>Loading the session panel…</p> : null}>
+          <SessionPanel panel={panel} dismiss={dismiss} presentation={presentation} onContent={setContent} sections={sections} />
         </Suspense>
       </PanelBoundary>
     </aside>
@@ -3295,11 +3921,14 @@ function PanelAside({ panel, presentation, dismiss }: PanelAsideProps) {
 `web/src/panel/SessionPanel.tsx`:
 
 ```tsx
-import { useId } from 'react'
+import { useId, useLayoutEffect, useRef } from 'react'
 
-import type { SessionPanelServices } from './control'
+import { land, useFocusLeave } from '../interactions/focus'
+import { useStore } from '../store/store'
+import { panelToggle, type SessionPanelServices } from './control'
 import { panelSections, type PanelSectionDef } from './sections'
 import styles from './SessionPanel.module.css'
+import { useJobs, type JobsView } from './useJobs'
 
 // sessionPanelMarker is the budget check's marker for this lazy chunk.
 export const sessionPanelMarker = 'crush-lazy:session-panel'
@@ -3307,44 +3936,77 @@ export const sessionPanelMarker = 'crush-lazy:session-panel'
 export interface SessionPanelProps {
   panel: SessionPanelServices
   dismiss(): void
+  presentation: 'docked' | 'overlay'
+  // onContent tells the host whether any section has something to show.
+  onContent?(has: boolean): void
   // sections replaces the roster in a test.
   sections?: readonly PanelSectionDef[]
 }
 
-// SessionPanel draws the roster's sections in order, each under its own
-// heading. A section always shows, with its own one-line empty state.
-export default function SessionPanel({ panel, dismiss, sections = panelSections }: SessionPanelProps) {
-  if (sections.length === 0) {
-    return (
+// SessionPanel draws the roster's sections that have something to show,
+// in order, each under its own heading; an empty section draws nothing,
+// as in DSH (Rulings R6, R6a). With every section empty a docked panel
+// draws nothing and an overlay one line. The panel reads the job list
+// once for every section, while it shows and a section asks for it.
+export default function SessionPanel({ panel, dismiss, presentation, onContent, sections = panelSections }: SessionPanelProps) {
+  const jobs = useJobs(panel.api, panel.sessionId, sections.some((section) => section.readsJobs === true))
+  // The selector answers a string, so the panel renders again only when
+  // the set of sections on screen changes.
+  const shownIds = useStore(panel.store, (state) =>
+    sections
+      .filter((section) => !section.isEmpty(state, panel.sessionId, jobs))
+      .map((section) => section.id)
+      .join('\n'),
+  )
+  const ids = shownIds.split('\n')
+  const shown = sections.filter((section) => ids.includes(section.id))
+  const has = shown.length > 0
+  useLayoutEffect(() => onContent?.(has), [has, onContent])
+  if (!has) {
+    return presentation === 'overlay' ? (
       <p className={styles.note} data-marker={sessionPanelMarker}>
-        Nothing to show for this session yet.
+        Nothing is running in this session.
       </p>
-    )
+    ) : null
   }
   return (
     <div data-marker={sessionPanelMarker}>
-      {sections.map((section) => (
-        <PanelSection key={section.id} section={section} panel={panel} dismiss={dismiss} />
+      {shown.map((section) => (
+        <PanelSection key={section.id} section={section} panel={panel} dismiss={dismiss} jobs={jobs} />
       ))}
     </div>
   )
 }
 
-function PanelSection({ section, panel, dismiss }: { section: PanelSectionDef; panel: SessionPanelServices; dismiss(): void }) {
+interface PanelSectionProps {
+  section: PanelSectionDef
+  panel: SessionPanelServices
+  dismiss(): void
+  jobs: JobsView
+}
+
+function PanelSection({ section, panel, dismiss, jobs }: PanelSectionProps) {
   const headingId = useId()
+  const node = useRef<HTMLElement>(null)
+  // A section that empties goes with the focus inside it: the toggle
+  // takes it (Ruling R6b).
+  useFocusLeave(node, (held) => {
+    if (held) {
+      queueMicrotask(() => land(panelToggle()))
+    }
+  })
   const { Body, Progress } = section
+  const props = { panel, headingId, dismiss, jobs }
   return (
-    <section className={styles.section} aria-labelledby={headingId} data-session-panel-section={section.id}>
+    <section ref={node} className={styles.section} aria-labelledby={headingId} data-session-panel-section={section.id}>
       <div className={styles.head}>
         <h2 id={headingId} className={styles.title} tabIndex={-1}>
           {section.title}
         </h2>
-        <div className={styles.actions}>
-          {Progress === undefined ? null : <Progress panel={panel} headingId={headingId} dismiss={dismiss} />}
-        </div>
+        <div className={styles.actions}>{Progress === undefined ? null : <Progress {...props} />}</div>
       </div>
       <div className={styles.body}>
-        <Body panel={panel} headingId={headingId} dismiss={dismiss} />
+        <Body {...props} />
       </div>
     </section>
   )
@@ -3354,7 +4016,47 @@ function PanelSection({ section, panel, dismiss }: { section: PanelSectionDef; p
 The `data-marker` attribute keeps `sessionPanelMarker` in the built chunk
 (an unused constant would be dropped).
 
-- [ ] **Step 10: Mount the toggle and the host, and wire the shell**
+- [ ] **Step 5: Let the composer take an Escape it acts on**
+
+In `web/src/composer/Composer.tsx`, change the `onEscape` member of
+`ComposerProps` and its comment to:
+
+```ts
+  // onEscape closes a card above the editor, and answers whether it did.
+  // It is called only for a key that arrives from inside the composer
+  // (the editor or the card) and that no inner handler (the menu, the
+  // argument form) already took. A key it acted on is taken, so the
+  // session panel's overlay does not close on the same press (Ruling R11).
+  onEscape?(): boolean
+```
+
+and in `onComposerKeyDown` replace `onEscape?.()` with:
+
+```ts
+    if (onEscape?.() === true) {
+      event.preventDefault()
+    }
+```
+
+In `web/src/composer/ComposerContainer.tsx`, replace the `onEscape`
+callback passed to `Composer` with:
+
+```tsx
+      onEscape={() => {
+        if (showPlan) {
+          // The card's own guard decides: a handoff in flight keeps both
+          // the card and the answer underneath. Either way the key was
+          // the card's.
+          keepHandoff.current?.()
+          return true
+        }
+        const open = answer !== null && answer.session === sessionId
+        setAnswer((current) => (current !== null && current.session === sessionId ? null : current))
+        return open
+      }}
+```
+
+- [ ] **Step 6: Mount the toggle and the host, and wire the shell**
 
 In `web/src/conversation/Conversation.tsx`, add the imports:
 
@@ -3380,9 +4082,11 @@ block, add:
 In `web/src/conversation/Conversation.module.css`, add after `.rowPadded`:
 
 ```css
-/* A docked session panel takes the body's end gutter: the rows keep clear
-   of its 320px, 20px clearance and 8px edge. */
-.body:has([data-session-panel='docked']) .row {
+/* A docked session panel with something to show takes the body's end
+   gutter: the rows keep clear of its 320px, 20px clearance and 8px edge.
+   A docked panel with nothing to show is hidden and keeps no gutter
+   (Ruling R6a). */
+.body:has([data-session-panel='docked']:not([hidden])) .row {
   padding-right: 348px;
 }
 ```
@@ -3438,26 +4142,59 @@ entry:
   (`packages/client/ui-session-panel/src/client/SessionPanelToggle.module.css`).
 ```
 
-- [ ] **Step 11: Run the tests and the type check**
+- [ ] **Step 7: Run the tests and the type check**
 
-Run: `cd web && npm run typecheck && npx vitest run src/panel src/theme src/conversation src/App.test.tsx; cd ..`
+Run: `cd web && npm run typecheck && npx vitest run src/panel src/theme src/conversation src/composer src/App.test.tsx; cd ..`
 Expected: PASS. An ink the colour test reports under 4.5:1 is mixed
 toward the higher-contrast end of its ramp in the sheet and the pair
 stays pinned.
 
-- [ ] **Step 12: Rebuild, check the budget and commit**
+- [ ] **Step 8: Keep the panel out of the M1 to M5 browser specs**
 
-Run: `cd web && npm test && npm run build && npm run budget; cd ..`
-Expected: every test passes; `Session panel: lazy (…)` among six lazy
-markers; first paint within a few KiB of 252.5.
+The panel docks by default now, so a wide window in any older spec would
+draw it beside a session with a team or a run (`SeedHolodeck` gives `s1`
+both) and move rows the specs measure. In `web/e2e/support/webfake.ts`,
+change the first import to
+`import { test as base, expect, type Page } from '@playwright/test'` and
+add before `export { expect }`:
+
+```ts
+// hideSessionPanel saves the hidden session panel before every page load,
+// as a person who closed it once would have. The M1 to M5 specs predate
+// the panel, which docks by default (Ruling R6c); a spec that tests the
+// panel does not call it.
+export async function hideSessionPanel(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('crush.panel', 'hidden')
+  })
+}
+```
+
+In each of `web/e2e/shell.spec.ts`, `chat.spec.ts`, `composer.spec.ts`,
+`interactions.spec.ts`, `right.spec.ts`, `right-overlay.spec.ts`,
+`image-zoom.spec.ts` and `accessibility.spec.ts`, add `hideSessionPanel`
+to the `./support/webfake` import and, after the imports (after the
+spec's own `const test = base.extend…` where it has one), the line:
+
+```ts
+test.beforeEach(({ page }) => hideSessionPanel(page))
+```
+
+- [ ] **Step 9: Rebuild, check the budget, run the whole browser suite and commit**
+
+Run: `cd web && npm test && npm run build && npm run budget && LD_LIBRARY_PATH=/tmp/alsa-stub npm run e2e; cd ..`
+Expected: every unit test passes; `Session panel: lazy (…)` among six lazy
+markers; first paint within a few KiB of 252.5; every M1 to M5 browser
+spec passes as it did at the M5 merge (Ruling R6c). A spec that fails
+only with the panel showing is missing its `beforeEach`.
 
 ```bash
-git add web/src/panel web/src/theme/panelColors.test.ts web/src/test/layout.ts web/src/conversation/Conversation.tsx web/src/conversation/Conversation.module.css web/src/App.tsx web/scripts/budget.mjs web/THIRD_PARTY_NOTICES.md internal/web/dist
-git commit -m "feat(web): add the session panel frame and its toggle"
+git add web/src/panel web/src/theme/panelColors.test.ts web/src/test/layout.ts web/src/conversation/Conversation.tsx web/src/conversation/Conversation.module.css web/src/composer/Composer.tsx web/src/composer/ComposerContainer.tsx web/src/composer/ComposerContainer.test.tsx web/src/App.tsx web/scripts/budget.mjs web/THIRD_PARTY_NOTICES.md web/e2e internal/web/dist
+git commit -m "feat(web): add the session panel and its toggle"
 ```
 
 ---
-## Task 6: The Subagents section and showing a subagent's call
+## Task 7: The Subagents section and showing a subagent's call
 
 The first section lists the open session's subagents from the run list
 Task 4 keeps: one row per run, its children indented under it (two levels
@@ -3470,7 +4207,8 @@ subagent the open session started directly has a call in the transcript
 `tools/views/AgentView.tsx`): its row is a button that scrolls the
 conversation to that call, opens it and puts the focus on its header,
 and closes the overlay, the way DSH's "open child" does. A teammate's run
-belongs to the Shared tasks section (Task 7), not here.
+belongs to the Shared tasks section (Task 8), not here. A session with no
+subagent shows no Subagents section at all (Ruling R6a).
 
 **Files:**
 - Create: `web/src/panel/runs.ts`, `web/src/panel/runs.test.ts`
@@ -3484,8 +4222,9 @@ belongs to the Shared tasks section (Task 7), not here.
 
 **Interfaces:**
 - Consumes: `AppState.agentRuns`, `AppState.childErrors` (Task 4);
-  `PanelSectionProps`, `Fold`, `foldLimit`, `foldable`,
-  `SessionPanel.module.css` (Task 5); `ToolEnvironmentContext`
+  `PanelSectionProps`, `PanelSectionDef.isEmpty`, `Fold`, `foldLimit`,
+  `foldable` (Task 5); `SessionPanel.module.css`, `SessionPanelHost`
+  (Task 6); `ToolEnvironmentContext`
   (`tools/environment.tsx`); `maxAgentDepth` (`tools/views/AgentView.tsx`).
 - Produces (TS):
   - `panel/runs.ts`: `type RunState = 'running' | 'done' | 'error'`,
@@ -3594,14 +4333,12 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentRun } from '../api/wire'
-import { memoryStorage } from '../app/storage'
 import Conversation from '../conversation/Conversation'
 import type { WireMessage } from '../store/app'
 import { stubLayout, stubResizeObserver } from '../test/layout'
 import { ToolEnvironmentProvider } from '../tools/environment'
 import { SessionPanelContext } from './control'
 import { panelServices } from './testing'
-import { panelKey } from './visibility'
 
 let restoreLayout: () => void
 let observer: ReturnType<typeof stubResizeObserver>
@@ -3634,7 +4371,8 @@ const messages: WireMessage[] = [
 ]
 
 function mount(runs: AgentRun[]) {
-  const panel = panelServices({ storage: memoryStorage({ [panelKey]: 'docked' }) })
+  // The panel docks by default (Ruling R6).
+  const panel = panelServices()
   act(() => panel.store.set({ agentRuns: runs }))
   render(
     <SessionPanelContext.Provider value={panel}>
@@ -3648,9 +4386,11 @@ function mount(runs: AgentRun[]) {
 }
 
 describe('the Subagents section', () => {
-  it('says so when the session has none', async () => {
-    mount([])
-    expect(await screen.findByText('No subagents in this session.')).toBeInTheDocument()
+  it('renders nothing when the session has none', async () => {
+    mount([run('m2$$tc-1', 'running', 'Map the parser', 's2')])
+    await act(async () => undefined)
+    expect(screen.queryByRole('region', { name: 'Subagents' })).toBeNull()
+    expect(screen.queryByRole('complementary', { name: 'Session panel' }), 'a docked panel with nothing in it is hidden').toBeNull()
   })
 
   it('lists each run with its state and elapsed time, and counts them', async () => {
@@ -3983,9 +4723,8 @@ function SubagentsBody(props: PanelSectionProps) {
   const now = useNow(rows.some((row) => runState(row.run) === 'running'))
   const reveal = useConversationReveal()
   const [unfolded, setUnfolded] = useState(false)
-  if (rows.length === 0) {
-    return <p className={styles.note}>No subagents in this session.</p>
-  }
+  // The roster draws no section without rows (isEmpty below), so the body
+  // always has one.
   const folds = foldable(rows.length)
   const shown = folds && !unfolded ? rows.slice(0, foldLimit) : rows
   const show = (row: RunRow) => {
@@ -4058,6 +4797,7 @@ export const subagentsSection: PanelSectionDef = {
   title: 'Subagents',
   Body: SubagentsBody,
   Progress: SubagentsProgress,
+  isEmpty: (state, sessionId) => subagentRows(state.agentRuns, sessionId).length === 0,
 }
 ```
 
@@ -4077,8 +4817,8 @@ stays in the lazy chunk.
 - [ ] **Step 7: Run the tests and the type check**
 
 Run: `cd web && npm run typecheck && npx vitest run src/panel src/conversation src/tools src/theme/panelColors.test.ts; cd ..`
-Expected: PASS. `SessionPanel.test.tsx` keeps passing: it injects its own
-roster.
+Expected: PASS. `SessionPanel.test.tsx` and `SessionPanelHost.test.tsx`
+keep passing: they inject their own rosters.
 
 - [ ] **Step 8: Rebuild, check the budget and commit**
 
@@ -4093,7 +4833,7 @@ git commit -m "feat(web): list a session's subagents in the session panel"
 ```
 
 ---
-## Task 7: The Shared tasks section, with teammate message and interrupt
+## Task 8: The Shared tasks section, with teammate message and interrupt
 
 The second section is DSH's `TeamBoard` mapped onto Crush's Agent Team:
 the board of tasks the open session leads (`team.tasks` whose
@@ -4106,7 +4846,8 @@ sending) and **Interrupt** (two presses, the way DSH's job stop works),
 which drive the two team routes the gateway has had since the old UI. A
 refusal is an error toast in the gateway's own words (`teams_disabled`,
 `team_refused`); a sent message and an interrupt are info toasts. The
-two-press control is shared with Task 8.
+two-press control is shared with Task 9. A session that leads no team
+shows no Shared tasks section (Ruling R6a).
 
 **Files:**
 - Create: `web/src/panel/team.ts`, `web/src/panel/team.test.ts`
@@ -4121,8 +4862,9 @@ two-press control is shared with Task 8.
 **Interfaces:**
 - Consumes: `AppState.team`, `TeamTask`, `TeamMember`, `teamStateSchema`
   (Task 4); `PanelApi.messageTeammate`, `PanelApi.interruptTeammate`,
-  `PanelSectionProps`, `Fold`, `foldable`, `foldLimit`, `panelServices`,
-  `stubResizeObserver` (Task 5); `errorText` (`app/toasts.ts`);
+  `PanelSectionProps`, `PanelSectionDef.isEmpty`, `Fold`, `foldable`,
+  `foldLimit`, `panelServices` (Task 5); `SessionPanel`,
+  `SessionPanelHost`, `stubResizeObserver` (Task 6); `errorText` (`app/toasts.ts`);
   `isComposingKey`.
 - Produces (TS):
   - `panel/team.ts`: `type TaskState = 'in_progress' | 'in_review' | 'pending' | 'blocked' | 'completed'`,
@@ -4223,16 +4965,18 @@ const board = teamStateSchema.parse({
 
 function mount(panel: SessionPanelServices = panelServices()) {
   act(() => panel.store.set({ team: board }))
-  render(<SessionPanel panel={panel} dismiss={() => undefined} sections={[teamSection]} />)
+  render(<SessionPanel panel={panel} dismiss={() => undefined} presentation="docked" sections={[teamSection]} />)
   return panel
 }
 
 afterEach(() => vi.useRealTimers())
 
 describe('the Shared tasks section', () => {
-  it('says so when the session has no team', () => {
-    render(<SessionPanel panel={panelServices()} dismiss={() => undefined} sections={[teamSection]} />)
-    expect(screen.getByText('No Agent Team in this session.')).toBeInTheDocument()
+  it('renders nothing when the session leads no team', () => {
+    const panel = panelServices({ sessionId: 's2' })
+    act(() => panel.store.set({ team: board }))
+    const { container } = render(<SessionPanel panel={panel} dismiss={() => undefined} presentation="docked" sections={[teamSection]} />)
+    expect(container).toBeEmptyDOMElement()
   })
 
   it('draws the board in order with its progress and blocked tasks', () => {
@@ -4721,9 +5465,8 @@ function TeamBody(props: PanelSectionProps) {
   const { tasks, members } = useBoard(props)
   const [expanded, setExpanded] = useState<string | null>(null)
   const [unfolded, setUnfolded] = useState(false)
-  if (tasks.length === 0 && members.length === 0) {
-    return <p className={panelStyles.note}>No Agent Team in this session.</p>
-  }
+  // The roster draws no section for a session with neither tasks nor
+  // teammates (isEmpty below).
   const folds = foldable(tasks.length)
   const shown = folds && !unfolded ? tasks.slice(0, foldLimit) : tasks
   return (
@@ -4934,6 +5677,8 @@ export const teamSection: PanelSectionDef = {
   title: 'Shared tasks',
   Body: TeamBody,
   Progress: TeamProgress,
+  isEmpty: (state, sessionId) =>
+    tasksFor(state.team, sessionId).length === 0 && teammatesFor(state.team, sessionId).length === 0,
 }
 ```
 
@@ -4984,7 +5729,7 @@ Expected: PASS.
 
 Run: `cd web && npm test && npm run build && npm run budget; cd ..`
 Expected: every test passes; six lazy markers; first paint unchanged
-from Task 6.
+from Task 7.
 
 ```bash
 git add web/src/panel web/src/theme/panelColors.test.ts web/THIRD_PARTY_NOTICES.md internal/web/dist
@@ -4992,7 +5737,7 @@ git commit -m "feat(web): show the Agent Team board in the session panel"
 ```
 
 ---
-## Task 8: The Background jobs section
+## Task 9: The Background jobs section
 
 The third section lists the jobs Task 2's routes answer for the open
 session: running ones first (newest start first), then finished ones
@@ -5000,12 +5745,18 @@ session: running ones first (newest start first), then finished ones
 state (Running, Done, or "Exited N" for a non-zero code), and its elapsed
 time. A row discloses its output, the terminal card the chat already
 draws, read every second while the job runs and once when it has ended.
-A running job carries a two-press Stop (Task 7's `useTwoPress`). The
-list polls every two seconds while the section is mounted, so a closed
-panel costs nothing; a poll that fails keeps the rows it had and says so
-in plain text. A stop that finds the job already gone just refreshes: the
-person wanted it gone, and it is. The stopped row is gone from under the
-focus, so the focus goes to the section's heading.
+A running job carries a two-press Stop (Task 8's `useTwoPress`). The
+section draws the panel's one job read (Task 5's `useJobs`, Ruling R6a),
+which polls every two seconds while the panel shows, stops for good once
+the gateway says the list is not available and pauses while the tab is
+hidden (Ruling R6d), so a closed panel costs nothing; a poll that fails
+keeps the rows it had and says so in plain text. A session with no job
+shows no Background jobs section; in client/server mode the section says
+the jobs are not listed here (Ruling R2). A stop that finds the job
+already gone just refreshes: the person wanted it gone, and it is. A
+stopped row's focus goes to the section's heading, or to the toggle when
+the last job went and the section with it (Ruling R6b); a Stop button
+that goes because its job ended hands the focus to its row (Ruling R11).
 
 **Files:**
 - Create: `web/src/panel/jobs.ts`, `web/src/panel/jobs.test.ts`
@@ -5017,19 +5768,22 @@ focus, so the focus goes to the section's heading.
 - Modify: `web/THIRD_PARTY_NOTICES.md`
 
 **Interfaces:**
-- Consumes: `PanelApi.listJobs`, `jobOutput`, `killJob`, `isUnknownJob`,
-  `Job`, `JobList`, `JobOutput`, `panelServices`, `fakePanelApi` (Task 5);
-  `elapsedText`, `useNow` (Task 6); `useTwoPress` (Task 7); `Terminal`
+- Consumes: `PanelApi.jobOutput`, `killJob`, `isUnknownJob`, `Job`,
+  `JobOutput`, `JobsView`, `isAbort`, `landInPanel`, `panelServices`,
+  `fakePanelApi` (Task 5); `SessionPanel` (Task 6); `elapsedText`,
+  `useNow` (Task 7); `useTwoPress` (Task 8); `Terminal`
   (`tools/Terminal.tsx`: `command`, `output`, `follow`, `maxLines`);
-  `land` (`interactions/focus.ts`); `errorText`.
+  `useFocusLeave` (`interactions/focus.ts`); `errorText`.
 - Produces (TS):
-  - `panel/jobs.ts`: `jobsPollMs = 2000`, `outputPollMs = 1000`,
+  - `panel/jobs.ts`: `outputPollMs = 1000`,
     `type JobState = 'running' | 'done' | 'warning'`,
     `jobState(job: Job): JobState`, `jobStatusText(job: Job): string`,
     `jobLabel(job: Job): string`, `orderJobs(jobs: readonly Job[]): Job[]`,
     `jobElapsed(job: Job, now: number): string`,
-    `jobProgress(jobs: readonly Job[]): string`, `isAbort(cause: unknown): boolean`.
-  - `panel/JobsSection.tsx`: `jobsSection: PanelSectionDef`.
+    `jobProgress(jobs: readonly Job[]): string`,
+    `jobsEmpty(jobs: JobsView): boolean`.
+  - `panel/JobsSection.tsx`: `jobsSection: PanelSectionDef` (with
+    `readsJobs: true`).
 
 - [ ] **Step 1: Write the failing model tests**
 
@@ -5039,7 +5793,7 @@ focus, so the focus goes to the section's heading.
 import { describe, expect, it } from 'vitest'
 
 import type { Job } from './api'
-import { isAbort, jobElapsed, jobLabel, jobProgress, jobState, jobStatusText, orderJobs } from './jobs'
+import { jobElapsed, jobLabel, jobProgress, jobsEmpty, jobState, jobStatusText, orderJobs } from './jobs'
 
 function job(id: string, overrides: Partial<Job> = {}): Job {
   return { id, command: `cmd ${id}`, description: '', session_id: 's1', started_at: 100, finished_at: 0, done: false, exit_code: 0, ...overrides }
@@ -5068,9 +5822,12 @@ describe('the job model', () => {
     expect(jobProgress([job('a'), job('b', { done: true })])).toBe('1 running · 1 done')
   })
 
-  it('tells an aborted request from a failed one', () => {
-    expect(isAbort(new DOMException('stop', 'AbortError'))).toBe(true)
-    expect(isAbort(new Error('boom'))).toBe(false)
+  it('calls a section empty until the list says there is a job, or that it is not listed here', () => {
+    const view = (list: { available: boolean; jobs: Job[] } | null) => ({ list, failed: false, refresh: () => undefined })
+    expect(jobsEmpty(view(null))).toBe(true)
+    expect(jobsEmpty(view({ available: true, jobs: [] }))).toBe(true)
+    expect(jobsEmpty(view({ available: true, jobs: [job('a')] }))).toBe(false)
+    expect(jobsEmpty(view({ available: false, jobs: [] })), 'client/server mode says so (Ruling R2)').toBe(false)
   })
 })
 ```
@@ -5080,7 +5837,7 @@ describe('the job model', () => {
 `web/src/panel/JobsSection.test.tsx`:
 
 ```tsx
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -5107,20 +5864,29 @@ async function mount(jobs: Job[], available = true) {
   const api = fakePanelApi()
   vi.mocked(api.listJobs).mockResolvedValue({ available, jobs })
   const panel = panelServices({ api })
-  const view = render(<SessionPanel panel={panel} dismiss={() => undefined} sections={[jobsSection]} />)
+  const view = render(
+    <>
+      <button type="button" data-session-panel-toggle="">
+        Session panel
+      </button>
+      <SessionPanel panel={panel} dismiss={() => undefined} presentation="docked" sections={[jobsSection]} />
+    </>,
+  )
   await act(async () => undefined)
   return { panel, api, view, user: userEvent.setup({ advanceTimers: vi.advanceTimersByTime }) }
 }
 
 describe('the Background jobs section', () => {
-  it('says so when the session has none, or when the list is not available', async () => {
+  it('renders nothing when the session has no job', async () => {
     await mount([])
-    expect(screen.getByText('No background jobs in this session.')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Background jobs' })).toBeNull()
   })
 
   it('says when this Crush cannot list its jobs', async () => {
     await mount([], false)
-    expect(screen.getByText('Background jobs are listed only when Crush runs in one process.')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Background jobs' })).toHaveTextContent(
+      'Background jobs are listed only when Crush runs in one process.',
+    )
   })
 
   it('lists the jobs in order with their state and time, and counts them', async () => {
@@ -5128,13 +5894,13 @@ describe('the Background jobs section', () => {
     const region = screen.getByRole('region', { name: 'Background jobs' })
     expect(region).toHaveTextContent('1 running · 1 done')
     // The row buttons disclose; the Stop buttons do not.
-    const rows = screen.getAllByRole('button', { expanded: false })
+    const rows = within(region).getAllByRole('button', { expanded: false })
     expect(rows.map((row) => row.getAttribute('aria-label'))).toEqual(['dev server, Running', 'cmd a, Exited 2'])
     expect(region).toHaveTextContent('30s')
     expect(region).toHaveTextContent('20s')
   })
 
-  it('polls while mounted and stops polling when it unmounts', async () => {
+  it('reads the list through the panel, and stops reading when the panel goes', async () => {
     const { api, view } = await mount([job('a')])
     expect(api.listJobs).toHaveBeenCalledTimes(1)
     await act(async () => vi.advanceTimersByTime(2000))
@@ -5164,16 +5930,36 @@ describe('the Background jobs section', () => {
   })
 
   it('stops a job on the second press and hands the focus to the heading', async () => {
-    const { api, panel, user } = await mount([job('a')])
+    const { api, panel, user } = await mount([job('a'), job('b')])
     await user.click(screen.getByRole('button', { name: 'Stop cmd a' }))
     expect(api.killJob).not.toHaveBeenCalled()
-    vi.mocked(api.listJobs).mockResolvedValue({ available: true, jobs: [] })
+    vi.mocked(api.listJobs).mockResolvedValue({ available: true, jobs: [job('b')] })
     await user.click(screen.getByRole('button', { name: 'Confirm stopping cmd a' }))
     expect(api.killJob).toHaveBeenCalledWith('s1', 'a')
     await act(async () => undefined)
     expect(panel.toasts.get().map((toast) => toast.text)).toEqual(['Stopped cmd a.'])
-    expect(await screen.findByText('No background jobs in this session.')).toBeInTheDocument()
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'cmd a, Running' })).toBeNull())
     expect(screen.getByRole('heading', { name: 'Background jobs' })).toHaveFocus()
+  })
+
+  it('hands the focus to the toggle when the last job stops and the section goes', async () => {
+    const { api, user } = await mount([job('a')])
+    await user.click(screen.getByRole('button', { name: 'Stop cmd a' }))
+    vi.mocked(api.listJobs).mockResolvedValue({ available: true, jobs: [] })
+    await user.click(screen.getByRole('button', { name: 'Confirm stopping cmd a' }))
+    await vi.waitFor(() => expect(screen.queryByRole('region', { name: 'Background jobs' })).toBeNull())
+    await act(async () => undefined)
+    expect(screen.getByRole('button', { name: 'Session panel' })).toHaveFocus()
+  })
+
+  it('hands the focus to the row when its job ends under the Stop button', async () => {
+    const { api } = await mount([job('a')])
+    screen.getByRole('button', { name: 'Stop cmd a' }).focus()
+    vi.mocked(api.listJobs).mockResolvedValue({ available: true, jobs: [job('a', { done: true, finished_at: at })] })
+    await act(async () => vi.advanceTimersByTime(2000))
+    await act(async () => undefined)
+    expect(screen.queryByRole('button', { name: 'Stop cmd a' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'cmd a, Done' })).toHaveFocus()
   })
 
   it('takes a stop that finds the job gone quietly', async () => {
@@ -5201,10 +5987,10 @@ Expected: FAIL with `Failed to resolve import "./jobs"` and
 ```ts
 import type { Job } from './api'
 import { elapsedText } from './runs'
+import type { JobsView } from './useJobs'
 
-// jobsPollMs is how often a mounted section reads the list again, and
-// outputPollMs how often an open running job reads its output.
-export const jobsPollMs = 2000
+// outputPollMs is how often an open running job reads its output. The
+// list's own poll is the panel's (useJobs).
 export const outputPollMs = 1000
 
 export type JobState = 'running' | 'done' | 'warning'
@@ -5251,8 +6037,11 @@ export function jobProgress(jobs: readonly Job[]): string {
   return [...(running > 0 ? [`${running} running`] : []), ...(done > 0 ? [`${done} done`] : [])].join(' · ')
 }
 
-export function isAbort(cause: unknown): boolean {
-  return cause instanceof DOMException && cause.name === 'AbortError'
+// jobsEmpty reports a section with nothing to show: no answer yet, or a
+// list with no job. A list that is not available is not empty: the
+// section says the jobs run elsewhere (Ruling R2).
+export function jobsEmpty(jobs: JobsView): boolean {
+  return jobs.list === null || (jobs.list.available && jobs.list.jobs.length === 0)
 }
 ```
 
@@ -5432,102 +6221,36 @@ export function isAbort(cause: unknown): boolean {
 
 ```tsx
 import { clsx } from 'clsx'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import { errorText } from '../app/toasts'
-import { land } from '../interactions/focus'
+import { useFocusLeave } from '../interactions/focus'
 import Terminal from '../tools/Terminal'
-import { isUnknownJob, type Job, type JobList, type JobOutput } from './api'
+import { isUnknownJob, type Job, type JobOutput } from './api'
+import { landInPanel } from './control'
 import Fold, { foldLimit, foldable } from './Fold'
-import { isAbort, jobElapsed, jobLabel, jobProgress, jobsPollMs, jobState, jobStatusText, orderJobs, outputPollMs } from './jobs'
+import { jobElapsed, jobLabel, jobProgress, jobsEmpty, jobState, jobStatusText, orderJobs, outputPollMs } from './jobs'
 import styles from './JobsSection.module.css'
 import { useNow } from './runs'
 import type { PanelSectionDef, PanelSectionProps } from './sections'
 import panelStyles from './SessionPanel.module.css'
 import { useTwoPress } from './twoPress'
+import { isAbort } from './useJobs'
 
-// useJobs reads the session's job list while the section is mounted, every
-// jobsPollMs and whenever refresh moves. A read that fails keeps the list
-// it had; an unmount aborts the read in flight and stops the clock.
-function useJobs(props: PanelSectionProps, refresh: number) {
-  const { api, sessionId } = props.panel
-  const [list, setList] = useState<JobList | null>(null)
-  const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    let alive = true
-    let controller: AbortController | null = null
-    const read = () => {
-      controller?.abort()
-      const own = new AbortController()
-      controller = own
-      api
-        .listJobs(sessionId, own.signal)
-        .then((answer) => {
-          if (alive && !own.signal.aborted) {
-            setList(answer)
-            setFailed(false)
-          }
-        })
-        .catch((cause: unknown) => {
-          if (alive && !isAbort(cause)) {
-            setFailed(true)
-          }
-        })
-    }
-    read()
-    const timer = window.setInterval(read, jobsPollMs)
-    return () => {
-      alive = false
-      controller?.abort()
-      window.clearInterval(timer)
-    }
-  }, [api, refresh, sessionId])
-  return { list, failed }
-}
-
-// JobsProgress is the count beside the title. It reads the body's own
-// answer through progressListeners, so the section polls once.
-function JobsProgress({ panel }: PanelSectionProps) {
-  const [progress, setProgress] = useState('')
-  useEffect(() => progressListeners.add(panel.sessionId, setProgress), [panel.sessionId])
+// JobsProgress is the count beside the title, read from the panel's one
+// job read like the body.
+function JobsProgress({ jobs }: PanelSectionProps) {
+  const progress = jobProgress(jobs.list?.jobs ?? [])
   return progress === '' ? null : <span>{progress}</span>
 }
 
-// progressListeners carries the body's count to its title row without a
-// second poll.
-const progressListeners = (() => {
-  const listeners = new Map<string, Set<(text: string) => void>>()
-  return {
-    add(sessionId: string, listener: (text: string) => void) {
-      const set = listeners.get(sessionId) ?? new Set()
-      set.add(listener)
-      listeners.set(sessionId, set)
-      return () => {
-        set.delete(listener)
-      }
-    },
-    say(sessionId: string, text: string) {
-      for (const listener of listeners.get(sessionId) ?? []) {
-        listener(text)
-      }
-    },
-  }
-})()
-
 function JobsBody(props: PanelSectionProps) {
-  const { panel, headingId } = props
-  const [refresh, setRefresh] = useState(0)
-  const { list, failed } = useJobs(props, refresh)
+  const { panel, headingId, jobs: view } = props
   const [expanded, setExpanded] = useState<string | null>(null)
   const [unfolded, setUnfolded] = useState(false)
-  const jobs = orderJobs(list?.jobs ?? [])
+  const jobs = orderJobs(view.list?.jobs ?? [])
   const now = useNow(jobs.some((job) => !job.done))
-  const progress = jobProgress(jobs)
-  useEffect(() => progressListeners.say(panel.sessionId, progress), [panel.sessionId, progress])
-  if (list === null) {
-    return <p className={panelStyles.note}>{failed ? 'The job list could not be read.' : 'Reading the jobs…'}</p>
-  }
-  if (!list.available) {
+  if (view.list !== null && !view.list.available) {
     return <p className={panelStyles.note}>Background jobs are listed only when Crush runs in one process.</p>
   }
   const stopped = (job: Job, outcome: 'stopped' | 'stopping' | 'gone') => {
@@ -5536,32 +6259,30 @@ function JobsBody(props: PanelSectionProps) {
     } else if (outcome === 'stopping') {
       panel.toasts.push('info', `${jobLabel(job)} is stopping.`)
     }
-    setRefresh((count) => count + 1)
-    // The row leaves from under the focus: the section's heading takes it.
-    queueMicrotask(() => land(document.getElementById(headingId)))
+    view.refresh()
+    // The row leaves from under the focus: the section's heading takes
+    // it, or the toggle once the section went with its last row.
+    queueMicrotask(() => landInPanel(headingId))
   }
   const folds = foldable(jobs.length)
   const shown = folds && !unfolded ? jobs.slice(0, foldLimit) : jobs
   return (
     <div className={styles.jobs}>
-      {failed ? <p className={styles.notice}>The job list could not be refreshed.</p> : null}
-      {jobs.length === 0 ? (
-        <p className={panelStyles.note}>No background jobs in this session.</p>
-      ) : (
-        <ul className={styles.list}>
-          {shown.map((job) => (
-            <JobRow
-              key={job.id}
-              job={job}
-              now={now}
-              expanded={expanded === job.id}
-              onToggle={() => setExpanded((current) => (current === job.id ? null : job.id))}
-              onStopped={(outcome) => stopped(job, outcome)}
-              panel={panel}
-            />
-          ))}
-        </ul>
-      )}
+      {view.failed ? <p className={styles.notice}>The job list could not be refreshed.</p> : null}
+      <ul className={styles.list}>
+        {shown.map((job) => (
+          <JobRow
+            key={job.id}
+            job={job}
+            now={now}
+            headingId={headingId}
+            expanded={expanded === job.id}
+            onToggle={() => setExpanded((current) => (current === job.id ? null : job.id))}
+            onStopped={(outcome) => stopped(job, outcome)}
+            panel={panel}
+          />
+        ))}
+      </ul>
       {folds ? <Fold expanded={unfolded} hidden={jobs.length - foldLimit} onToggle={() => setUnfolded((value) => !value)} /> : null}
     </div>
   )
@@ -5570,22 +6291,32 @@ function JobsBody(props: PanelSectionProps) {
 interface JobRowProps {
   job: Job
   now: number
+  headingId: string
   expanded: boolean
   onToggle(): void
   onStopped(outcome: 'stopped' | 'stopping' | 'gone'): void
   panel: PanelSectionProps['panel']
 }
 
-function JobRow({ job, now, expanded, onToggle, onStopped, panel }: JobRowProps) {
+function JobRow({ job, now, headingId, expanded, onToggle, onStopped, panel }: JobRowProps) {
   const outputId = useId()
+  const rowButton = useRef<HTMLButtonElement>(null)
   const label = jobLabel(job)
   const status = jobStatusText(job)
-  const stop = useTwoPress()
-  const armed = stop.state === 'armed'
+  // A Stop that goes because its job ended hands the focus to its row
+  // (Ruling R11); a row that went too hands it on through landInPanel.
+  const leaveStop = () => {
+    if (rowButton.current?.isConnected === true) {
+      rowButton.current.focus()
+    } else {
+      landInPanel(headingId)
+    }
+  }
   return (
     <li>
       <div className={styles.rowLine}>
         <button
+          ref={rowButton}
           type="button"
           className={styles.row}
           aria-expanded={expanded}
@@ -5599,36 +6330,59 @@ function JobRow({ job, now, expanded, onToggle, onStopped, panel }: JobRowProps)
           <span className={styles.label}>{label}</span>
           <span className={styles.duration}>{jobElapsed(job, now)}</span>
         </button>
-        {job.done ? null : (
-          <button
-            type="button"
-            className={styles.stop}
-            data-state={stop.state}
-            aria-label={armed ? `Confirm stopping ${label}` : `Stop ${label}`}
-            aria-disabled={stop.state === 'pending' ? true : undefined}
-            onClick={() =>
-              stop.press(async () => {
-                try {
-                  onStopped(await panel.api.killJob(panel.sessionId, job.id))
-                } catch (cause) {
-                  if (isUnknownJob(cause)) {
-                    onStopped('gone')
-                    return
-                  }
-                  panel.toasts.push('error', errorText(cause))
-                }
-              })
-            }
-          >
-            {armed ? 'Stop' : '■'}
-          </button>
-        )}
+        {job.done ? null : <StopControl job={job} label={label} panel={panel} onStopped={onStopped} onLeave={leaveStop} />}
         <span className={clsx(styles.chevron, expanded && styles.chevronOpen)} aria-hidden="true">
           ▾
         </span>
       </div>
       {expanded ? <JobOutputPanel id={outputId} job={job} panel={panel} /> : null}
     </li>
+  )
+}
+
+interface StopControlProps {
+  job: Job
+  label: string
+  panel: PanelSectionProps['panel']
+  onStopped(outcome: 'stopped' | 'stopping' | 'gone'): void
+  onLeave(): void
+}
+
+// StopControl is a running job's two-press Stop. It is its own component
+// so its unmount, when the job ends, can hand the focus on (Ruling M6).
+function StopControl({ job, label, panel, onStopped, onLeave }: StopControlProps) {
+  const node = useRef<HTMLButtonElement>(null)
+  const stop = useTwoPress()
+  const armed = stop.state === 'armed'
+  useFocusLeave(node, (held) => {
+    if (held) {
+      queueMicrotask(onLeave)
+    }
+  })
+  return (
+    <button
+      ref={node}
+      type="button"
+      className={styles.stop}
+      data-state={stop.state}
+      aria-label={armed ? `Confirm stopping ${label}` : `Stop ${label}`}
+      aria-disabled={stop.state === 'pending' ? true : undefined}
+      onClick={() =>
+        stop.press(async () => {
+          try {
+            onStopped(await panel.api.killJob(panel.sessionId, job.id))
+          } catch (cause) {
+            if (isUnknownJob(cause)) {
+              onStopped('gone')
+              return
+            }
+            panel.toasts.push('error', errorText(cause))
+          }
+        })
+      }
+    >
+      {armed ? 'Stop' : '■'}
+    </button>
   )
 }
 
@@ -5687,12 +6441,13 @@ export const jobsSection: PanelSectionDef = {
   title: 'Background jobs',
   Body: JobsBody,
   Progress: JobsProgress,
+  readsJobs: true,
+  isEmpty: (_state, _sessionId, jobs) => jobsEmpty(jobs),
 }
 ```
 
-The title row's count and the body share one poll: the body says its
-count through `progressListeners`, keyed by session, and both mount and
-unmount with the section.
+The title row's count and the body read the same `JobsView`, the panel's
+one poll (Ruling R6a): no section polls on its own.
 
 In `web/src/panel/sections.ts`:
 
@@ -5733,8 +6488,9 @@ In `web/THIRD_PARTY_NOTICES.md`, add after the team board's entry:
 
 Run: `cd web && npm run typecheck && npx vitest run src/panel src/theme/panelColors.test.ts; cd ..`
 Expected: PASS. The Subagents and Shared tasks tests that render the
-whole panel through `SessionPanelHost` now also mount the jobs poll
-against `fakePanelApi`'s empty list: they stay green.
+whole panel through `SessionPanelHost` now also run the panel's jobs
+poll against `fakePanelApi`'s empty list, which draws no section: they
+stay green.
 
 - [ ] **Step 8: Rebuild, check the budget and commit**
 
@@ -5747,45 +6503,29 @@ git commit -m "feat(web): list and stop background jobs in the session panel"
 ```
 
 ---
-## Task 9: The settings dialog, its trigger and the lazy chunk
+## Task 10: The settings API client, launcher, services and roster
 
 DSH's settings is a trigger at the sidebar's foot and a centred modal
-with a section rail. This task builds that frame for Crush: a **Settings**
-button at the foot of the sidebar (in the rail too, as an icon), a
-launcher that opens the dialog on a section, the first-paint host that
-mounts the shared `Modal` (in a new `wide` size) the moment the launcher
-opens, so the shell goes inert and the focus is recorded in one commit,
-and the lazy chunk (marker `crush-lazy:settings`) with the rail, the
-header and the active section. Sections register in a roster that Tasks
-10 to 14 fill. The settings API client is written here whole, because the
-services object the shell builds carries it.
+with a section rail. This task writes the model under it, with no view
+yet: the settings API client (written whole, because the services object
+the shell builds carries it), the launcher that opens the dialog on a
+section, the services every section reads, the roster Tasks 12 to 16
+fill, and the test helpers. Task 11 draws the dialog. Nothing reaches
+these modules from the shell yet, so the build output does not move.
 
 **Files:**
 - Create: `web/src/settings/api.ts`, `web/src/settings/api.test.ts`
-- Create: `web/src/settings/launcher.ts`, `web/src/settings/services.ts`,
-  `web/src/settings/sections.ts`, `web/src/settings/testing.ts`
-- Create: `web/src/settings/SettingsTrigger.tsx`,
-  `web/src/settings/SettingsHost.tsx`,
-  `web/src/settings/SettingsDialog.tsx`,
-  `web/src/settings/Section.tsx`,
-  `web/src/settings/Settings.module.css` (lifted),
-  `web/src/settings/SettingsDialog.test.tsx`
-- Create: `web/src/theme/settingsColors.test.ts`
-- Modify: `web/src/interactions/Modal.tsx` (`ModalProps.wide`),
-  `web/src/interactions/Modal.module.css` (`.wide`),
-  `web/src/interactions/Modal.test.tsx`
-- Modify: `web/src/layout/AppFrame.tsx` (`AppFrameProps.foot`),
-  `web/src/layout/AppFrame.module.css` (`.foot`),
-  `web/src/layout/AppFrame.test.tsx`
-- Modify: `web/src/App.tsx` (`Shell`)
-- Modify: `web/scripts/budget.mjs`, `web/THIRD_PARTY_NOTICES.md`
+- Create: `web/src/settings/launcher.ts`, `web/src/settings/launcher.test.ts`
+- Create: `web/src/settings/services.ts`, `web/src/settings/sections.ts`,
+  `web/src/settings/testing.ts`
 
 **Interfaces:**
-- Consumes: `Modal` (`interactions/Modal.tsx`), `createComposerApi(client).providers`,
+- Consumes: `createComposerApi(client).providers`, `listSkills`,
   `ModelChoice`, `SkillInfo` (`composer/api.ts`),
   `createInteractionApi(client).signInProviders`, `SignInTarget`
-  (`interactions/api.ts`), `modelInfoSchema`, `ModelInfo` (`api/wire.ts`),
-  `SignInLauncher` (`interactions/signin/launcher.ts`), `Toasts`.
+  (`interactions/api.ts`), `modelInfoSchema`, `ModelInfo`, `rowsOf`
+  (`api/wire.ts`), `SignInLauncher`, `createSignInLauncher`
+  (`interactions/signin/launcher.ts`), `Toasts`, `createAppStore`.
 - Produces (TS):
   - `settings/api.ts`: `type ConfigInfo = { agent_teams: boolean; project_needs_init: boolean }`,
     `type LspServer = { name; state; error; diagnostics: { error; warning; information; hint } }`,
@@ -5793,24 +6533,23 @@ services object the shell builds carries it.
     `type McpAction = 'start' | 'refresh' | 'enable' | 'disable' | 'auth' | 'auth_cancel'`,
     `interface SettingsApi { config; reloadConfig; setAgentTeams; initProject; detach; modelChoices; selectModel; signInProviders; lspServers; startLsp; stopLsp; mcpServers; mcpAction; setDockerMcp; skills; reloadSkills; setSkillDisabled }`
     (signatures in Step 3), `createSettingsApi(client: ApiClient): SettingsApi`,
-    `settingsRequestMs = 30_000`, `lspStateText(state: string): string`.
+    `settingsRequestMs = 30_000`, `lspStateText(state: string): string`
+    (`lsp.ServerState` 0 to 4; any other value reads "Unknown").
   - `settings/launcher.ts`: `type SettingsSectionId = 'general' | 'models' | 'systems' | 'config' | 'shortcuts'`,
     `interface SettingsRequest { id: number; section: SettingsSectionId }`,
     `interface SettingsLauncher { get(); open(section?); select(section); close(); subscribe(listener) }`,
     `createSettingsLauncher()`, `SettingsContext`, `useSettings()`.
   - `settings/services.ts`: `interface SettingsServices { api: SettingsApi; store: Store<AppState> & AppStore; launcher: SettingsLauncher; signIn: SignInLauncher; storage: Storage; toasts: Toasts }`
-    (Task 10 adds `theme`, Task 14 adds `shortcuts`).
+    (Task 12 adds `theme` and `fonts`, Task 16 adds `shortcuts`).
   - `settings/sections.ts`: `interface SettingsSectionProps { services: SettingsServices }`,
     `interface SettingsSectionDef { id: SettingsSectionId; label: string; Body: ComponentType<SettingsSectionProps> }`,
     `settingsSections: readonly SettingsSectionDef[]` (empty here).
-  - `settings/Section.tsx`: `SettingRow({ title, description?, children })`,
-    `SettingsGroup({ title, children })`.
   - `settings/testing.ts`: `fakeSettingsApi(): SettingsApi`,
     `settingsServices(options?): SettingsServices`.
-  - `Modal`'s new optional prop `wide?: boolean`.
-  - `AppFrame`'s new optional prop `foot?: ReactNode`.
 
-- [ ] **Step 1: Write the failing API test**
+- [ ] **Step 1: Write the failing API and launcher tests**
+
+`web/src/settings/api.test.ts`:
 
 `web/src/settings/api.test.ts`:
 
@@ -5893,25 +6632,53 @@ describe('createSettingsApi', () => {
   })
 
   it('names the LSP states the gateway sends as numbers', () => {
+    // lsp.ServerState runs 0 to 4; anything else is a state the tab
+    // does not know (Ruling R11).
     expect(['0', '1', '2', '3', '4', '5', '9'].map(lspStateText)).toEqual([
       'Not started',
       'Starting',
       'Ready',
       'Error',
       'Stopped',
-      'Disabled',
+      'Unknown',
       'Unknown',
     ])
   })
 })
 ```
 
-- [ ] **Step 2: Run it to verify it fails**
+`web/src/settings/launcher.test.ts`:
 
-Run: `cd web && npx vitest run src/settings/api.test.ts; cd ..`
-Expected: FAIL with `Failed to resolve import "./api"`.
+```ts
+import { describe, expect, it, vi } from 'vitest'
 
-- [ ] **Step 3: Write the API client, the launcher, the services and the roster**
+import { createSettingsLauncher } from './launcher'
+
+describe('createSettingsLauncher', () => {
+  it('opens on General, numbers each open and switches sections only while open', () => {
+    const launcher = createSettingsLauncher()
+    const listener = vi.fn()
+    launcher.subscribe(listener)
+    launcher.select('systems')
+    expect(launcher.get(), 'a closed dialog has no section to switch').toBeNull()
+    launcher.open()
+    expect(launcher.get()).toEqual({ id: 1, section: 'general' })
+    launcher.select('systems')
+    expect(launcher.get()).toEqual({ id: 1, section: 'systems' })
+    launcher.close()
+    launcher.open('config')
+    expect(launcher.get()).toEqual({ id: 2, section: 'config' })
+    expect(listener).toHaveBeenCalledTimes(4)
+  })
+})
+```
+
+- [ ] **Step 2: Run them to verify they fail**
+
+Run: `cd web && npx vitest run src/settings; cd ..`
+Expected: FAIL with `Failed to resolve import "./api"` and `"./launcher"`.
+
+- [ ] **Step 3: Write the API client, the launcher, the services, the roster and the helpers**
 
 `web/src/settings/api.ts`:
 
@@ -5988,13 +6755,14 @@ export interface SettingsApi {
 // server start answers as soon as the gateway has scheduled it.
 export const settingsRequestMs = 30_000
 
+// lspStates names lsp.ServerState (internal/lsp/client.go): StateUnstarted
+// to StateStopped.
 const lspStates: Record<string, string> = {
   '0': 'Not started',
   '1': 'Starting',
   '2': 'Ready',
   '3': 'Error',
   '4': 'Stopped',
-  '5': 'Disabled',
 }
 
 // lspStateText names an LSP state: the gateway sends lsp.ServerState as
@@ -6042,6 +6810,7 @@ export function createSettingsApi(client: ApiClient): SettingsApi {
   }
 }
 ```
+
 
 `web/src/settings/launcher.ts`:
 
@@ -6161,18 +6930,11 @@ export interface SettingsSectionDef {
   Body: ComponentType<SettingsSectionProps>
 }
 
-// settingsSections is the dialog's rail, in order. Tasks 10 to 14 of the
+// settingsSections is the dialog's rail, in order. Tasks 12 to 16 of the
 // M6 plan add General, Models and providers, Systems, Config and
 // Keyboard shortcuts.
 export const settingsSections: readonly SettingsSectionDef[] = []
 ```
-
-- [ ] **Step 4: Run the API test**
-
-Run: `cd web && npx vitest run src/settings/api.test.ts; cd ..`
-Expected: PASS.
-
-- [ ] **Step 5: Write the failing dialog, Modal and frame tests**
 
 `web/src/settings/testing.ts`:
 
@@ -6233,6 +6995,64 @@ export function settingsServices(options: { api?: SettingsApi; storage?: Storage
   }
 }
 ```
+
+- [ ] **Step 4: Run the tests and the type check**
+
+Run: `cd web && npm run typecheck && npx vitest run src/settings; cd ..`
+Expected: PASS.
+
+- [ ] **Step 5: Check the build and commit**
+
+Run: `cd web && npm test && npm run build && npm run budget; cd .. && git status --porcelain internal/web/dist`
+Expected: every test passes; six lazy markers as after Task 9; the status
+prints nothing, because nothing in the shell reaches `web/src/settings`
+yet.
+
+```bash
+git add web/src/settings
+git commit -m "feat(web): add the settings client, launcher and roster"
+```
+
+---
+## Task 11: The settings dialog, its sidebar trigger and the lazy chunk
+
+This task draws Task 10's model the way DSH does: a **Settings** button
+at the foot of the sidebar (in the rail too, as an icon), the
+first-paint host that mounts the shared `Modal` (in a new `wide` size)
+the moment the launcher opens, so the shell goes inert and the focus is
+recorded in one commit, and the lazy chunk (marker `crush-lazy:settings`)
+with the rail, the header and the active section. Sections register in
+Task 10's roster, which Tasks 12 to 16 fill.
+
+**Files:**
+- Create: `web/src/settings/SettingsTrigger.tsx`,
+  `web/src/settings/SettingsHost.tsx`,
+  `web/src/settings/SettingsDialog.tsx`,
+  `web/src/settings/Section.tsx`,
+  `web/src/settings/Settings.module.css` (lifted),
+  `web/src/settings/SettingsDialog.test.tsx`
+- Create: `web/src/theme/settingsColors.test.ts`
+- Modify: `web/src/interactions/Modal.tsx` (`ModalProps.wide`),
+  `web/src/interactions/Modal.module.css` (`.wide`),
+  `web/src/interactions/Modal.test.tsx`
+- Modify: `web/src/layout/AppFrame.tsx` (`AppFrameProps.foot`),
+  `web/src/layout/AppFrame.module.css` (`.foot`),
+  `web/src/layout/AppFrame.test.tsx`
+- Modify: `web/src/App.tsx` (`Shell`)
+- Modify: `web/scripts/budget.mjs`, `web/THIRD_PARTY_NOTICES.md`
+
+**Interfaces:**
+- Consumes: everything Task 10 produces; `Modal`
+  (`interactions/Modal.tsx`); `SignInLauncher`; `Toasts`.
+- Produces (TS):
+  - `settings/Section.tsx`: `SettingRow({ title, description?, error?, children })`,
+    `SettingsGroup({ title, children })`.
+  - `settings/SettingsHost.tsx`: `default function SettingsHost({ services, request, sections? })`.
+  - `settings/SettingsDialog.tsx`: `settingsMarker`.
+  - `Modal`'s new optional prop `wide?: boolean`.
+  - `AppFrame`'s new optional prop `foot?: ReactNode`.
+
+- [ ] **Step 1: Write the failing dialog, Modal and frame tests**
 
 `web/src/settings/SettingsDialog.test.tsx`:
 
@@ -6364,7 +7184,7 @@ import { rgbOf } from './contrast'
 import { below, darkSheet, lightSheet, themes } from './sheetContrast'
 
 // pinned measures one sheet's ink and surface pairs in both themes, and
-// checks every surface it names is opaque. Task 14 adds the reference.
+// checks every surface it names is opaque. Task 16 adds the reference.
 function pinned(name: string, css: string, pairs: [string, string][]) {
   describe(name, () => {
     const { lightLocal, darkLocal } = themes(css)
@@ -6395,14 +7215,14 @@ pinned('the settings dialog', settingsCss, [
 ])
 ```
 
-- [ ] **Step 6: Run them to verify they fail**
+- [ ] **Step 2: Run them to verify they fail**
 
 Run: `cd web && npx vitest run src/settings src/interactions/Modal.test.tsx src/layout/AppFrame.test.tsx src/theme/settingsColors.test.ts; cd ..`
 Expected: FAIL with `Failed to resolve import "./SettingsHost"`,
 `"./SettingsTrigger"` and `"../settings/Settings.module.css?raw"`; the
 Modal and AppFrame cases fail on the missing `wide` class and `foot`.
 
-- [ ] **Step 7: Give the Modal a wide size and the frame a foot**
+- [ ] **Step 3: Give the Modal a wide size and the frame a foot**
 
 In `web/src/interactions/Modal.tsx`, add `import { clsx } from 'clsx'`,
 add to `ModalProps`:
@@ -6473,7 +7293,7 @@ In `web/src/layout/AppFrame.module.css`, add after `.collapse`:
 }
 ```
 
-- [ ] **Step 8: Write the lifted sheet, the trigger, the host and the dialog**
+- [ ] **Step 4: Write the lifted sheet, the trigger, the host and the dialog**
 
 `web/src/settings/Settings.module.css`:
 
@@ -7036,7 +7856,7 @@ export default function SettingsDialog({ services, request, sections = settingsS
 }
 ```
 
-- [ ] **Step 9: Wire the shell**
+- [ ] **Step 5: Wire the shell**
 
 In `web/src/App.tsx`, add the imports:
 
@@ -7101,7 +7921,7 @@ In `web/THIRD_PARTY_NOTICES.md`, add after the jobs entry:
   `packages/client/ui-shortcuts/src/client/Reference.module.css`).
 ```
 
-- [ ] **Step 10: Run the tests and the type check**
+- [ ] **Step 6: Run the tests and the type check**
 
 Run: `cd web && npm run typecheck && npx vitest run src/settings src/interactions src/layout src/theme src/App.test.tsx; cd ..`
 Expected: PASS. A dark nav fill the colour test reports equal to the
@@ -7109,12 +7929,12 @@ surface is a fail of intent, not of contrast: `--settings-nav-active-bg`
 is the sidebar's own selected fill (bluish-750 in dark, bluish-100 in
 light), distinct from both surfaces.
 
-- [ ] **Step 11: Rebuild, check the budget and commit**
+- [ ] **Step 7: Rebuild, check the budget and commit**
 
 Run: `cd web && npm test && npm run build && npm run budget; cd ..`
 Expected: every test passes; `Settings: lazy (…)` among seven markers;
 first paint up by the host, the trigger, the launcher and the API client
-only (under 3 KiB).
+only (under 3 KiB), which this task is the first to reach.
 
 ```bash
 git add web/src/settings web/src/theme/settingsColors.test.ts web/src/interactions/Modal.tsx web/src/interactions/Modal.module.css web/src/interactions/Modal.test.tsx web/src/layout/AppFrame.tsx web/src/layout/AppFrame.module.css web/src/layout/AppFrame.test.tsx web/src/App.tsx web/scripts/budget.mjs web/THIRD_PARTY_NOTICES.md internal/web/dist
@@ -7122,18 +7942,20 @@ git commit -m "feat(web): add the settings dialog and its sidebar trigger"
 ```
 
 ---
-## Task 10: General settings (theme, font sizes, saved drafts)
+## Task 12: General settings (theme, font sizes, saved drafts)
 
 Settings > General holds what the browser keeps for itself (spec
 "Browser-side state"): the theme (light, dark or system), the three font
 sizes DSH offers (text, code and terminal, defaults 14, 11 and 13), and a
 **Clear saved drafts** control, which closes the M3 limitation "no
 clear-drafts control until M6". The theme select still sits in the
-banner until Task 15 removes it, so this task first lifts the preference
+banner until Task 17 removes it, so this task first lifts the preference
 out of `AppFrame` into a small shared store both read. The font sizes ride
 the root's custom properties through `style.setProperty`, so the CSP sees
-no style attribute; the terminal size, declared since M1 and never used,
-now sizes the terminal card.
+no style attribute; `main.tsx` paints the saved sizes before React
+renders, the way it already paints the theme, so a saved size never
+jumps on the first frame (Ruling R11); the terminal size, declared since
+M1 and never used, now sizes the terminal card.
 
 **Files:**
 - Create: `web/src/theme/preference.ts`, `web/src/theme/preference.test.ts`
@@ -7148,13 +7970,14 @@ now sizes the terminal card.
 - Modify: `web/src/settings/services.ts`, `web/src/settings/testing.ts`,
   `web/src/settings/sections.ts`
 - Modify: `web/src/App.tsx` (`Shell`)
+- Modify: `web/src/main.tsx` (the sizes painted before render)
 
 **Interfaces:**
 - Consumes: `readPreference`, `writePreference`, `resolveTheme`,
   `applyTheme`, `ThemePreference` (`theme/theme.ts`); `draftsKey`
   (`composer/drafts.ts`); `createStore`, `useStore`; `useTwoPress`
-  (Task 7); `SettingRow`, `SettingsGroup`, `SettingsSectionDef`
-  (Task 9); `setMediaQueryMatches` (`test/mediaQueries.ts`).
+  (Task 8); `SettingsSectionDef`, `settingsServices` (Task 10);
+  `SettingRow`, `SettingsGroup` (Task 11); `setMediaQueryMatches` (`test/mediaQueries.ts`).
 - Produces (TS):
   - `theme/preference.ts`: `interface ThemeStore { get(): ThemePreference; set(preference: ThemePreference): void; subscribe(listener: () => void): () => void }`,
     `createThemeStore(storage: Storage | undefined): ThemeStore`,
@@ -7775,6 +8598,18 @@ the settings services:
 add `theme, fonts` to the `settings` services object and its
 dependencies, and pass `theme={theme}` to `AppFrame`.
 
+In `web/src/main.tsx`, add the imports
+`import { safeStorage } from './app/storage'` and
+`import { applyFonts, readFonts } from './theme/fonts'`, and after the
+theme's `try … catch` block:
+
+```ts
+// The saved font sizes are painted before React renders too, so the first
+// frame already has them; useApplyFonts keeps them in step from there.
+// readFonts reads a blocked or corrupt value as the defaults.
+applyFonts(document.documentElement, readFonts(safeStorage('local')))
+```
+
 - [ ] **Step 7: Run the tests and the type check**
 
 Run: `cd web && npm run typecheck && npx vitest run src/theme src/settings src/layout src/composer/drafts.test.ts src/tools src/App.test.tsx; cd ..`
@@ -7787,19 +8622,19 @@ Expected: every test passes; seven lazy markers; first paint up by the
 two small stores only.
 
 ```bash
-git add web/src/theme web/src/settings web/src/layout/AppFrame.tsx web/src/layout/AppFrame.test.tsx web/src/composer/drafts.ts web/src/composer/drafts.test.ts web/src/tools/Terminal.module.css web/src/App.tsx internal/web/dist
+git add web/src/theme web/src/settings web/src/layout/AppFrame.tsx web/src/layout/AppFrame.test.tsx web/src/composer/drafts.ts web/src/composer/drafts.test.ts web/src/tools/Terminal.module.css web/src/App.tsx web/src/main.tsx internal/web/dist
 git commit -m "feat(web): add theme, font sizes and saved drafts to Settings"
 ```
 
 ---
-## Task 11: Models and providers settings
+## Task 13: Models and providers settings
 
 Settings > Models and providers switches the main and the small model
 (the composer's picker switches only the main one) through `POST
 /api/models/select`, and lists every provider the sign-in dialog knows
 with whether it is signed in, each with a **Sign in** button that opens
 the M4 sign-in dialog on that provider. The dialog stacks over Settings:
-App already makes Settings inert while a sign-in stands (Task 9), and
+App already makes Settings inert while a sign-in stands (Task 11), and
 `Modal` hands the focus back to the button that opened it. When the
 sign-in closes the section reads both lists again, so a new provider's
 models appear without a reload. A refused switch is an error toast in the
@@ -7813,7 +8648,7 @@ sign-in", "the agent is busy").
 
 **Interfaces:**
 - Consumes: `SettingsApi.modelChoices`, `selectModel`, `signInProviders`
-  (Task 9), `ModelChoice` (`composer/api.ts`), `SignInTarget`
+  (Task 10), `ModelChoice` (`composer/api.ts`), `SignInTarget`
   (`interactions/api.ts`), `AppStore.applyModel`, `AppState.bootstrap.model`,
   `SignInLauncher.open`, `Modal`, `SettingRow`, `SettingsGroup`,
   `settingsServices`, `fakeSettingsApi`.
@@ -8150,7 +8985,7 @@ git commit -m "feat(web): switch models and sign in from Settings"
 ```
 
 ---
-## Task 12: Systems settings (LSP, MCP, Docker MCP)
+## Task 14: Systems settings (LSP, MCP, Docker MCP)
 
 The spec maps DSH's plugin pages onto a Systems page: the LSP and MCP
 servers with their states, start and stop, enable and disable, sign-in,
@@ -8158,7 +8993,8 @@ and the Docker MCP catalog. Every route exists (`internal/web/api_systems.go`);
 this task gives them a page. The lists are read when the section opens
 and again whenever an `lsp_event` or `mcp_event` frame moves Task 4's
 `systemsRevision`, so a server that connects or fails while the page is
-open shows it. An MCP server waiting for a sign-in gets **Sign in**,
+open shows it; a burst of frames costs one read in flight and one
+trailing read (Ruling R11). An MCP server waiting for a sign-in gets **Sign in**,
 which opens the provider page the gateway answers in a new window (only
 an `http:` or `https:` address, the gateway's own check). A refused
 action is an error toast in the gateway's words.
@@ -8171,8 +9007,9 @@ action is an error toast in the gateway's words.
 **Interfaces:**
 - Consumes: `SettingsApi.lspServers`, `startLsp`, `stopLsp`, `mcpServers`,
   `mcpAction`, `setDockerMcp`, `lspStateText`, `LspServer`, `McpServer`,
-  `McpList` (Task 9); `AppState.systemsRevision` (Task 4);
-  `SettingRow`, `SettingsGroup`, `settingsServices`, `fakeSettingsApi`;
+  `McpList`, `settingsServices`, `fakeSettingsApi` (Task 10);
+  `AppState.systemsRevision` (Task 4); `SettingRow`, `SettingsGroup`
+  (Task 11);
   `errorText`.
 - Produces (TS): `settings/SystemsSection.tsx`:
   `systemsSection: SettingsSectionDef`,
@@ -8190,7 +9027,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { HttpError } from '../api/http'
-import type { McpServer } from './api'
+import type { LspServer, McpServer } from './api'
 import { diagnosticsText, mcpActions, openSignInPage, systemsSection } from './SystemsSection'
 import { fakeSettingsApi, settingsServices } from './testing'
 
@@ -8260,6 +9097,21 @@ describe('Systems settings', () => {
     expect(api.mcpServers).toHaveBeenCalledTimes(2)
   })
 
+  it('reads once in flight and once more after a burst of frames', async () => {
+    const { api, services } = mount()
+    await screen.findByRole('group', { name: 'gopls' })
+    let finish: (servers: LspServer[]) => void = () => undefined
+    vi.mocked(api.lspServers).mockImplementation(() => new Promise((resolve) => (finish = resolve)))
+    act(() => services.store.set({ systemsRevision: 1 }))
+    act(() => services.store.set({ systemsRevision: 2 }))
+    act(() => services.store.set({ systemsRevision: 3 }))
+    expect(api.lspServers, 'one read in flight').toHaveBeenCalledTimes(2)
+    await act(async () => finish([]))
+    await vi.waitFor(() => expect(api.lspServers, 'and one trailing read').toHaveBeenCalledTimes(3))
+    await act(async () => finish([]))
+    expect(api.lspServers).toHaveBeenCalledTimes(3)
+  })
+
   it('offers each MCP server its own actions', async () => {
     const { api } = mount()
     const fs = await screen.findByRole('group', { name: 'fs' })
@@ -8308,7 +9160,7 @@ Expected: FAIL with `Failed to resolve import "./SystemsSection"`.
 `web/src/settings/SystemsSection.tsx`:
 
 ```tsx
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { errorText } from '../app/toasts'
 import { useStore } from '../store/store'
@@ -8380,23 +9232,69 @@ interface Lists {
   failed: boolean
 }
 
+interface Reader {
+  // busy is a read in flight; again is a read asked for meanwhile.
+  busy: boolean
+  again: boolean
+  alive: boolean
+  controller: AbortController | null
+}
+
 // useSystems reads both lists on mount, after each action, and whenever a
-// server frame moves the store's systemsRevision. A read that fails keeps
-// what the page shows.
+// server frame moves the store's systemsRevision. A burst of frames (every
+// server reporting at start-up) costs one read in flight and one trailing
+// read, never a read per frame (Ruling R11). A read that fails keeps what
+// the page shows.
 function useSystems({ services }: SettingsSectionProps, refresh: number): Lists {
   const revision = useStore(services.store, (state) => state.systemsRevision)
   const [lists, setLists] = useState<Lists>({ lsp: null, mcp: null, failed: false })
+  const reader = useRef<Reader>({ busy: false, again: false, alive: true, controller: null })
+  const read = useCallback(
+    function read() {
+      const state = reader.current
+      if (state.busy) {
+        state.again = true
+        return
+      }
+      state.busy = true
+      const controller = new AbortController()
+      state.controller = controller
+      Promise.all([services.api.lspServers(controller.signal), services.api.mcpServers(controller.signal)])
+        .then(([lsp, mcp]) => {
+          if (state.alive) {
+            setLists({ lsp, mcp, failed: false })
+          }
+        })
+        .catch(() => {
+          if (state.alive && !controller.signal.aborted) {
+            setLists((current) => ({ ...current, failed: true }))
+          }
+        })
+        .finally(() => {
+          state.busy = false
+          state.controller = null
+          if (state.alive && state.again) {
+            state.again = false
+            read()
+          }
+        })
+    },
+    [services.api],
+  )
+  // The reader lives as long as the section: an unmount aborts the read in
+  // flight and drops a trailing one (StrictMode's remount revives it).
   useEffect(() => {
-    const controller = new AbortController()
-    Promise.all([services.api.lspServers(controller.signal), services.api.mcpServers(controller.signal)])
-      .then(([lsp, mcp]) => setLists({ lsp, mcp, failed: false }))
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setLists((current) => ({ ...current, failed: true }))
-        }
-      })
-    return () => controller.abort()
-  }, [refresh, revision, services.api])
+    const state = reader.current
+    state.alive = true
+    return () => {
+      state.alive = false
+      state.again = false
+      state.controller?.abort()
+    }
+  }, [])
+  useEffect(() => {
+    read()
+  }, [read, refresh, revision])
   return lists
 }
 
@@ -8549,7 +9447,7 @@ git commit -m "feat(web): show the LSP and MCP servers in Settings"
 ```
 
 ---
-## Task 13: Config settings (reload, Agent Teams, project init, skills, Stop web mode)
+## Task 15: Config settings (reload, Agent Teams, project init, skills, Stop web mode)
 
 Settings > Config gathers the terminal actions the spec's mapping puts
 "in the `/` menu and Settings" and the old web UI's palette carried:
@@ -8570,9 +9468,9 @@ Task 4's `configRevision`.
 **Interfaces:**
 - Consumes: `SettingsApi.config`, `reloadConfig`, `setAgentTeams`,
   `initProject`, `detach`, `skills`, `reloadSkills`, `setSkillDisabled`
-  (Task 9); `AppState.configRevision`, `AppState.configStale` (Task 4);
+  (Task 10); `AppState.configRevision`, `AppState.configStale` (Task 4);
   `AppStore.selectSession`; `SettingsLauncher.close`; `useTwoPress`
-  (Task 7); `SettingRow`, `SettingsGroup`, `settingsServices`,
+  (Task 8); `SettingRow`, `SettingsGroup`, `settingsServices`,
   `fakeSettingsApi`; `SkillInfo` (`composer/api.ts`); `errorText`.
 - Produces (TS): `settings/ConfigSection.tsx`: `configSection: SettingsSectionDef`.
 
@@ -8898,7 +9796,7 @@ git commit -m "feat(web): reload config, toggle teams and skills from Settings"
 ```
 
 ---
-## Task 14: The shortcuts reference on `Mod+/` and its settings section
+## Task 16: The shortcuts reference on `Mod+/` and its settings section
 
 The spec lists a shortcuts reference on `Mod+/` (`Ctrl+/`, or `Cmd+/` on
 macOS). Crush's web keys are fixed, so the reference is DSH's searchable
@@ -9782,11 +10680,11 @@ git commit -m "feat(web): add the keyboard shortcuts reference on Mod+/"
 ```
 
 ---
-## Task 15: The preview banner goes
+## Task 17: The preview banner goes
 
 The spec's M6 row: "The preview banner goes away." The banner row held
 three things: the "Preview: the new web UI is incomplete" text, the theme
-select (in Settings > General since Task 10), and, below the drawer
+select (in Settings > General since Task 12), and, below the drawer
 breakpoint, the button that opens the sidebar drawer. The text and the
 select go; the opener stays in a bare top bar drawn only below 768 px, so
 the narrow layout keeps a way into the sidebar and the drawer and the
@@ -9805,8 +10703,8 @@ to the frame and to Settings.
   (`darkTheme`, the first scan)
 
 **Interfaces:**
-- Consumes: `ThemeStore`, `createThemeStore` (Task 10); the Settings
-  dialog, its trigger and the General section's Theme radios (Tasks 9, 10).
+- Consumes: `ThemeStore`, `createThemeStore` (Task 12); the Settings
+  dialog, its trigger and the General section's Theme radios (Tasks 11, 12).
 - Produces: the narrow `div[data-topbar]` holding the "Open sidebar"
   button; the custom property `--crush-layout-topbar-height` (0 at 768 px
   and up, 30 px below); the e2e helper `darkTheme(page)` through Settings.
@@ -9954,8 +10852,16 @@ block:
 - [ ] **Step 4: Run the frame tests and the whole suite**
 
 Run: `cd web && npm run typecheck && npm test; cd ..`
-Expected: PASS. `grep -rn "banner" web/src --include=*.ts --include=*.tsx --include=*.css`
-prints nothing but comments that say the banner is gone.
+Expected: PASS, and the preview banner's own names are gone (the word
+"banner" alone also names the preview pane's notices, a design token
+and the connection row's comment, so the check names the banner's
+pieces, Ruling R11):
+
+```bash
+grep -rnE "styles\.banner|bannerText|--crush-layout-banner-height|Preview: the new web UI|preview banner" web/src --include=*.ts --include=*.tsx --include=*.css | grep -v '\.test\.' || echo "no preview banner left"
+```
+
+prints the echo.
 
 - [ ] **Step 5: Move the browser specs off the banner**
 
@@ -10004,7 +10910,7 @@ git commit -m "feat(web): drop the preview banner"
 ```
 
 ---
-## Task 16: `docs/web-mode.md` rewritten, the README's web mode section updated
+## Task 18: `docs/web-mode.md` rewritten, the README's web mode section updated
 
 `docs/web-mode.md` still describes the old UI under M0's "being rebuilt"
 note (the holodeck, the chronoline, browsing, the display settings, the
@@ -10023,7 +10929,7 @@ specs use), so a reader can find it.
   notes)
 
 **Interfaces:**
-- Consumes: the names of Tasks 5 to 15 ("Session panel", "Settings",
+- Consumes: the names of Tasks 5 to 17 ("Session panel", "Settings",
   "Keyboard shortcuts", "Stop web mode", "Initialize project", "Reload
   configuration"), the M1 to M5 surfaces as their specs and plans name
   them.
@@ -10178,9 +11084,14 @@ panes, laid out per session and saved in the browser. Its tabs are:
 ## The session panel
 
 **Session panel** in the conversation header shows what runs around the
-open session. It docks beside the conversation when the window is wide
-enough (the choice is remembered for every session) and otherwise lays
-over the transcript, closing on Escape or a click outside.
+open session. It docks beside the conversation by default when the
+window is wide enough; hiding it is remembered for every session. In a
+narrow window it lays over the transcript instead, closing on Escape or a
+click outside. A section shows only when it has something in it, so a
+session with nothing running shows no panel at all, and the conversation
+keeps its full width; opened over the transcript, the panel then says
+"Nothing is running in this session." While the tab is in the
+background, the panel stops reading the job list.
 
 - **Subagents**: each subagent the session started, running ones first,
   with its state and elapsed time, and its own error when it failed.
@@ -10392,7 +11303,7 @@ git commit -m "docs: rewrite the web mode guide for the new web UI"
 ```
 
 ---
-## Task 17: The webfake `m6` panels-and-settings scenario
+## Task 19: The webfake `m6` panels-and-settings scenario
 
 The browser specs need a session with something in every panel section
 and a gateway with something on every settings page. `m6` is the `m3`
@@ -10699,82 +11610,54 @@ git commit -m "test(web): add the webfake panels-and-settings scenario"
 ```
 
 ---
-## Task 18: The Playwright panels-and-settings spec, the axe scans, the chat baselines and the spec's M6 notes
+## Task 20: The Playwright panels-and-settings spec, the axe scans and the spec's M6 notes
 
 The browser proves what jsdom cannot: the panel's dock decision at real
 widths, real focus through stacked dialogs, `Mod+/` from inside the
 Lexical composer, the CSP during font-size and theme changes, and the
 gateway's job routes behind the token. `web/e2e/panels.spec.ts` drives the
-`m6` fake through the session panel and every Settings page and the
-reference; `web/e2e/accessibility.spec.ts` scans each new surface in both
-themes with no exclusions and a CSP listener; `web/e2e/baselines.spec.ts`
-lands the chat screen's visual baselines (light and dark, 1440 and 1280
-wide) the spec deferred to M6's polish pass. The spec gains its M6 known
-limitations, and the M3 limitation the clear-drafts control closed is
+`m6` fake through the session panel (docked by default, an empty one
+drawing nothing, Ruling R6) and every Settings page and the reference;
+`web/e2e/accessibility.spec.ts` scans each new surface in both themes
+with no exclusions and a CSP listener. The chat screen's visual
+baselines are not part of M6 (Ruling R5): the spec says they wait for a
+run inside the pinned Playwright container image, and colour stays
+pinned by the P4 unit tests and axe. The spec gains its M6 known
+limitations (with Rulings R1 and R4, Ruling R10) and the baselines'
+testing note, and the M3 limitation the clear-drafts control closed is
 updated.
 
 **Files:**
-- Modify: `web/e2e/support/webfake.ts` (`StartOptions`, `startWebfake`,
-  the `panelApp` and `baselineApp` fixtures)
+- Modify: `web/e2e/support/webfake.ts` (`StartOptions.scenario`, the
+  `panelApp` fixture)
 - Create: `web/e2e/panels.spec.ts`
 - Modify: `web/e2e/accessibility.spec.ts`
-- Create: `web/e2e/baselines.spec.ts`, `web/e2e/__screenshots__/` (the
-  committed baselines)
-- Modify: `web/playwright.config.ts` (`expect.toHaveScreenshot`,
-  `snapshotPathTemplate`)
 - Modify: `docs/superpowers/specs/2026-11-27-web-ui-dsh-design.md`
-  ("Known limitations (M3)", a new "Known limitations (M6)")
+  ("Testing", "Known limitations (M3)", a new "Known limitations (M6)")
 
 **Interfaces:**
-- Consumes: the `m6` scenario (Task 17), the `m2` scenario's "Render the
-  chat" session; every accessible name of Tasks 5 to 15; `seriousViolations`,
-  `watchCsp` and `darkTheme` (`accessibility.spec.ts`).
-- Produces: `StartOptions.projectName`, the per-test `panelApp: Webfake`
-  and `baselineApp: Webfake` fixtures, eight committed PNG baselines.
+- Consumes: the `m6` scenario (Task 19); every accessible name of Tasks
+  5 to 17; `hideSessionPanel` (Task 6); `seriousViolations`, `watchCsp`
+  and `darkTheme` (`accessibility.spec.ts`).
+- Produces: the per-test `panelApp: Webfake` fixture.
 
-- [ ] **Step 1: Give the fixture an `m6` gateway and a pinned project**
+- [ ] **Step 1: Give the fixture an `m6` gateway**
 
-In `web/e2e/support/webfake.ts`, add `mkdirSync` to the `node:fs` import;
-in `StartOptions`, change the scenario line and add:
+In `web/e2e/support/webfake.ts`, in `StartOptions`, change the scenario
+line to:
 
 ```ts
   scenario?: 'm1' | 'm2' | 'm3' | 'm4' | 'm5' | 'm6'
-  // projectName pins the project directory's basename, which the sidebar
-  // shows as the workspace name: a baseline must not depend on a random
-  // temp name.
-  projectName?: string
 ```
 
-in `startWebfake`, replace the `projectDir` line with:
-
-```ts
-  const projectRoot = mkdtempSync(join(tmpdir(), 'crush-e2e-project-'))
-  const projectDir = options.projectName === undefined ? projectRoot : join(projectRoot, options.projectName)
-  if (projectDir !== projectRoot) {
-    mkdirSync(projectDir)
-  }
-```
-
-and make `cleanupDirs` remove `projectRoot` instead of `projectDir`. Add
-`panelApp: Webfake` and `baselineApp: Webfake` to the first type argument
-of `base.extend`, and the fixtures after `rightApp`:
+add `panelApp: Webfake` to the first type argument of `base.extend`, and
+the fixture after `rightApp`:
 
 ```ts
   // panelApp is a fresh m6 gateway per test: a stopped job, a sent
   // message or a changed setting changes what the next test would see.
   panelApp: async ({}, use) => {
     const running = await startWebfake({ scenario: 'm6' })
-    await use(running.app)
-    await running.stop()
-  },
-  // baselineApp is an m2 gateway whose clock and workspace name are
-  // pinned, so the chat screen draws the same pixels on every run.
-  baselineApp: async ({}, use) => {
-    const running = await startWebfake({
-      scenario: 'm2',
-      projectName: 'crush',
-      env: { WEBFAKE_CLOCK: '2026-11-29T12:00:00Z' },
-    })
     await use(running.app)
     await running.stop()
   },
@@ -10826,11 +11709,12 @@ async function watchCsp(page: Page): Promise<string[]> {
   return violations
 }
 
-test('docks the session panel beside a wide conversation and keeps it docked', async ({ page, panelApp }) => {
+// This spec tests the panel, so it does not call hideSessionPanel: the
+// panel docks by default (Ruling R6).
+test('docks the session panel beside a wide conversation by default, and remembers hiding it', async ({ page, panelApp }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(panelApp.launchUrl)
   await openSession(page, panelTitle)
-  await page.getByRole('button', { name: /^Session panel/ }).click()
   await expect(sessionPanel(page)).toHaveAttribute('data-session-panel', 'docked')
   const subagents = sessionPanel(page).getByRole('region', { name: 'Subagents' })
   await expect(subagents).toContainText('Map the tokenizer')
@@ -10845,9 +11729,37 @@ test('docks the session panel beside a wide conversation and keeps it docked', a
   await expect(jobs.getByRole('button', { name: 'go test ./internal/parser/..., Exited 1' })).toBeVisible()
   await expect(jobs).not.toContainText('sleep 600')
 
+  const toggle = page.getByRole('button', { name: /^Session panel/ })
+  await toggle.click()
+  await expect(sessionPanel(page)).toHaveCount(0)
   await page.reload()
   await openSession(page, panelTitle)
-  await expect(sessionPanel(page), 'docking is remembered').toHaveAttribute('data-session-panel', 'docked')
+  await expect(sessionPanel(page), 'hiding is remembered').toHaveCount(0)
+  await toggle.click()
+  await expect(sessionPanel(page)).toHaveAttribute('data-session-panel', 'docked')
+})
+
+test('a session with nothing running draws no panel, and its overlay says so', async ({ page, panelApp }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(panelApp.launchUrl)
+  await openSession(page, 'Compose a prompt')
+  const toggle = page.getByRole('button', { name: /^Session panel/ })
+  await expect(toggle, 'the toggle always stays').toBeVisible()
+  await expect(page.locator('#crush-session-panel')).toBeHidden()
+  await expect(sessionPanel(page)).toHaveCount(0)
+  // The conversation keeps its full width: no row keeps the docked
+  // panel's 348 px gutter (Ruling R6a).
+  const padded = await page.evaluate(() =>
+    [...document.querySelectorAll('[data-testid="conversation-log"] *')].some(
+      (node) => getComputedStyle(node).paddingRight === '348px',
+    ),
+  )
+  expect(padded).toBe(false)
+
+  await page.setViewportSize({ width: 1000, height: 800 })
+  await toggle.click()
+  await expect(sessionPanel(page)).toHaveAttribute('data-session-panel', 'overlay')
+  await expect(sessionPanel(page)).toHaveText('Nothing is running in this session.')
 })
 
 test('lays the panel over a narrow conversation, and Escape hands the focus back', async ({ page, panelApp }) => {
@@ -10879,7 +11791,6 @@ test('reads a job’s output and stops a job with two presses', async ({ page, p
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(panelApp.launchUrl)
   await openSession(page, panelTitle)
-  await page.getByRole('button', { name: /^Session panel/ }).click()
   const jobs = sessionPanel(page).getByRole('region', { name: 'Background jobs' })
   await jobs.getByRole('button', { name: 'go test ./internal/parser/..., Exited 1' }).click()
   await expect(jobs.getByRole('group', { name: 'Command output' })).toContainText('FAIL: TestTokenize')
@@ -10895,7 +11806,6 @@ test('sends a teammate a message', async ({ page, panelApp }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(panelApp.launchUrl)
   await openSession(page, panelTitle)
-  await page.getByRole('button', { name: /^Session panel/ }).click()
   await sessionPanel(page).getByRole('button', { name: 'Message alice' }).click()
   await page.getByRole('textbox', { name: 'Message to alice' }).fill('Rebase on main first')
   await page.getByRole('button', { name: 'Send' }).click()
@@ -11024,8 +11934,11 @@ for (const theme of ['light', 'dark'] as const) {
     if (theme === 'dark') {
       await darkTheme(page)
     }
+    // The file's beforeEach saves the panel hidden (Task 6): one press
+    // docks it at this width.
     await page.getByRole('button', { name: /^Session panel/ }).click()
     const panel = page.getByRole('complementary', { name: 'Session panel' })
+    await expect(panel).toHaveAttribute('data-session-panel', 'docked')
     await expect(panel.getByRole('region', { name: 'Background jobs' })).toContainText('dev server')
     expect(await seriousViolations(page)).toEqual([])
 
@@ -11083,56 +11996,9 @@ for (const theme of ['light', 'dark'] as const) {
 ```
 
 `watchCsp`, `seriousViolations` and `darkTheme` are the file's own
-helpers (the M5 scans use the first two; Task 15 rewrote the third).
+helpers (the M5 scans use the first two; Task 17 rewrote the third).
 
-- [ ] **Step 4: Land the chat baselines**
-
-In `web/playwright.config.ts`, add to the config object:
-
-```ts
-  // The chat screen's baselines (M6) compare on the platform that made
-  // them; the template keeps one file per name and platform.
-  snapshotPathTemplate: '{testDir}/__screenshots__/{testFilePath}/{arg}-{platform}{ext}',
-  expect: {
-    toHaveScreenshot: { maxDiffPixelRatio: 0.01, animations: 'disabled', caret: 'hide' },
-  },
-```
-
-`web/e2e/baselines.spec.ts`:
-
-```ts
-import { expect, test } from './support/webfake'
-
-// The chat screen's visual baselines, which the spec held back until the
-// screen settled with M6: light and dark at the two desktop widths. The
-// m2 fake pins its clock and its workspace name, so only a change to the
-// screen moves the pixels.
-for (const theme of ['light', 'dark'] as const) {
-  for (const width of [1440, 1280]) {
-    test(`the chat screen at ${width} px (${theme})`, async ({ page, baselineApp }) => {
-      await page.setViewportSize({ width, height: 900 })
-      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
-      await page.goto(baselineApp.launchUrl)
-      await page.getByRole('navigation', { name: 'Sessions' }).getByText('Render the chat', { exact: true }).click()
-      await expect(page.getByRole('heading', { level: 1, name: 'Render the chat' })).toBeVisible()
-      await expect(page.locator('html')).toHaveAttribute('data-ds-theme', theme)
-      await page.evaluate(async () => {
-        await document.fonts.ready
-      })
-      await expect(page).toHaveScreenshot(`chat-${theme}-${width}.png`)
-    })
-  }
-}
-```
-
-Run: `cd web && npm run build && LD_LIBRARY_PATH=/tmp/alsa-stub npx playwright test e2e/baselines.spec.ts --update-snapshots && LD_LIBRARY_PATH=/tmp/alsa-stub npx playwright test e2e/baselines.spec.ts --repeat-each=3; cd ..`
-Expected: four PNGs written under `web/e2e/__screenshots__/baselines.spec.ts/`
-on the first run; the repeated run passes twelve times. A run that is not
-stable (a caret, a streamed reply, a relative time) is fixed in the
-fixture or the page, never by raising `maxDiffPixelRatio`. Open each PNG
-and check it shows the full chat screen with no banner.
-
-- [ ] **Step 5: Write the spec's M6 notes**
+- [ ] **Step 4: Write the spec's M6 notes**
 
 In `docs/superpowers/specs/2026-11-27-web-ui-dsh-design.md`, "Known
 limitations (M3)", replace the bullet "Drafts have no cross-tab sync; the
@@ -11144,20 +12010,28 @@ last writer wins, and there is no clear-drafts control until M6." with:
   sent or cleared.
 ```
 
-and add after "Known limitations (M5)":
+add after "Known limitations (M5)" (Ruling R10 records Rulings R1 and R4
+there):
 
 ```markdown
 ### Known limitations (M6)
 
 - Background jobs are listed only when Crush runs in one process: in
   client/server mode they run in the server and the section says so. The
-  list polls every 2 s while the section is mounted and an open job's
-  output every 1 s, the last 64 KiB of it. A stopped job leaves the list
-  at once, as the manager forgets it, so its last output is not shown.
-- The session panel's sections cannot be reordered (DSH drags them, with
-  no single-pointer alternative), docking is one preference for every
-  session and off by default, and the panel docks when the conversation
-  body is at least 748 px wide.
+  open panel reads the list once for all its sections, every 2 s; it
+  pauses while the tab is hidden (a job can take up to 2 s to show once
+  the tab comes back) and stops for good once the gateway says the list
+  is not available. An open job's output is read every 1 s, the last
+  64 KiB of it. A stopped job leaves the list at once, as the manager
+  forgets it, so its last output is not shown.
+- The session panel docks by default, as DSH's does, and its docking is
+  one preference for every session; it docks when the conversation body
+  is at least 748 px wide. A section with nothing to show is hidden, a
+  docked panel with every section empty draws nothing (the conversation
+  keeps its full width), and an overlay with every section empty says
+  "Nothing is running in this session."; the toggle always stays. The
+  sections cannot be reordered (DSH drags them, with no single-pointer
+  alternative).
 - A subagent row jumps to its call only for a subagent the open session
   started itself and whose message is loaded; a nested one, or one on an
   older page, has no jump. Finished runs leave the list two minutes after
@@ -11170,32 +12044,50 @@ and add after "Known limitations (M5)":
   and enabled providers). An MCP sign-in opens the provider's page in a
   new window; the page learns the result from the server's next state
   frame.
-- The chat screen's visual baselines compare on Linux Chromium only;
-  another platform has no baseline to compare against.
+- The chat screen's visual baselines did not land in M6: they wait for a
+  run inside the pinned Playwright container image (see "Testing").
+- Forking a session (the sidebar's fork action and
+  `POST /api/sessions/{sid}/fork`) and session search
+  (`GET /api/sessions/search?q=`) are in this design but in no milestone
+  row, and were not built: they are a follow-up gap (Ruling R1).
+- The frame golden test covers no `skills_event` or `host_theme` frame:
+  no page reads either, so the M1 plan's note that M6 would add them is
+  withdrawn (Ruling R4).
 ```
 
-- [ ] **Step 6: Run the whole web suite and the e2e suite**
+In "Testing", replace the bullet that starts "Visual baselines for light
+and dark at 1440 and 1280 wide" with (Ruling R5):
+
+```markdown
+- Visual baselines for light and dark at 1440 and 1280 wide wait for a
+  run inside the pinned Playwright container image, so the fonts and the
+  renderer that draw them are the ones CI compares against. Until then
+  colour is pinned by the contrast unit tests (P4) and the axe scans, and
+  no screen has a pixel baseline.
+```
+
+- [ ] **Step 5: Run the whole web suite and the e2e suite**
 
 Run: `cd web && npm test && npm run build && npm run budget && LD_LIBRARY_PATH=/tmp/alsa-stub npm run e2e; cd ..`
 Expected: every unit test and every browser spec passes (shell, chat,
-composer, interactions, right, right-overlay, image-zoom, panels,
-baselines and accessibility). An axe violation is fixed in the sheet or
+composer, interactions, right, right-overlay, image-zoom, panels and
+accessibility). An axe violation is fixed in the sheet or
 the markup that owns it (never by an exclusion) and the colour pair
 pinned in `panelColors.test.ts` or `settingsColors.test.ts`; a failed
 focus case is fixed in the component, not by a wait.
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
-git add web/e2e web/playwright.config.ts docs/superpowers/specs/2026-11-27-web-ui-dsh-design.md internal/web/dist
+git add web/e2e docs/superpowers/specs/2026-11-27-web-ui-dsh-design.md
 git commit -m "test(web): cover the panels and settings in the browser"
 ```
 
 ---
-## Task 19: Whole-branch verification
+## Task 21: Whole-branch verification
 
 No commit: this task either passes or sends the work back to the task
-that broke it. Run it on `crush/web-ui-m6` after Task 18, from a clean
+that broke it. Run it on `crush/web-ui-m6` after Task 20, from a clean
 tree (`git status --porcelain` prints nothing).
 
 **Files:** none.
@@ -11210,7 +12102,7 @@ tree (`git status --porcelain` prints nothing).
 export PATH="$HOME/.local/bin:$PATH"
 go build ./...
 go test ./internal/web/... ./internal/wire/... ./internal/shell/... ./internal/workspace/... -count=1 -race
-go test ./internal/web -run 'TestEveryRouteRequiresTheToken|TestStateChangingRequestsNeedAnOrigin|TestStaticServedWithoutAuthAndHeaders|TestGoldenCoversEveryFrameType|TestFrameGolden|TestJobsListOnlyTheSessionsOwn|TestJobsRefuseAnotherSessionsJob|TestJobKillAnswersEachOutcome|TestJobOutputKeepsTheTailOnARuneBoundary|TestJobsAnswerUnavailableWithoutTheCapability|TestConfigGetAnswersProjectInit' -count=1 -v
+go test ./internal/web -run 'TestEveryRouteRequiresTheToken|TestStateChangingRequestsNeedAnOrigin|TestStaticServedWithoutAuthAndHeaders|TestGoldenCoversEveryFrameType|TestFrameGolden|TestJobsListOnlyTheSessionsOwn|TestJobsRefuseAnotherSessionsJob|TestJobKillAnswersEachOutcome|TestJobOutputKeepsTheTailOnARuneBoundary|TestJobsAnswerUnavailableWithoutTheCapability|TestJobsResolveEachSessionOncePerRequest|TestConfigGetAnswersProjectInit|TestConfigGetDoesNotWaitOnASlowProjectRead' -count=1 -v
 go test ./internal/web/... -count=5
 go vet ./...
 gofumpt -l . | tee /tmp/gofumpt-m6.txt
@@ -11252,7 +12144,8 @@ matching a fresh one byte for byte.
 cd web && LD_LIBRARY_PATH=/tmp/alsa-stub npm run e2e && LD_LIBRARY_PATH=/tmp/alsa-stub npm run e2e && cd ..
 ```
 
-Expected: every spec, the baselines included, passes both times.
+Expected: every spec passes both times; no spec writes or compares a
+screenshot (Ruling R5).
 
 - [ ] **Step 4: Check the global rules hold in the source**
 
@@ -11265,8 +12158,8 @@ grep -rnE 'role="(alert|status)"|aria-live' web/src --include=*.tsx | grep -v '\
 grep -rln "4b399c39a6d1479cd84ca591b4d7c88e24d38a96" web/src | sort
 grep -nE "panel/|settings/|shortcuts/" web/THIRD_PARTY_NOTICES.md
 grep -rnE "from '\./(SessionPanel|SettingsDialog|ShortcutsReference)'" web/src --include=*.ts --include=*.tsx | grep -v "import type" | grep -v '\.test\.' || echo "the three lazy chunks are reached only through their dynamic imports"
-grep -rnE "panel/(SubagentsSection|TeamSection|JobsSection|sections|runs|team|jobs|Fold)|settings/(GeneralSection|ModelsSection|SystemsSection|ConfigSection|ShortcutsSection|sections|SettingsDialog)|shortcuts/(ShortcutsReference|ShortcutList|catalog)" web/src --include=*.ts --include=*.tsx | grep -v '\.test\.' | grep -vE '^web/src/(panel|settings|shortcuts)/' || echo "nothing outside the three folders imports their lazy halves"
-grep -rn "banner" web/src --include=*.tsx --include=*.ts --include=*.css | grep -v '^\s*//' | grep -v '\* ' || echo "no banner left"
+grep -rnE "panel/(SubagentsSection|TeamSection|JobsSection|sections|runs|team|jobs|useJobs|Fold)|settings/(GeneralSection|ModelsSection|SystemsSection|ConfigSection|ShortcutsSection|sections|SettingsDialog)|shortcuts/(ShortcutsReference|ShortcutList|catalog)" web/src --include=*.ts --include=*.tsx | grep -v '\.test\.' | grep -vE '^web/src/(panel|settings|shortcuts)/' || echo "nothing outside the three folders imports their lazy halves"
+grep -rnE "styles\.banner|bannerText|--crush-layout-banner-height|Preview: the new web UI|preview banner" web/src --include=*.ts --include=*.tsx --include=*.css | grep -v '\.test\.' || echo "no preview banner left"
 ```
 
 Expected: the echoes; the live-region list names exactly the eight
@@ -11285,9 +12178,12 @@ Run `go run . --web` in a real repository, with Agent Teams on, and
 confirm, in the tab:
 
 1. No preview banner. Below 768 px a bare top bar holds **Open sidebar**.
-2. **Session panel** docks beside a wide conversation and lays over a
-   narrow one; Escape and a click outside close the overlay; the toggle's
-   name counts running subagents while the panel is hidden.
+2. **Session panel** docks by default beside a wide conversation and lays
+   over a narrow one; a session with nothing running shows no panel and
+   keeps its full width, and the overlay says "Nothing is running in this
+   session."; Escape and a click outside close the overlay; the toggle's
+   name counts running subagents while the panel is hidden; with the tab
+   in the background the jobs list is not read.
 3. Ask for work that starts a subagent: its row appears running, counts
    its time, turns Done; choosing it scrolls to and opens its call.
 4. Ask the agent to run `npm run dev` (or any long command) in the
@@ -11314,38 +12210,98 @@ confirm, in the tab:
 - **A watched subagent's error shares the open session's slot** (Ruling
   M13, deferred by M4 "until M6's session panel"): planned, Task 4. A
   child's `web_error` goes to `childErrors`; the agent row (Task 4) and
-  the Subagents row (Task 6) read it there.
+  the Subagents row (Task 7) read it there.
 - **With the trigger menu open, Tab picks a row** (M3 Task 19, deferred
-  by M4 to "M6's shortcuts reference documents it"): planned, Task 14's
+  by M4 to "M6's shortcuts reference documents it"): planned, Task 16's
   catalog (`menu.pick`: Enter and Tab).
 - **No clear-drafts control until M6** (spec, M3 limitations): planned,
-  Task 10, and the spec's note is updated in Task 18.
+  Task 12, and the spec's note is updated in Task 20.
 - **`skills_event` and `host_theme` join the frame golden in M6** (M1
-  plan, "M6's systems page adds them"): not planned. The Systems page this
-  plan builds reads `lsp_event` and `mcp_event` only, and the skills list
-  is read on demand; neither frame is constructed inside `internal/web`,
-  which is the golden's scope. Recorded as open question 6.
+  plan, "M6's systems page adds them"): not planned (Ruling R4). The
+  Systems page this plan builds reads `lsp_event` and `mcp_event` only,
+  and the skills list is read on demand; neither frame is constructed
+  inside `internal/web`, which is the golden's scope. Task 20's spec note
+  records it (Ruling R10).
 - **The manual checks M4 and M5 still owe** (headed Chrome's
   password-save prompt; the IME and screen-reader passes over the cards,
   the dialogs, the notices and the side panel): untouched by the code and
-  still owed; Task 19 Step 5 adds the new surfaces' screen-reader check.
+  still owed; Task 21 Step 5 adds the new surfaces' screen-reader check.
 - **M5 rulings that bind the code this plan touches**: R8 (every new key
-  handler: Tasks 5, 7, 14), R14 and R17 (the right overlay still closes
+  handler: Tasks 6, 8, 16), R14 and R17 (the right overlay still closes
   on a card arrival; the session panel's overlay lies inside the
   conversation body, above the interaction dock, so it never covers a
   card and needs no such rule), M6 and M27 (every hand-back through `useFocusLeave` and `land`),
   the four live regions, CSP, the P4 pins and the lazy-chunk budget.
 
+### Preflight rulings applied
+
+The M6 preflight's rulings (R1 to R11, in
+`.superpowers/sdd/2026-11-29-web-ui-m6-panels-settings/progress.md`) win
+over anything above them. Where this plan names "Ruling R…" for M6 it
+means these; R8, R14, R17, M6 and M27 elsewhere are M5's.
+
+- **R1**: fork and session search stay out of M6; Task 20's spec note
+  lists them as a follow-up gap.
+- **R2**: background jobs show only for the in-process workspace; in
+  client/server mode the Background jobs section says they are not listed
+  there (Tasks 2, 9).
+- **R3**: skills and **Stop web mode** live under Settings > Config
+  (Task 15).
+- **R4**: the frame golden adds no `skills_event` or `host_theme`; Task
+  20's spec note says so.
+- **R5**: no chat-screen baselines in M6: no `toHaveScreenshot`, PNGs,
+  `snapshotPathTemplate` or baseline fixture; Task 20 rewrites the spec's
+  "Testing" bullet to wait for the pinned Playwright container image.
+- **R6**: the panel docks by default (`crush.panel` read as
+  `!== 'hidden'`) and empty sections are hidden, as in DSH (Tasks 5
+  to 9).
+- **R6a**: the panel reads the job list once (`useJobs` in
+  `SessionPanel`, Tasks 5 and 6), not per section; an empty section
+  renders no `<section>`, docked or laid over; a docked panel with every
+  section empty renders nothing and the 348 px gutter keys on a non-empty
+  docked panel; such an overlay shows "Nothing is running in this
+  session."; the toggle always stays (Task 6).
+- **R6b**: a control whose section goes hands the focus to
+  `land(panelToggle())` (`landInPanel`, Task 5; the section's own
+  hand-back, Task 6).
+- **R6c**: the M1 to M5 browser specs seed `crush.panel=hidden` through
+  an init script (`hideSessionPanel`), and Task 6 runs the whole e2e
+  suite.
+- **R6d**: the jobs poll stops after `available: false` and pauses while
+  `document.hidden` (Task 5); the gateway resolves each job session once
+  per request (Task 2).
+- **R7**: the theme select moves to Settings > General, a bare top bar
+  keeps the narrow sidebar opener, and the axe helper switches the theme
+  through Settings (Tasks 12, 17).
+- **R9**: the panel frame is split into Task 5 (model and API) and Task
+  6 (view and wiring), the settings frame into Task 10 (API and
+  launcher) and Task 11 (dialog and wiring), and every task renumbered
+  1 to 21. Task 8 (the ruling's Task 7, Shared tasks) stays whole: its
+  board and its message and interrupt controls share one sheet, one
+  roster entry and one test file.
+- **R10**: the spec's M6 known limitations record R1 and R4 (Task 20).
+- **R11**: the preflight minors, each in its task: the banner check names
+  the banner's own pieces (Tasks 17, 21); `main.tsx` paints the saved font
+  sizes before render (Task 12); Systems reads with one request in flight
+  and one trailing (Task 14); a Stop that goes because its job ended hands
+  the focus to its row through `useFocusLeave` (Task 9); the composer
+  takes an Escape it acted on, so the overlay does not also close (Task
+  6); `ProjectNeedsInitialization` answers under a 2 s deadline (Task 3);
+  `lspStateText` drops the `'5'` state `lsp.ServerState` never sends
+  (Task 10).
+
 ### Decisions this plan made that the brief did not
 
 - **Background jobs are read through an optional workspace capability**
   (`jobSource`), like `messagePager`, so client/server mode answers
-  `available: false` instead of an empty list. Cost if wrong: jobs in
-  client/server mode need a server route later.
-- **The list and the open output poll** (2 s and 1 s) while the section
-  is mounted, instead of a new stream frame: the shell broker announces
+  `available: false` instead of an empty list (Ruling R2). Cost if wrong:
+  jobs in client/server mode need a server route later.
+- **The open panel polls the list every 2 s and an open job's output
+  every 1 s**, instead of a new stream frame: the shell broker announces
   only completions, so a frame would need a gateway poll anyway, and no
-  frame type is added. Cost if wrong: up to 2 s before a new job shows.
+  frame type is added. The list poll pauses while the tab is hidden and
+  stops once the list is not available (Ruling R6d). Cost if wrong: up to
+  2 s before a new job shows.
 - **A job is scoped to the top-level session it runs under**
   (`resolveRoot`), so a subagent's jobs show on its parent and another
   session's id answers 404. Cost if wrong: none visible.
@@ -11353,13 +12309,14 @@ confirm, in the tab:
   model's `job_kill`: the job leaves the list and its completion still
   reaches the agent. Cost if wrong: the agent hears of a stop it did not
   make (which is the point).
-- **The session panel docks off by default** (DSH docks on by default).
-  Most Crush sessions have no subagents, team or jobs; a panel of three
-  empty sections on every session would be noise. Cost if wrong: one
-  press to dock, remembered for every session.
-- **Every section always shows, with a one-line empty state** (DSH hides
-  an empty section). Cost if wrong: a taller panel; it also keeps the
-  three headings as stable focus targets.
+- **A docked panel waits for its chunk to say a section has something to
+  show before it appears**, so a session with nothing running never
+  flashes an empty box; the price is that the first docked panel of a tab
+  appears a moment after the session opens. Cost if wrong: a short delay.
+- **An unavailable job list counts as something to show** (Ruling R2 over
+  R6a): in client/server mode the Background jobs section keeps its one
+  line, so every session's docked panel shows it. Cost if wrong: see open
+  question 2.
 - **No section reordering, hover cards or marquee.** Cost if wrong: less
   than DSH's panel.
 - **Settings' dialog and the reference mount a first-paint `Modal` and
@@ -11371,46 +12328,34 @@ confirm, in the tab:
   typing. Cost if wrong: no 13.5 px.
 - **`Clear saved drafts` clears storage, not the open editor.** Cost if
   wrong: a person who wanted the visible draft gone clears it by hand.
-- **Settings > Config holds the skills and Stop web mode**, the spec's
-  mapping row "skills enable/disable/attach, config reload, project init:
-  `/` menu and Settings" and the old guide's stop. Cost if wrong: one
-  more section to look in.
 - **`Mod+/` works inside the composer** and is ignored while any other
   dialog stands. Cost if wrong: a person who binds `Ctrl+/` elsewhere in
   the browser loses it on this tab.
-- **The chat baselines use a pinned workspace name and clock** through a
-  new `projectName` fixture option. Cost if wrong: none.
 
 ### Open questions that need a ruling
 
-1. Docking default: off (this plan), or DSH's on?
-2. Empty sections: shown with a one-line state (this plan), or hidden as
-   DSH does?
-3. Background jobs in client/server mode: "not available" (this plan),
-   or a server route in this milestone?
-4. Stop on a job: two presses (this plan, DSH), or one?
-5. The chat baselines: generated on the dev host and compared in CI's
-   Linux Chromium (this plan), or generated in CI from its own first run?
-   A font difference between the hosts fails the CI run until the PNGs
-   are regenerated from its `*-actual.png` artifacts.
-6. `skills_event` and `host_theme` in the frame golden: leave them out
-   (this plan; nothing reads them), or add them as the M1 plan said?
-7. The spec's sidebar "fork" action, `POST /api/sessions/{sid}/fork`,
-   and `GET /api/sessions/search?q=` were never built and no milestone
-   row names them: a follow-up, or part of M6?
+1. Stop on a job: two presses (this plan, DSH), or one?
+2. In client/server mode, should the Background jobs section's "not
+   listed here" line keep a docked panel showing on every session (this
+   plan, Ruling R2 read literally), or count as empty under Ruling R6a and
+   show only in the overlay?
 
 ### Notes for whoever executes this
 
 - The Go tests must keep working at every intermediate commit; only
-  Tasks 1, 2, 3 and 17 touch Go.
+  Tasks 1, 2, 3 and 19 touch Go.
 - `web/node_modules` is absent in a fresh worktree: Task 4's Step 1 runs
   `npm ci` once; later tasks assume it.
-- Tasks 5 and 9 add frames whose rosters are empty until the next tasks
-  register sections: the panel says "Nothing to show for this session
-  yet." and Settings "Nothing to set yet." in between, and their tests
-  inject their own rosters.
-- Task 10 keeps the banner's theme select working on the shared store;
-  Task 15 removes it. Do not reorder them.
+- Tasks 5 and 10 write modules nothing reaches yet: their commits leave
+  `internal/web/dist` as it was.
+- Tasks 6 and 11 add frames whose rosters are empty until the next tasks
+  register sections: the docked panel draws nothing (its overlay says
+  "Nothing is running in this session.") and Settings says "Nothing to
+  set yet." in between, and their tests inject their own rosters.
+- From Task 6 on, every new browser spec that does not test the panel
+  calls `hideSessionPanel` in a `beforeEach`.
+- Task 12 keeps the banner's theme select working on the shared store;
+  Task 17 removes it. Do not reorder them.
 - The m6 seed writes `team.json` and `agents.json` over `SeedHolodeck`'s:
   a spec that needs the `s1` team uses another scenario.
 - A finished run stays in the run registry for two minutes: a browser
