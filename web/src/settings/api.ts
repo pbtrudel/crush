@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import type { ApiClient } from '../api/http'
+import { HttpError, type ApiClient } from '../api/http'
 import { modelInfoSchema, rowsOf, type ModelInfo } from '../api/wire'
 import { createComposerApi, type ModelChoice, type SkillInfo } from '../composer/api'
 import { createInteractionApi, type SignInTarget } from '../interactions/api'
@@ -44,6 +44,16 @@ const mcpListSchema = z
 export type McpList = z.infer<typeof mcpListSchema>
 
 export type McpAction = 'start' | 'refresh' | 'enable' | 'disable' | 'auth' | 'auth_cancel'
+
+// mcpAnswerSchema is the sign-in answer (internal/web/api_systems.go): the
+// flow's authorization URL, or nothing at all. A 204 has no body, the flow
+// that published none in 3 s answers an empty url, and anything else in
+// that field is not an answer this tab can read.
+const mcpAnswerSchema = z.object({ url: z.string() }).partial()
+
+// badMcpAnswer is what an unreadable sign-in answer says: a schema dump
+// would tell a person nothing.
+export const badMcpAnswer = 'Crush could not read the MCP sign-in answer. Try again.'
 
 export interface SettingsApi {
   config(signal?: AbortSignal): Promise<ConfigInfo>
@@ -112,13 +122,18 @@ export function createSettingsApi(client: ApiClient): SettingsApi {
     stopLsp: () => post('/api/lsp/stop'),
     mcpServers: async (signal) => mcpListSchema.parse(await client.get('/api/mcp', { signal, ...quick })),
     mcpAction: async (name, action) => {
-      const answer = await client.send<{ url?: string } | undefined>(
+      const answer = await client.send<unknown>(
         'POST',
         `/api/mcp/${encodeURIComponent(name)}/${action}`,
         undefined,
         quick,
       )
-      return answer?.url === undefined ? {} : { url: answer.url }
+      const parsed = mcpAnswerSchema.safeParse(answer ?? {})
+      if (!parsed.success) {
+        throw new HttpError(502, 'bad_mcp_answer', badMcpAnswer)
+      }
+      const url = parsed.data.url
+      return url === undefined || url === '' ? {} : { url }
     },
     setDockerMcp: (enabled) => post(enabled ? '/api/docker-mcp/enable' : '/api/docker-mcp/disable'),
     skills: (signal) => composer.listSkills(signal),

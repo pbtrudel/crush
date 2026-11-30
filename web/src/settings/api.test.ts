@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ApiClient } from '../api/http'
 import { memoryStorage } from '../app/storage'
-import { createSettingsApi, lspStateText } from './api'
+import { badMcpAnswer, createSettingsApi, lspStateText } from './api'
 
 function client(answer: (path: string, init?: RequestInit) => Response) {
   const fetchImpl = vi.fn(async (path: string, init?: RequestInit) => answer(path, init))
@@ -77,6 +77,28 @@ describe('createSettingsApi', () => {
     expect(body(fetchImpl.mock.calls[3])).toEqual({ path: '' })
   })
 
+  it('parses the sign-in answer, and reads an empty one as no page', async () => {
+    // A 204, a body with no url, and the gateway's own empty url (the flow
+    // that published none in 3 s) all answer the same nothing.
+    for (const answer of [() => new Response(null, { status: 204 }), () => json({}), () => json({ url: '' })]) {
+      const { api } = client(answer)
+      expect(await api.mcpAction('fs', 'auth')).toEqual({})
+    }
+    const { api } = client(() => json({ url: 'https://idp/x' }))
+    expect(await api.mcpAction('fs', 'auth')).toEqual({ url: 'https://idp/x' })
+  })
+
+  it('words a malformed sign-in answer with one fixed sentence', async () => {
+    for (const url of [null, 42]) {
+      const { api } = client(() => json({ url }))
+      await expect(api.mcpAction('fs', 'auth')).rejects.toMatchObject({
+        name: 'HttpError',
+        code: 'bad_mcp_answer',
+        message: badMcpAnswer,
+      })
+    }
+  })
+
   it('selects a main or a small model', async () => {
     const info = { id: 'm', name: 'M', provider: 'p', context_window: 1, agent_ready: true }
     const { api, fetchImpl } = client(() => json(info))
@@ -85,8 +107,9 @@ describe('createSettingsApi', () => {
   })
 
   it('names the LSP states the gateway sends as numbers', () => {
-    // lsp.ServerState runs 0 to 4; anything else is a state the tab
-    // does not know (Ruling R11).
+    // lsp.ServerState defines 0 to 5, but StateDisabled (5) is never set,
+    // so '5' and anything above it are states the tab does not know
+    // (Ruling R11).
     expect(['0', '1', '2', '3', '4', '5', '9'].map(lspStateText)).toEqual([
       'Not started',
       'Starting',
