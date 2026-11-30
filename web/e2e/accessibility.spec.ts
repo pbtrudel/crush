@@ -196,6 +196,17 @@ test('the composer has no serious accessibility violations, model picker open', 
   expect(violations, 'the model picker broke the content security policy').toEqual([])
 })
 
+test('the composer has no serious accessibility violations, reasoning menu open', async ({ page, composerApp }) => {
+  const violations = await watchCsp(page)
+  await openComposer(page, composerApp.launchUrl)
+  await page.getByRole('button', { name: 'Effort', exact: true }).click()
+  const panel = page.getByRole('dialog', { name: 'Reasoning' })
+  await expect(panel.getByRole('radio', { name: 'high' })).toBeVisible()
+
+  expect(await seriousViolations(page)).toEqual([])
+  expect(violations, 'the reasoning menu broke the content security policy').toEqual([])
+})
+
 // darkTheme switches through Settings > General, the app's own control, so
 // the scan runs on the tokens the app paints, with no rule exclusions. It
 // closes Settings again, so it runs before any other dialog is opened.
@@ -233,6 +244,18 @@ test('the model picker has no serious violations in the dark theme', async ({ pa
 
   expect(await seriousViolations(page)).toEqual([])
   expect(violations, 'the dark model picker broke the content security policy').toEqual([])
+})
+
+test('the reasoning menu has no serious violations in the dark theme', async ({ page, composerApp }) => {
+  const violations = await watchCsp(page)
+  await openComposer(page, composerApp.launchUrl)
+  await darkTheme(page)
+  await page.getByRole('button', { name: 'Effort', exact: true }).click()
+  const panel = page.getByRole('dialog', { name: 'Reasoning' })
+  await expect(panel.getByRole('radio', { name: 'high' })).toBeVisible()
+
+  expect(await seriousViolations(page)).toEqual([])
+  expect(violations, 'the dark reasoning menu broke the content security policy').toEqual([])
 })
 
 // The M4 surfaces are scanned in both themes with no rule exclusions. The

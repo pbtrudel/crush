@@ -97,48 +97,29 @@ export function usePopover(): {
   return { open, toggle, close, dismiss, onKeyDown, triggerRef, panelRef }
 }
 
-// modelLabel names the model on the trigger. The effort is shown only while
-// the model offers levels, so a stale effort a switch left behind never
-// names a control the new model does not have.
+// modelLabel names the model on the trigger. The effort and the think
+// switch live in their own menu beside this one.
 export function modelLabel(model: ModelInfo): string {
-  const name = model.name !== '' ? model.name : model.id
-  if (model.effort_levels.length > 0 && model.reasoning_effort !== '') {
-    return `${name} · ${model.reasoning_effort}`
-  }
-  if (model.can_reason && model.think) {
-    return `${name} · thinking`
-  }
-  return name
+  return model.name !== '' ? model.name : model.id
 }
 
-// Optimistic is the value a click chose while its request is in flight.
+// Optimistic is the model a click chose while its request is in flight.
 // The radios follow the model the gateway reports, so the click would snap
 // back until the answer landed without it.
-interface Optimistic {
-  group: 'model' | 'effort'
-  value: string
-}
+type Optimistic = string
 
 // isChosen reports the model radio to draw checked: an arrow preview first,
 // then the optimistic choice, then the model the gateway reports.
 function isChosen(model: ModelInfo, optimistic: Optimistic | null, provider: string, id: string): boolean {
-  if (optimistic?.group === 'model') {
-    return optimistic.value === `${provider}/${id}`
+  if (optimistic !== null) {
+    return optimistic === `${provider}/${id}`
   }
   return provider === model.provider && id === model.id
 }
 
-// isEffortChosen is isChosen for the reasoning effort group.
-function isEffortChosen(model: ModelInfo, optimistic: Optimistic | null, level: string): boolean {
-  if (optimistic?.group === 'effort') {
-    return optimistic.value === level
-  }
-  return level === model.reasoning_effort
-}
-
 export interface ModelPickerProps {
   model: ModelInfo
-  api: Pick<ComposerApi, 'providers' | 'selectModel' | 'setReasoning'>
+  api: Pick<ComposerApi, 'providers' | 'selectModel'>
   // generation answers the store's model counter. It is read when a change
   // starts and again when its answer lands: a model_changed frame since
   // then has already written a newer model, so the answer is dropped.
@@ -265,10 +246,8 @@ export default function ModelPicker({ model, api, generation, onModel, onSignIn 
   // that marks the controls aria-disabled has committed.
   const { pending, start, finish, mounted } = usePending()
   const [optimistic, setOptimistic] = useState<Optimistic | null>(null)
-  // The arrows move one group without choosing it. Each group keeps its
-  // own armed flag and preview: an arrow on a model is not the effort's.
+  // The arrows move the list without choosing it.
   const modelArrows = useRadioArrows(`${panelId}-model`)
-  const effortArrows = useRadioArrows(`${panelId}-effort`)
   // openRef answers whether the panel is still open when a late answer
   // lands, without making the answer handler depend on a render.
   const openRef = useRef(popover.open)
@@ -279,9 +258,8 @@ export default function ModelPicker({ model, api, generation, onModel, onSignIn 
   // follows the model again.
   useEffect(() => {
     modelArrows.reset()
-    effortArrows.reset()
     setOptimistic(null)
-  }, [effortArrows.reset, model.id, model.provider, model.reasoning_effort, modelArrows.reset, popover.open])
+  }, [model.id, model.provider, modelArrows.reset, popover.open])
 
   // The choices are read each time the panel opens, never cached: a sign-in
   // in the terminal can add a provider between two opens. Closing the panel
@@ -313,7 +291,7 @@ export default function ModelPicker({ model, api, generation, onModel, onSignIn 
 
   // Opening moves the focus into the panel. It lands on the checked model
   // radio once the choices arrive, and stays where the person put it if
-  // they already tabbed to a reasoning control while the list loaded.
+  // they already tabbed to a control while the list loaded.
   useEffect(() => {
     if (!popover.open) {
       return
@@ -379,12 +357,10 @@ export default function ModelPicker({ model, api, generation, onModel, onSignIn 
     // The group moves and checks natively; only a click, Enter or Space
     // chooses.
     modelArrows.onKeyDown(event)
-    effortArrows.onKeyDown(event)
   }
 
   const onPickerKeyUp = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     modelArrows.onKeyUp(event)
-    effortArrows.onKeyUp(event)
   }
 
   const onPickerBlur = (event: ReactFocusEvent<HTMLDivElement>) => {
@@ -396,7 +372,6 @@ export default function ModelPicker({ model, api, generation, onModel, onSignIn 
       return
     }
     modelArrows.forget()
-    effortArrows.forget()
     // A focus that leaves for a real target ends the popover without asking
     // for the focus back. A null target (the focused element went away) and
     // a press on the page are the pointer handler's to close.
@@ -411,7 +386,6 @@ export default function ModelPicker({ model, api, generation, onModel, onSignIn 
       onBlur={onPickerBlur}
       onPointerDown={() => {
         modelArrows.forget()
-        effortArrows.forget()
       }}
     >
       <button
@@ -461,20 +435,14 @@ export default function ModelPicker({ model, api, generation, onModel, onSignIn 
                         return
                       }
                       modelArrows.reset()
-                      apply(() => api.selectModel(choice.provider, choice.id), true, {
-                        group: 'model',
-                        value: `${choice.provider}/${choice.id}`,
-                      })
+                      apply(() => api.selectModel(choice.provider, choice.id), true, `${choice.provider}/${choice.id}`)
                     }}
                     onClick={() => {
                       // A click chooses a radio the arrows already moved:
                       // the group is checked, so no change event follows.
                       if (modelArrows.preview === `${choice.provider}/${choice.id}`) {
                         modelArrows.reset()
-                        apply(() => api.selectModel(choice.provider, choice.id), true, {
-                          group: 'model',
-                          value: `${choice.provider}/${choice.id}`,
-                        })
+                        apply(() => api.selectModel(choice.provider, choice.id), true, `${choice.provider}/${choice.id}`)
                       }
                     }}
                     onKeyDown={(event) => {
@@ -487,10 +455,7 @@ export default function ModelPicker({ model, api, generation, onModel, onSignIn 
                         return
                       }
                       modelArrows.reset()
-                      apply(() => api.selectModel(choice.provider, choice.id), true, {
-                        group: 'model',
-                        value: `${choice.provider}/${choice.id}`,
-                      })
+                      apply(() => api.selectModel(choice.provider, choice.id), true, `${choice.provider}/${choice.id}`)
                     }}
                   />
                   {choice.name !== '' ? choice.name : choice.id}
@@ -498,73 +463,6 @@ export default function ModelPicker({ model, api, generation, onModel, onSignIn 
               ))}
             </fieldset>
           ))}
-          {model.effort_levels.length > 0 ? (
-            <fieldset className={styles.group}>
-              <legend className={styles.legend}>Reasoning effort</legend>
-              {model.effort_levels.map((level) => (
-                <label key={level} className={styles.option}>
-                  <input
-                    type="radio"
-                    name={`${panelId}-effort`}
-                    checked={
-                      effortArrows.preview !== null
-                        ? effortArrows.preview === level
-                        : isEffortChosen(model, optimistic, level)
-                    }
-                    aria-disabled={pending || undefined}
-                    onChange={() => {
-                      if (effortArrows.takes()) {
-                        effortArrows.previewAt(level)
-                        return
-                      }
-                      effortArrows.reset()
-                      apply(() => api.setReasoning({ effort: level }), false, { group: 'effort', value: level })
-                    }}
-                    onClick={() => {
-                      // A click chooses a radio the arrows already moved:
-                      // the group is checked, so no change event follows.
-                      if (effortArrows.preview === level) {
-                        effortArrows.reset()
-                        apply(() => api.setReasoning({ effort: level }), false, { group: 'effort', value: level })
-                      }
-                    }}
-                    onKeyDown={(event) => {
-                      if (!keyCommit(event)) {
-                        return
-                      }
-                      // Choosing what is already the effort changes nothing.
-                      if (level === model.reasoning_effort) {
-                        effortArrows.reset()
-                        return
-                      }
-                      effortArrows.reset()
-                      apply(() => api.setReasoning({ effort: level }), false, { group: 'effort', value: level })
-                    }}
-                  />
-                  {level}
-                </label>
-              ))}
-            </fieldset>
-          ) : model.can_reason ? (
-            <label className={styles.option}>
-              <input
-                type="checkbox"
-                checked={model.think}
-                aria-disabled={pending || undefined}
-                onChange={(event) => {
-                  const think = event.target.checked
-                  apply(() => api.setReasoning({ think }), false)
-                }}
-                onKeyDown={(event) => {
-                  if (keyCommit(event)) {
-                    const think = !model.think
-                    apply(() => api.setReasoning({ think }), false)
-                  }
-                }}
-              />
-              Think before answering
-            </label>
-          ) : null}
           {onSignIn === undefined ? null : (
             <button
               type="button"

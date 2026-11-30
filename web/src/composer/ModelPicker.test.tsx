@@ -24,8 +24,7 @@ const model: ModelInfo = {
   think: false,
 }
 
-// modelTwo is what the switch route answers: a model with no reasoning
-// levels, so its label carries no effort.
+// modelTwo is what the switch route answers: a model that cannot reason.
 const modelTwo: ModelInfo = { ...model, id: 'm2', name: 'Model Two', effort_levels: [], can_reason: false }
 // modelThree is the model a later frame names, newer than a route answer
 // that was still in flight.
@@ -115,14 +114,14 @@ function modelFrame(payload: ModelInfo): ParsedFrame {
   return { seq: 1, type: 'model_changed', payload }
 }
 
-function trigger(name = 'Model: Model One · low'): HTMLElement {
+function trigger(name = 'Model: Model One'): HTMLElement {
   return screen.getByRole('button', { name })
 }
 
 describe('ModelPicker', () => {
-  it('names the model and its effort on its button', () => {
-    expect(modelLabel(model)).toBe('Model One · low')
-    expect(modelLabel({ ...model, effort_levels: [], think: true })).toBe('Model One · thinking')
+  it('names the model alone on its button', () => {
+    expect(modelLabel(model)).toBe('Model One')
+    expect(modelLabel({ ...model, effort_levels: [], think: true })).toBe('Model One')
     expect(modelLabel({ ...model, name: '', effort_levels: [], can_reason: false })).toBe('m1')
   })
 
@@ -130,7 +129,7 @@ describe('ModelPicker', () => {
     const calls = api()
     const onModel = vi.fn()
     render(<ModelPicker generation={noFrames} model={model} api={calls} onModel={onModel} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Model: Model One · low' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Model: Model One' }))
     const group = await screen.findByRole('group', { name: 'Provider One' })
     expect(screen.getByRole('radio', { name: 'Model One' })).toBeChecked()
     await userEvent.click(screen.getByRole('radio', { name: 'Model Two' }))
@@ -139,22 +138,14 @@ describe('ModelPicker', () => {
     expect(group).not.toBeInTheDocument()
   })
 
-  it('sets the reasoning effort the model offers', async () => {
-    const calls = api()
-    const onModel = vi.fn()
-    render(<ModelPicker generation={noFrames} model={model} api={calls} onModel={onModel} />)
-    await userEvent.click(screen.getByRole('button', { name: /Model:/ }))
-    await userEvent.click(await screen.findByRole('radio', { name: 'high' }))
-    expect(calls.setReasoning).toHaveBeenCalledWith({ effort: 'high' })
-    expect(onModel).toHaveBeenCalledWith(expect.objectContaining({ reasoning_effort: 'high' }))
-  })
-
-  it('offers the think switch for a model that reasons without levels', async () => {
-    const calls = api()
-    render(<ModelPicker generation={noFrames} model={{ ...model, effort_levels: [] }} api={calls} onModel={vi.fn()} />)
-    await userEvent.click(screen.getByRole('button', { name: /Model:/ }))
-    await userEvent.click(await screen.findByRole('checkbox', { name: 'Think before answering' }))
-    expect(calls.setReasoning).toHaveBeenCalledWith({ think: true })
+  // The reasoning controls live in their own menu beside this one.
+  it('leaves the reasoning controls out of the model menu', async () => {
+    render(<ModelPicker generation={noFrames} model={model} api={api()} onModel={vi.fn()} />)
+    await userEvent.click(trigger())
+    await screen.findByRole('dialog', { name: 'Model' })
+    expect(screen.queryByRole('group', { name: 'Reasoning effort' })).toBeNull()
+    expect(screen.queryByRole('radio', { name: 'low' })).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: 'Think before answering' })).toBeNull()
   })
 
   it('toasts a refused switch and keeps the model', async () => {
@@ -172,7 +163,7 @@ describe('ModelPicker', () => {
     await userEvent.click(await screen.findByRole('radio', { name: 'Model Two' }))
     await waitFor(() => expect(toasts.get()[0]?.text).toBe('the agent is busy'))
     expect(onModel).not.toHaveBeenCalled()
-    expect(trigger()).toHaveTextContent('Model: Model One · low')
+    expect(trigger()).toHaveTextContent('Model: Model One')
     expect(screen.getByRole('radio', { name: 'Model One' })).toBeChecked()
     expect(screen.getByRole('radio', { name: 'Model Two' })).toBeEnabled()
   })
@@ -364,19 +355,6 @@ describe('ModelPicker', () => {
     expect(screen.getByRole('radio', { name: 'Model Two' })).not.toBeChecked()
   })
 
-  it('draws the chosen effort checked while the change is in flight', async () => {
-    const gate = deferred<ModelInfo>()
-    const calls = api({ setReasoning: vi.fn(() => gate.promise) })
-    render(<ModelPicker generation={noFrames} model={model} api={calls} onModel={vi.fn()} />)
-    await userEvent.click(trigger())
-    await userEvent.click(await screen.findByRole('radio', { name: 'high' }))
-    expect(screen.getByRole('radio', { name: 'high' })).toBeChecked()
-    expect(screen.getByRole('radio', { name: 'low' })).not.toBeChecked()
-    await act(async () => {
-      gate.resolve({ ...model, reasoning_effort: 'high' })
-    })
-  })
-
   it('holds every change while a switch is in flight', async () => {
     const gate = deferred<ModelInfo>()
     const calls = api({ selectModel: vi.fn(() => gate.promise) })
@@ -385,10 +363,8 @@ describe('ModelPicker', () => {
     await userEvent.click(trigger())
     await userEvent.click(await screen.findByRole('radio', { name: 'Model Two' }))
     expect(screen.getByRole('radio', { name: 'Model One' })).toHaveAttribute('aria-disabled', 'true')
-    expect(screen.getByRole('radio', { name: 'high' })).toHaveAttribute('aria-disabled', 'true')
-    fireEvent.click(screen.getByRole('radio', { name: 'high' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Model One' }))
     expect(calls.selectModel).toHaveBeenCalledTimes(1)
-    expect(calls.setReasoning).not.toHaveBeenCalled()
     await act(async () => {
       gate.resolve(modelTwo)
     })
@@ -398,16 +374,16 @@ describe('ModelPicker', () => {
 
   it('keeps the focus on a control it disables with aria-disabled while it settles', async () => {
     const gate = deferred<ModelInfo>()
-    const calls = api({ setReasoning: vi.fn(() => gate.promise) })
+    const calls = api({ selectModel: vi.fn(() => gate.promise) })
     render(<ModelPicker generation={noFrames} model={model} api={calls} onModel={vi.fn()} />)
     await userEvent.click(trigger())
-    const high = await screen.findByRole('radio', { name: 'high' })
-    await userEvent.click(high)
-    expect(high).toBeEnabled()
-    expect(high).toHaveAttribute('aria-disabled', 'true')
-    expect(high).toHaveFocus()
+    const two = await screen.findByRole('radio', { name: 'Model Two' })
+    await userEvent.click(two)
+    expect(two).toBeEnabled()
+    expect(two).toHaveAttribute('aria-disabled', 'true')
+    expect(two).toHaveFocus()
     await act(async () => {
-      gate.resolve({ ...model, reasoning_effort: 'high' })
+      gate.resolve(modelTwo)
     })
   })
 
@@ -456,35 +432,6 @@ describe('ModelPicker', () => {
     expect(calls.selectModel).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('radio', { name: 'Model Two' }))
     expect(calls.selectModel).toHaveBeenCalledWith('p1', 'm2')
-  })
-
-  it('walks the effort group with the arrows without changing the effort', async () => {
-    const calls = api()
-    render(<ModelPicker generation={noFrames} model={model} api={calls} onModel={vi.fn()} />)
-    await userEvent.click(trigger())
-    const low = await screen.findByRole('radio', { name: 'low' })
-    expect(low).toBeChecked()
-    act(() => low.focus())
-    await userEvent.keyboard('{ArrowDown}')
-    const high = screen.getByRole('radio', { name: 'high' })
-    expect(high).toHaveFocus()
-    expect(high).toBeChecked()
-    expect(calls.setReasoning).not.toHaveBeenCalled()
-    await userEvent.keyboard('{Enter}')
-    expect(calls.setReasoning).toHaveBeenCalledWith({ effort: 'high' })
-  })
-
-  // An arrow that moves nothing (a one-model list) must not leave its flag
-  // set for the next, keyless change.
-  it('does not let an arrow that moved nothing swallow a later click', async () => {
-    const calls = api({ providers: vi.fn(async () => [choices[0]]) })
-    render(<ModelPicker generation={noFrames} model={model} api={calls} onModel={vi.fn()} />)
-    await userEvent.click(trigger())
-    await waitFor(() => expect(screen.getByRole('radio', { name: 'Model One' })).toHaveFocus())
-    await userEvent.keyboard('{ArrowDown}')
-    expect(calls.selectModel).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('radio', { name: 'high' }))
-    expect(calls.setReasoning).toHaveBeenCalledWith({ effort: 'high' })
   })
 
   // Chromium runs its microtask checkpoint before the keydown's default
@@ -609,25 +556,6 @@ describe('ModelPicker', () => {
     expect(store.get().bootstrap?.model).toEqual(modelThree)
   })
 
-  it('drops a reasoning answer a model frame has overtaken', async () => {
-    const gate = deferred<ModelInfo>()
-    const calls = api({ setReasoning: vi.fn(() => gate.promise) })
-    const store = storeWith(model)
-    render(<Harness pickerApi={calls} store={store} />)
-    await userEvent.click(trigger())
-    await userEvent.click(await screen.findByRole('radio', { name: 'high' }))
-    act(() => store.applyFrame(modelFrame(modelTwo)))
-    expect(trigger('Model: Model Two')).toBeInTheDocument()
-    await act(async () => {
-      gate.resolve({ ...model, reasoning_effort: 'high' })
-    })
-    expect(store.get().bootstrap?.model).toEqual(modelTwo)
-    expect(trigger('Model: Model Two')).toBeInTheDocument()
-    // A reasoning change leaves the panel open; the stale answer changes
-    // nothing.
-    expect(screen.getByRole('dialog', { name: 'Model' })).toBeInTheDocument()
-  })
-
   it('takes a model_changed frame that lands before the switch answer', async () => {
     const gate = deferred<ModelInfo>()
     const calls = api({ selectModel: vi.fn(() => gate.promise) })
@@ -689,7 +617,7 @@ describe('ModelPicker', () => {
   it('offers to sign in to a provider from the panel', async () => {
     const onSignIn = vi.fn()
     render(<ModelPicker generation={noFrames} model={model} api={api()} onModel={vi.fn()} onSignIn={onSignIn} />)
-    const button = screen.getByRole('button', { name: 'Model: Model One · low' })
+    const button = screen.getByRole('button', { name: 'Model: Model One' })
     await userEvent.click(button)
     await userEvent.click(await screen.findByRole('button', { name: 'Sign in to a provider…' }))
     expect(onSignIn).toHaveBeenCalledTimes(1)

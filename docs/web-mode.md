@@ -107,10 +107,12 @@ start Crush from a normal WSL terminal where `WSL_DISTRO_NAME` is set.
   commands, skills, MCP prompts and Crush actions (compact, export, goal
   and loop, note, side question); `@` mentions a file; a draft that
   starts with `!` runs a shell command. Attach files by dropping them or
-  with **Attach files**. The model and reasoning picker, the
-  permissions picker (Ask or Auto-approve) and plan mode sit under the
-  field. A prompt sent while a turn runs queues behind it; **Stop**
-  cancels the turn. Each session keeps its own draft in the browser.
+  with **Attach files**. The model menu, the reasoning menu (the
+  model's effort levels, or a think switch when it reasons without
+  levels), the permissions picker (Ask or Auto-approve) and plan mode
+  sit under the field. A prompt sent while a turn runs queues behind
+  it; **Stop** cancels the turn. Each session keeps its own draft in
+  the browser.
 - **Approvals and questions.** A permission request or a question batch
   appears as a card in place of the composer: Enter answers (a request
   flagged as dangerous answers Deny), Escape denies or cancels.
