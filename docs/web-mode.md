@@ -199,8 +199,8 @@ the keys through, and the list opens over it.
 
 Open the dialog with **Sign in to a provider…** at the bottom of the model
 picker, or with **Sign in** beside a provider in Settings > Models and
-providers; a provider already signed in reads **Sign in again**. When a provider login expires, a toast says so and carries a
-**Sign in** button.
+providers; a provider already signed in reads **Sign in again**. When a
+provider login expires, a toast says so and carries a **Sign in** button.
 
 With an API key, type it and sign in: Crush checks the key with the
 provider before saving it to the global config, with the same scope and

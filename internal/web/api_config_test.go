@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"sync"
 	"testing"
@@ -28,6 +29,23 @@ func TestConfigGetAnswersAgentTeams(t *testing.T) {
 }
 
 // readConfig returns the body a GET /api/config answers.
+// getConfig answers one config request's status, body and error. A test that
+// makes its requests in parallel collects them here and asserts after the
+// wait, so no require runs in a goroutine.
+func getConfig(t *testing.T, c *http.Client, g *Gateway) (int, string, error) {
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, g.URL()+"/api/config", nil)
+	if err != nil {
+		return 0, "", err
+	}
+	rsp, err := c.Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer rsp.Body.Close()
+	body, err := io.ReadAll(rsp.Body)
+	return rsp.StatusCode, string(body), err
+}
+
 func readConfig(t *testing.T, c *http.Client, g *Gateway) string {
 	t.Helper()
 	rsp, body := doJSON(t, c, http.MethodGet, g.URL()+"/api/config", "")
@@ -73,17 +91,24 @@ func TestConfigGetSharesOneProjectRead(t *testing.T) {
 	t.Cleanup(func() { _ = g.Shutdown(context.Background()) })
 	c := authedClient(t, g)
 
+	// The requests run in goroutines, so each keeps its status, body and
+	// error and nothing asserts off the test goroutine: a require there
+	// would call FailNow from a goroutine that is not the test's.
 	var wg sync.WaitGroup
+	statuses := make([]int, 8)
 	bodies := make([]string, 8)
+	errs := make([]error, 8)
 	for i := range bodies {
 		wg.Go(func() {
-			bodies[i] = readConfig(t, c, g)
+			statuses[i], bodies[i], errs[i] = getConfig(t, c, g)
 		})
 	}
 	wg.Wait()
 	require.Equal(t, 1, fake.ProjectNeedsInitCalls(), "one read serves every request")
-	for _, body := range bodies {
-		require.JSONEq(t, `{"agent_teams":false}`, body, "a held read answers unknown, not false")
+	for i := range bodies {
+		require.NoError(t, errs[i])
+		require.Equal(t, http.StatusOK, statuses[i])
+		require.JSONEq(t, `{"agent_teams":false}`, bodies[i], "a held read answers unknown, not false")
 	}
 
 	// The read that answered leaves the slot, so the next request reads
