@@ -78,6 +78,12 @@
   padding-right: 348px;
 }
 
+/* Back to bottom sits in the same end gutter, so a tall docked panel would
+   cover it: it moves clear of the panel's box too, at the same 348px. */
+.body:has([data-session-panel='docked']:not([hidden])) .toEnd {
+  right: 348px;
+}
+
 .edge {
   display: flex;
   flex-direction: column;

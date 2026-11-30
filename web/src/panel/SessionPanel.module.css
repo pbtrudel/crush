@@ -12,7 +12,9 @@
  * opaque tag fill; error text uses the Modal's mixes; the layer is a
  * pointer-transparent box over the conversation body; the typography and
  * elevation tokens this lift does not carry are local (font: inherit with
- * a px size, and the two shadow properties below). */
+ * a px size, and the two shadow properties below); the box has no border,
+ * as in DSH, and both shadows stroke it with --dsw-alias-border-l4, so
+ * there is no double hairline. */
 .layer {
   position: absolute;
   inset: 0;
@@ -29,9 +31,9 @@
   --panel-rule: var(--dsw-alias-border-l2);
   --panel-error-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-900));
   --panel-shadow:
-    0 0 0 0.5px var(--panel-rule), 0 3px 8px 0 rgb(0 0 0 / 3%), 0 0 16px 0 rgb(0 0 0 / 2%);
+    0 0 0 0.5px var(--dsw-alias-border-l4), 0 3px 8px 0 rgb(0 0 0 / 3%), 0 0 16px 0 rgb(0 0 0 / 2%);
   --panel-shadow-prominent:
-    0 0 0 0.5px var(--panel-rule), 0 3px 8px 0 rgb(0 0 0 / 4%), 0 0 20px 0 rgb(0 0 0 / 5%);
+    0 0 0 0.5px var(--dsw-alias-border-l4), 0 3px 8px 0 rgb(0 0 0 / 4%), 0 0 20px 0 rgb(0 0 0 / 5%);
   position: absolute;
   top: 12px;
   right: 8px;
@@ -41,7 +43,9 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 6px 8px;
-  border: 1px solid var(--panel-rule);
+  /* As in DSH: the elevation draws the edge, so there is no border to
+   * double the hairline. */
+  border: 0;
   border-radius: var(--dsw-radius-lg);
   color: var(--panel-fg);
   background: var(--panel-surface);

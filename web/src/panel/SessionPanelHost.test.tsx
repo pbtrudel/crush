@@ -19,6 +19,22 @@ afterEach(() => observer.restore())
 
 const filled: PanelSectionDef = { id: 'demo', title: 'Demo', Body: () => <p>Demo body</p>, isEmpty: () => false }
 const empty: PanelSectionDef = { id: 'none', title: 'None', Body: () => <p>None body</p>, isEmpty: () => true }
+const runs: PanelSectionDef = {
+  id: 'runs',
+  title: 'Runs',
+  Body: () => <p>Run row</p>,
+  isEmpty: (state) => state.agentRuns.length === 0,
+}
+const oneRun = {
+  id: 'r',
+  kind: 'subagent',
+  name: 'Map',
+  session_id: 'm$$c',
+  parent_session_id: 's1',
+  status: 'running',
+  started_at: '',
+  finished_at: '',
+}
 
 function mount(panel: SessionPanelServices, sections: readonly PanelSectionDef[] = [filled]) {
   return render(
@@ -126,6 +142,73 @@ describe('SessionPanelHost', () => {
     aside.focus()
     act(() => panel.visibility.toggle('s1'))
     await act(async () => undefined)
+    expect(screen.getByRole('button', { name: 'Session panel' })).toHaveFocus()
+  })
+
+  // Ruling R17: on a wide body an empty panel answers the press with the
+  // overlay line and never writes the saved preference.
+  it('answers an all-empty wide body with the overlay line, and saves nothing', async () => {
+    const storage = memoryStorage()
+    const panel = panelServices({ storage })
+    mount(panel, [empty])
+    act(() => observer.resize(900))
+    await act(async () => undefined)
+    const toggle = screen.getByRole('button', { name: 'Session panel' })
+    expect(panel.visibility.get().fits).toBe(true)
+    expect(toggle, 'a docked panel with nothing to show is not on screen').toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
+    await userEvent.click(toggle)
+    const aside = await screen.findByRole('complementary', { name: 'Session panel' })
+    expect(aside).toHaveAttribute('data-session-panel', 'overlay')
+    expect(await screen.findByText('Nothing is running in this session.')).toBeInTheDocument()
+    expect(toggle, 'the answer is on screen').toHaveAttribute('aria-expanded', 'true')
+    expect(storage.getItem(panelKey), 'the preference is untouched').toBeNull()
+    expect(panel.visibility.get().docked).toBe(true)
+    await userEvent.click(toggle)
+    expect(screen.queryByRole('complementary', { name: 'Session panel' })).toBeNull()
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(storage.getItem(panelKey), 'still untouched').toBeNull()
+  })
+
+  // The overlay belongs to the session it was opened for: a switch closes
+  // it, so coming back does not find it standing.
+  it('closes the overlay when the session switches away and back', async () => {
+    const panel = panelServices()
+    const other = { ...panel, sessionId: 's2' }
+    const tree = (services: SessionPanelServices) => (
+      <SessionPanelContext.Provider value={services}>
+        <SessionPanelToggle />
+        <SessionPanelHost sections={[filled]} />
+      </SessionPanelContext.Provider>
+    )
+    const view = render(tree(panel))
+    act(() => observer.resize(600))
+    await userEvent.click(screen.getByRole('button', { name: 'Session panel' }))
+    await screen.findByRole('complementary', { name: 'Session panel' })
+    expect(panel.visibility.get().overlay).toBe('s1')
+    view.rerender(tree(other))
+    expect(panel.visibility.get().overlay, 's1 does not keep an overlay while s2 shows').toBeNull()
+    view.rerender(tree(panel))
+    await act(async () => undefined)
+    expect(screen.queryByRole('complementary', { name: 'Session panel' })).toBeNull()
+  })
+
+  // A docked aside that goes hidden takes the focus with it, and no
+  // unmount reports that: the toggle takes it (Rulings M6, M27).
+  it('hands the focus to the toggle when the docked aside hides with it inside', async () => {
+    const panel = panelServices()
+    mount(panel, [runs])
+    act(() => observer.resize(900))
+    act(() => panel.store.set({ agentRuns: [oneRun] }))
+    const aside = await screen.findByRole('complementary', { name: 'Session panel' })
+    await screen.findByText('Run row')
+    aside.focus()
+    // The last run ends: the section empties and the aside goes hidden.
+    act(() => panel.store.set({ agentRuns: [] }))
+    await act(async () => undefined)
+    expect(document.getElementById('crush-session-panel')).toHaveAttribute('hidden')
     expect(screen.getByRole('button', { name: 'Session panel' })).toHaveFocus()
   })
 })

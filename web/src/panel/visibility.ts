@@ -16,6 +16,9 @@ export interface PanelView {
   overlay: string | null
   // fits is whether the body on screen has room to dock.
   fits: boolean
+  // content is whether any section has something to show, as the panel's
+  // chunk last reported it.
+  content: boolean
 }
 
 export type Presentation = 'docked' | 'overlay' | 'hidden'
@@ -26,6 +29,10 @@ export interface PanelVisibility extends Store<PanelView> {
   toggle(sessionId: string): void
   closeOverlay(sessionId: string): void
   reportFit(fits: boolean): void
+  // reportContent says whether any section has something to show: a press
+  // on a panel with nothing to dock is answered with the overlay instead of
+  // saving a preference that would hide nothing (Ruling R17).
+  reportContent(has: boolean): void
 }
 
 // readDocked reads a missing, corrupt or unreadable value as the default,
@@ -47,31 +54,45 @@ function writeDocked(storage: Storage, docked: boolean): void {
 }
 
 export function presentationOf(view: PanelView, sessionId: string): Presentation {
+  // An overlay the person opened is what they asked to see, so it wins over
+  // the dock: that is how an empty panel's one line shows on a wide body
+  // (Ruling R17). The dock's own hiding of an empty panel is the chunk's
+  // report, not a presentation (see `content`).
+  if (view.overlay === sessionId) {
+    return 'overlay'
+  }
   if (view.fits) {
     return view.docked ? 'docked' : 'hidden'
   }
-  return view.overlay === sessionId ? 'overlay' : 'hidden'
+  return 'hidden'
 }
 
 export function createPanelVisibility(storage: Storage): PanelVisibility {
-  const store = createStore<PanelView>({ docked: readDocked(storage), overlay: null, fits: false })
+  const store = createStore<PanelView>({ docked: readDocked(storage), overlay: null, fits: false, content: false })
   return Object.assign(store, {
     toggle: (sessionId: string) => {
       const view = store.get()
-      if (view.fits) {
-        writeDocked(storage, !view.docked)
-        store.set({ docked: !view.docked, overlay: null })
+      // A panel with nothing to show, or a body with no room, is answered
+      // with the overlay; only a panel that has something to dock touches
+      // the saved preference (Ruling R17).
+      if (!view.fits || (view.docked && !view.content)) {
+        store.set({ overlay: view.overlay === sessionId ? null : sessionId })
         return
       }
-      store.set({ overlay: view.overlay === sessionId ? null : sessionId })
+      writeDocked(storage, !view.docked)
+      store.set({ docked: !view.docked, overlay: null })
     },
     closeOverlay: (sessionId: string) => {
       if (store.get().overlay === sessionId) {
         store.set({ overlay: null })
       }
     },
-    // A body that gains room closes the overlay: the docked preference
-    // decides from there, as in DSH.
-    reportFit: (fits: boolean) => store.set(fits ? { fits, overlay: null } : { fits }),
+    // A body that gains room closes an overlay opened for want of it: the
+    // docked preference decides from there, as in DSH. An overlay opened
+    // over an empty panel keeps its place through a report of room the body
+    // already had (Ruling R17).
+    reportFit: (fits: boolean) =>
+      store.set(fits && !store.get().fits ? { fits, overlay: null } : { fits }),
+    reportContent: (has: boolean) => store.set({ content: has }),
   })
 }

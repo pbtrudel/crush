@@ -1,4 +1,14 @@
-import { Component, Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  Component,
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 
 import { isComposingKey } from '../composer/editor/keymap'
 import { land, useFocusLeave } from '../interactions/focus'
@@ -78,6 +88,10 @@ function Host({ panel, sections }: { panel: SessionPanelServices; sections?: rea
 
   const dismiss = useCallback(() => visibility.closeOverlay(sessionId), [sessionId, visibility])
 
+  // The overlay belongs to the session it was opened for: the one the tab
+  // leaves does not keep it, so coming back does not find it standing.
+  useEffect(() => () => visibility.closeOverlay(sessionId), [sessionId, visibility])
+
   // The overlay closes on Escape and on a press outside it; the toggle and
   // an open menu count as inside. An Escape that is held, composing or
   // already taken (the composer takes one it acted on), or one under a
@@ -138,13 +152,64 @@ interface PanelAsideProps {
 function PanelAside({ panel, presentation, dismiss, sections }: PanelAsideProps) {
   const aside = useRef<HTMLElement>(null)
   const [content, setContent] = useState(false)
-  const failed = useCallback(() => setContent(true), [])
+  const { visibility } = panel
+  // What the chunk reported is also the toggle's business: a panel with
+  // nothing to show is answered with the overlay instead of the docked
+  // preference (Ruling R17).
+  const report = useCallback(
+    (has: boolean) => {
+      setContent(has)
+      visibility.reportContent(has)
+    },
+    [visibility],
+  )
+  const failed = useCallback(() => report(true), [report])
+  // An aside that goes leaves nothing behind for the next session to read.
+  useEffect(() => () => visibility.reportContent(false), [visibility])
   useFocusLeave(aside, (held) => {
     if (held) {
       queueMicrotask(() => land(panelToggle()))
     }
   })
   const shows = presentation === 'overlay' || content
+  // A docked aside that goes hidden takes the focus with it, and no unmount
+  // reports that: the toggle takes it, as it does for a panel that goes
+  // (Rulings M6, M27). A hidden node cannot be asked whether it held the
+  // focus, and a browser drops the focus as it hides, so the aside records
+  // the focus while it has it. A focus that moves elsewhere clears the
+  // record; one that goes nowhere is the hide itself, and keeps it.
+  const heldFocus = useRef(false)
+  useEffect(() => {
+    const node = aside.current
+    if (node === null) {
+      return
+    }
+    const take = () => {
+      heldFocus.current = true
+    }
+    const drop = (event: FocusEvent) => {
+      if (event.relatedTarget !== null && !node.contains(event.relatedTarget as Node)) {
+        heldFocus.current = false
+      }
+    }
+    node.addEventListener('focusin', take)
+    node.addEventListener('focusout', drop)
+    return () => {
+      node.removeEventListener('focusin', take)
+      node.removeEventListener('focusout', drop)
+    }
+  }, [])
+  useLayoutEffect(() => {
+    if (shows) {
+      return
+    }
+    const stillHeld = aside.current?.contains(document.activeElement) ?? false
+    if (!heldFocus.current && !stillHeld) {
+      return
+    }
+    heldFocus.current = false
+    land(panelToggle())
+  }, [shows])
   return (
     <aside
       ref={aside}
@@ -163,7 +228,7 @@ function PanelAside({ panel, presentation, dismiss, sections }: PanelAsideProps)
             panel={panel}
             dismiss={dismiss}
             presentation={presentation}
-            onContent={setContent}
+            onContent={report}
             sections={sections}
           />
         </Suspense>

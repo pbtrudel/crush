@@ -41,3 +41,21 @@ pinned('the session panel toggle', toggleCss, [
   ['toggle-fg', 'toggle-active-bg'],
   ['toggle-active-fg', 'toggle-active-bg'],
 ])
+
+// The box's edge is its elevation, as in DSH: no border, and the shadow's
+// hairline is border-l4, so the panel never draws two hairlines.
+describe("the session panel's edge", () => {
+  const source = panelCss.replace(/\/\*[\s\S]*?\*\//g, '')
+  const block = /\.panel \{([^}]*)\}/.exec(source)?.[1] ?? ''
+
+  it('draws its edge as the shadow, never as a border', () => {
+    expect(block, 'the panel block is read').not.toBe('')
+    expect(block, 'no border').toMatch(/border: 0;/)
+    expect(block, 'the panel elevation is stroked with border-l4').toMatch(
+      /--panel-shadow:\s*0 0 0 0\.5px var\(--dsw-alias-border-l4\)/,
+    )
+    expect(block, 'and so is the prominent one').toMatch(
+      /--panel-shadow-prominent:\s*0 0 0 0\.5px var\(--dsw-alias-border-l4\)/,
+    )
+  })
+})

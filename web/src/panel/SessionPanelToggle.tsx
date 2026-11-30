@@ -12,7 +12,12 @@ export default function SessionPanelToggle() {
 }
 
 function Toggle({ panel }: { panel: SessionPanelServices }) {
-  const shown = useStore(panel.visibility, (view) => presentationOf(view, panel.sessionId) !== 'hidden')
+  // What is on screen, not what the preference says: a docked panel with
+  // nothing to show is drawn hidden, so it is not expanded (Ruling R17).
+  const shown = useStore(panel.visibility, (view) => {
+    const presentation = presentationOf(view, panel.sessionId)
+    return presentation === 'overlay' || (presentation === 'docked' && view.content)
+  })
   const running = useStore(
     panel.store,
     (state) =>

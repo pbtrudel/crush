@@ -53,4 +53,22 @@ describe('SessionPanelToggle', () => {
     act(() => panel.visibility.toggle('s1'))
     expect(screen.getByRole('button', { name: 'Session panel' })).toBeInTheDocument()
   })
+
+  // Ruling R17: aria-expanded answers what is on screen, and an empty docked
+  // panel is not on screen even though the docked preference stands.
+  it('counts a docked panel with nothing to show as not shown', () => {
+    const panel = panelServices()
+    panel.visibility.reportFit(true)
+    panel.visibility.reportContent(true)
+    render(
+      <SessionPanelContext.Provider value={panel}>
+        <SessionPanelToggle />
+      </SessionPanelContext.Provider>,
+    )
+    const button = screen.getByRole('button', { name: 'Session panel' })
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+    act(() => panel.visibility.reportContent(false))
+    expect(button, 'nothing is drawn, so nothing is expanded').toHaveAttribute('aria-expanded', 'false')
+    expect(button.hasAttribute('aria-controls')).toBe(false)
+  })
 })
