@@ -31,6 +31,8 @@ import { SettingsContext, createSettingsLauncher } from './settings/launcher'
 import SettingsHost from './settings/SettingsHost'
 import type { SettingsServices } from './settings/services'
 import SettingsTrigger from './settings/SettingsTrigger'
+import { createShortcutsLauncher } from './shortcuts/launcher'
+import ShortcutsHost, { useShortcutKeys } from './shortcuts/ShortcutsHost'
 import SidebarContainer from './sidebar/SidebarContainer'
 import { createFontStore, useApplyFonts } from './theme/fonts'
 import { createThemeStore } from './theme/preference'
@@ -176,19 +178,39 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
   useApplyFonts(fonts)
   const [settingsLauncher] = useState(createSettingsLauncher)
   const settingsRequest = useSyncExternalStore(settingsLauncher.subscribe, settingsLauncher.get)
+  // The shortcuts reference: Mod+/ opens it from anywhere, and the Settings
+  // section reaches the same launcher.
+  const [shortcuts] = useState(createShortcutsLauncher)
+  const shortcutsOpen = useSyncExternalStore(shortcuts.subscribe, shortcuts.get)
+  useShortcutKeys(shortcuts)
   const settingsApi = useMemo(() => createSettingsApi(client), [client])
   const settings = useMemo<SettingsServices>(
-    () => ({ api: settingsApi, store, launcher: settingsLauncher, signIn: launcher, storage, toasts, theme, fonts }),
-    [fonts, launcher, settingsApi, settingsLauncher, storage, store, theme, toasts],
+    () => ({
+      api: settingsApi,
+      store,
+      launcher: settingsLauncher,
+      signIn: launcher,
+      storage,
+      toasts,
+      theme,
+      fonts,
+      shortcuts,
+    }),
+    [fonts, launcher, settingsApi, settingsLauncher, shortcuts, storage, store, theme, toasts],
   )
   const securePrompt = useStore(store, secureDialogPrompt)
-  const modal = securePrompt !== null || signInRequest !== null || settingsRequest !== null
+  const modal =
+    securePrompt !== null || signInRequest !== null || settingsRequest !== null || shortcutsOpen !== null
   // React 18 does not know the inert attribute, so it goes through as an
   // unknown string attribute: any value other than undefined means inert.
   const inert = modal ? { inert: '' } : {}
   const signInInert = securePrompt !== null ? { inert: '' } : {}
-  // Settings sits under a sign-in it opened and under a secure prompt.
-  const settingsInert = securePrompt !== null || signInRequest !== null ? { inert: '' } : {}
+  // Settings sits under a sign-in it opened, under a secure prompt, and
+  // under the shortcuts reference.
+  const settingsInert =
+    securePrompt !== null || signInRequest !== null || shortcutsOpen !== null ? { inert: '' } : {}
+  // The reference sits over Settings, under a sign-in and a secure prompt.
+  const shortcutsInert = securePrompt !== null || signInRequest !== null ? { inert: '' } : {}
   return (
     <SignInContext.Provider value={launcher}>
       <SettingsContext.Provider value={settingsLauncher}>
@@ -229,6 +251,11 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
       {settingsRequest !== null ? (
         <div {...settingsInert}>
           <SettingsHost key={settingsRequest.id} services={settings} request={settingsRequest} />
+        </div>
+      ) : null}
+      {shortcutsOpen !== null ? (
+        <div {...shortcutsInert}>
+          <ShortcutsHost key={shortcutsOpen} launcher={shortcuts} />
         </div>
       ) : null}
       {signInRequest !== null ? (

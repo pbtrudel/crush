@@ -64,6 +64,8 @@ its header comment and lists what changed:
   (`packages/client/ui-settings-general/src/client/SettingsRoot.module.css`
   and the setting rows of
   `packages/client/ui-shortcuts/src/client/Reference.module.css`).
+- `web/src/shortcuts/Reference.module.css`
+  (`packages/client/ui-shortcuts/src/client/Reference.module.css`).
 
 MIT License
 

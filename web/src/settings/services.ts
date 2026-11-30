@@ -4,6 +4,7 @@ import type { AppState, AppStore } from '../store/app'
 import type { Store } from '../store/store'
 import type { FontStore } from '../theme/fonts'
 import type { ThemeStore } from '../theme/preference'
+import type { ShortcutsLauncher } from '../shortcuts/launcher'
 import type { SettingsApi } from './api'
 import type { SettingsLauncher } from './launcher'
 
@@ -19,4 +20,6 @@ export interface SettingsServices {
   // The theme and the font sizes are the browser's own (Task 12).
   theme: ThemeStore
   fonts: FontStore
+  // shortcuts opens the reference the section's search row reaches.
+  shortcuts: ShortcutsLauncher
 }

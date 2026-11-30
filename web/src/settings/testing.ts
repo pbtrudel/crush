@@ -4,6 +4,7 @@ import { memoryStorage } from '../app/storage'
 import { createToasts } from '../app/toasts'
 import { createSignInLauncher } from '../interactions/signin/launcher'
 import { createAppStore } from '../store/app'
+import { createShortcutsLauncher } from '../shortcuts/launcher'
 import { createFontStore } from '../theme/fonts'
 import { createThemeStore } from '../theme/preference'
 import type { SettingsApi } from './api'
@@ -55,5 +56,6 @@ export function settingsServices(options: { api?: SettingsApi; storage?: Storage
     toasts: createToasts(),
     theme: createThemeStore(storage),
     fonts: createFontStore(storage),
+    shortcuts: createShortcutsLauncher(),
   }
 }

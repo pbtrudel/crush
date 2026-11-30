@@ -28,6 +28,9 @@ export function useRowDescription(): string | undefined {
 export function SettingRow({ title, description, error = null, children }: SettingRowProps) {
   const titleId = useId()
   const descriptionId = useId()
+  // A row without a description hands its controls nothing to point at, so
+  // no aria-describedby can name an id that is not on the page.
+  const described = description === undefined ? null : descriptionId
   return (
     <div className={styles.setting} role="group" aria-labelledby={titleId}>
       <div className={styles.settingText}>
@@ -42,7 +45,7 @@ export function SettingRow({ title, description, error = null, children }: Setti
         {error === null ? null : <p className={styles.settingError}>{error}</p>}
       </div>
       {children === undefined ? null : (
-        <RowDescription.Provider value={descriptionId}>
+        <RowDescription.Provider value={described}>
           <div className={styles.controls}>{children}</div>
         </RowDescription.Provider>
       )}

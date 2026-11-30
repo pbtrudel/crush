@@ -47,6 +47,34 @@ test('the settings dialog has no serious accessibility violations in the dark th
   expect(await seriousViolations(page)).toEqual([])
 })
 
+// The reference is the tab's own dialog: Mod+/ opens it from anywhere, and
+// the scan runs in both themes (Task 16).
+test('the shortcuts reference has no serious accessibility violations', async ({ page, app }) => {
+  await page.goto(app.launchUrl)
+  // The key belongs to the shell: wait until it has mounted.
+  await expect(page.getByText('Preview: the new web UI is incomplete')).toBeVisible()
+  await page.keyboard.press('Control+/')
+  const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
+  await expect(dialog.getByRole('searchbox', { name: 'Search shortcuts' })).toBeVisible()
+  await expect(dialog.getByRole('region', { name: 'Anywhere' })).toContainText(
+    'Show the keyboard shortcuts',
+  )
+  expect(await seriousViolations(page)).toEqual([])
+})
+
+test('the shortcuts reference has no serious accessibility violations in the dark theme', async ({
+  page,
+  app,
+}) => {
+  await page.goto(app.launchUrl)
+  await expect(page.getByText('Preview: the new web UI is incomplete')).toBeVisible()
+  await darkTheme(page)
+  await page.keyboard.press('Control+/')
+  const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
+  await expect(dialog.getByRole('searchbox', { name: 'Search shortcuts' })).toBeVisible()
+  expect(await seriousViolations(page)).toEqual([])
+})
+
 // seriousViolations names the rules and their targets: an empty array says
 // nothing about what to fix.
 async function seriousViolations(page: Page) {

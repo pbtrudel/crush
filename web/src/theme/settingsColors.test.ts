@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
 import settingsCss from '../settings/Settings.module.css?raw'
+import referenceCss from '../shortcuts/Reference.module.css?raw'
 import { rgbOf } from './contrast'
 import { below, darkSheet, lightSheet, themes } from './sheetContrast'
 
 // pinned measures one sheet's ink and surface pairs in both themes, and
-// checks every surface it names is opaque. Task 16 adds the reference.
+// checks every surface it names is opaque.
 function pinned(name: string, css: string, pairs: [string, string][]) {
   describe(name, () => {
     const { lightLocal, darkLocal } = themes(css)
@@ -33,4 +34,13 @@ pinned('the settings dialog', settingsCss, [
   ['settings-fg', 'settings-button-bg'],
   ['settings-error-fg', 'settings-surface'],
   ['settings-fg', 'settings-trigger-surface'],
+])
+
+pinned('the shortcuts reference', referenceCss, [
+  ['ref-fg', 'ref-surface'],
+  ['ref-secondary-fg', 'ref-surface'],
+  ['ref-muted-fg', 'ref-surface'],
+  ['ref-fg', 'ref-field-bg'],
+  ['ref-muted-fg', 'ref-field-bg'],
+  ['ref-fg', 'ref-badge-bg'],
 ])
