@@ -11,10 +11,9 @@ import { turnFooters } from '../chat/turns'
 import { useResults } from '../chat/useResults'
 import UsageSummary, { type Usage } from '../chat/UsageSummary'
 import { land } from '../interactions/focus'
-import { panelToggle, useSessionPanel } from '../panel/control'
+import { useSessionPanel } from '../panel/control'
 import SessionPanelHost from '../panel/SessionPanelHost'
 import SessionPanelToggle from '../panel/SessionPanelToggle'
-import { presentationOf } from '../panel/visibility'
 import RightToggle from '../right/RightToggle'
 import type { WireMessage } from '../store/app'
 import { ToolEnvironmentContext } from '../tools/environment'
@@ -339,10 +338,9 @@ function Log({
   // reveal brings a call into view for the session panel. The row is
   // virtualized, so the focus waits for the frame that mounts its header.
   const environment = useContext(ToolEnvironmentContext)
-  // Where the keyboard goes when a reveal gives up: the log, or the panel's
-  // toggle while the panel lays over the transcript. The panel's own toasts
-  // are the app's, and a conversation rendered without one still has the
-  // context's.
+  // What a reveal that gives up says, and where the keyboard goes. The
+  // panel's own toasts are the app's, and a conversation rendered without
+  // one still has the context's.
   const panel = useSessionPanel()
   const contextToasts = useToasts()
   const drawnRef = useRef(drawn)
@@ -388,11 +386,8 @@ function Log({
         return
       }
       // The row never mounted, so the keys would fall to the body: the
-      // keyboard goes back to the log (or to the toggle the overlay would
-      // cover), and the person is told why.
-      const overlay =
-        panel !== null && presentationOf(panel.visibility.get(), panel.sessionId) === 'overlay'
-      land(overlay ? panelToggle() : log.current)
+      // keyboard goes back to the log, and the person is told why.
+      land(log.current)
       const toasts = panel?.toasts ?? contextToasts
       toasts.push('info', callNotOnScreen)
     }

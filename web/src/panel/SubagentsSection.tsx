@@ -5,7 +5,7 @@ import { callNotOnScreen, useConversationReveal } from '../conversation/reveal'
 import { useFocusLeave } from '../interactions/focus'
 import { useStore } from '../store/store'
 import { landInPanel } from './control'
-import Fold, { foldLimit, foldable, type FoldProps } from './Fold'
+import Fold, { foldLimit, foldable } from './Fold'
 import {
   callOf,
   runElapsed,
@@ -66,7 +66,7 @@ function SubagentsBody(props: PanelSectionProps) {
         ))}
       </ul>
       {folds ? (
-        <FoldRow
+        <Fold
           headingId={headingId}
           expanded={unfolded}
           hidden={rows.length - foldLimit}
@@ -74,24 +74,6 @@ function SubagentsBody(props: PanelSectionProps) {
         />
       ) : null}
     </>
-  )
-}
-
-// FoldRow wraps the shared Fold so the fold row's own hand-back can name
-// the section's heading: Fold stays generic for the sections Tasks 8 and 9
-// add. A fold row that goes with the focus inside it hands the keyboard to
-// that heading (Rulings R6b, M27).
-function FoldRow({ headingId, ...fold }: { headingId: string } & FoldProps) {
-  const node = useRef<HTMLDivElement>(null)
-  useFocusLeave(node, (held) => {
-    if (held) {
-      queueMicrotask(() => landInPanel(headingId))
-    }
-  })
-  return (
-    <div ref={node}>
-      <Fold {...fold} />
-    </div>
   )
 }
 

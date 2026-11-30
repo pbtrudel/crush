@@ -9,9 +9,9 @@ export interface ConversationReveal {
 }
 
 // callNotOnScreen is what a person is told when a panel row names a call
-// the conversation cannot show: the message is on an older page, or the call
-// is gone from it.
-export const callNotOnScreen = 'That call is not on screen. Load the earlier messages first.'
+// the conversation cannot show, whether it sits on a page not loaded yet or
+// has gone from the conversation altogether.
+export const callNotOnScreen = 'That call is not on screen. It may be on an earlier page, or gone.'
 
 export const ConversationRevealContext = createContext<ConversationReveal | null>(null)
 

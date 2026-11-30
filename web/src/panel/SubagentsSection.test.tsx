@@ -171,7 +171,7 @@ describe('the Subagents section', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Show Map the parser in the conversation' }))
     await vi.waitFor(() => expect(screen.getByTestId('conversation-log')).toHaveFocus())
     expect(panel.toasts.get().map((toast) => toast.text)).toContain(
-      'That call is not on screen. Load the earlier messages first.',
+      'That call is not on screen. It may be on an earlier page, or gone.',
     )
   })
 })
