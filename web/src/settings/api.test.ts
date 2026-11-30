@@ -93,6 +93,10 @@ describe('createSettingsApi', () => {
       const { api } = client(() => json({ url }))
       await expect(api.mcpAction('fs', 'auth')).rejects.toMatchObject({
         name: 'HttpError',
+        // Status 0 is the client's own errors, the same as the deadline's
+        // (api/http.ts): no answer arrived that the tab could read
+        // (Task 11 carry).
+        status: 0,
         code: 'bad_mcp_answer',
         message: badMcpAnswer,
       })

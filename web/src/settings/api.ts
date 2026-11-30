@@ -130,7 +130,7 @@ export function createSettingsApi(client: ApiClient): SettingsApi {
       )
       const parsed = mcpAnswerSchema.safeParse(answer ?? {})
       if (!parsed.success) {
-        throw new HttpError(502, 'bad_mcp_answer', badMcpAnswer)
+        throw new HttpError(0, 'bad_mcp_answer', badMcpAnswer)
       }
       const url = parsed.data.url
       return url === undefined || url === '' ? {} : { url }
