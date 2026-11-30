@@ -14,8 +14,9 @@ test.beforeEach(({ page }) => hideSessionPanel(page))
 
 test('boots from the launch link and drops the token from the URL', async ({ page, app }) => {
   await page.goto(app.launchUrl)
-  await expect(page.getByText('Preview: the new web UI is incomplete')).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Sessions' })).toBeVisible()
   await expect(page.getByTestId('app-frame')).toBeVisible()
+  await expect(page.getByText('Preview: the new web UI is incomplete')).toHaveCount(0)
   // A plain boolean keeps a failure from printing the token with the URL.
   expect(page.url().includes('#t='), 'the token stayed in the URL').toBe(false)
 })

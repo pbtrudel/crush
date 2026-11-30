@@ -8,7 +8,7 @@ test.beforeEach(({ page }) => hideSessionPanel(page))
 
 test('the shell has no serious accessibility violations', async ({ page, app }) => {
   await page.goto(app.launchUrl)
-  await expect(page.getByText('Preview: the new web UI is incomplete')).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Sessions' })).toBeVisible()
   await page.getByText('Port the parser').click()
   await expect(page.getByText('Port the tokenizer')).toBeVisible()
 
@@ -47,12 +47,45 @@ test('the settings dialog has no serious accessibility violations in the dark th
   expect(await seriousViolations(page)).toEqual([])
 })
 
+// The narrow shell has no banner either (Task 17): a bare top bar carries
+// the sidebar opener, and the drawer it opens scans clean. The dark pass
+// writes the preference before the load, because Settings sits behind the
+// drawer below the breakpoint.
+test('the narrow shell has no serious accessibility violations', async ({ page, app }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(app.launchUrl)
+  // Below the breakpoint the session list waits behind the drawer, so the
+  // bar itself is the shell's ready signal.
+  const bar = page.locator('[data-topbar]')
+  await expect(bar).toBeVisible()
+  const opener = bar.getByRole('button', { name: 'Open sidebar' })
+  await expect(opener).toBeVisible()
+  expect(await seriousViolations(page)).toEqual([])
+  await opener.click()
+  await expect(page.getByRole('dialog', { name: 'Sessions' })).toBeVisible()
+  expect(await seriousViolations(page)).toEqual([])
+})
+
+test('the narrow shell has no serious accessibility violations in the dark theme', async ({
+  page,
+  app,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript(() => {
+    window.localStorage.setItem('crush.theme', 'dark')
+  })
+  await page.goto(app.launchUrl)
+  await expect(page.locator('html')).toHaveAttribute('data-ds-theme', 'dark')
+  await expect(page.locator('[data-topbar]')).toBeVisible()
+  expect(await seriousViolations(page)).toEqual([])
+})
+
 // The reference is the tab's own dialog: Mod+/ opens it from anywhere, and
 // the scan runs in both themes (Task 16).
 test('the shortcuts reference has no serious accessibility violations', async ({ page, app }) => {
   await page.goto(app.launchUrl)
   // The key belongs to the shell: wait until it has mounted.
-  await expect(page.getByText('Preview: the new web UI is incomplete')).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Sessions' })).toBeVisible()
   await page.keyboard.press('Control+/')
   const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
   await expect(dialog.getByRole('searchbox', { name: 'Search shortcuts' })).toBeVisible()
@@ -67,7 +100,7 @@ test('the shortcuts reference has no serious accessibility violations in the dar
   app,
 }) => {
   await page.goto(app.launchUrl)
-  await expect(page.getByText('Preview: the new web UI is incomplete')).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Sessions' })).toBeVisible()
   await darkTheme(page)
   await page.keyboard.press('Control+/')
   const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
@@ -162,15 +195,15 @@ test('the composer has no serious accessibility violations, model picker open', 
   expect(violations, 'the model picker broke the content security policy').toEqual([])
 })
 
-// darkTheme switches through Settings > General, where the theme lives
-// (Ruling R7), so the scan runs on the tokens the app paints, with no rule
-// exclusions.
+// darkTheme switches through Settings > General, the app's own control, so
+// the scan runs on the tokens the app paints, with no rule exclusions. It
+// closes Settings again, so it runs before any other dialog is opened.
 async function darkTheme(page: Page) {
   await page.getByRole('button', { name: 'Settings' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Settings' })
-  await dialog.getByRole('radio', { name: 'Dark' }).click()
-  await page.getByRole('button', { name: 'Close settings' }).click()
-  await expect(dialog).toBeHidden()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await settings.getByRole('radio', { name: 'Dark' }).check()
+  await page.keyboard.press('Escape')
+  await expect(settings).toHaveCount(0)
   await expect(page.locator('html')).toHaveAttribute('data-ds-theme', 'dark')
 }
 
@@ -202,8 +235,8 @@ test('the model picker has no serious violations in the dark theme', async ({ pa
 })
 
 // The M4 surfaces are scanned in both themes with no rule exclusions. The
-// theme switches first wherever a modal stands: a modal makes the banner's
-// select inert, so it could not be reached afterwards.
+// theme switches first wherever a modal stands: a modal makes the Settings
+// trigger inert, so it could not be reached afterwards.
 async function openM4Session(page: Page, title: string) {
   await page.getByRole('navigation', { name: 'Sessions' }).getByText(title, { exact: true }).click()
   await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
@@ -273,7 +306,8 @@ for (const theme of ['light', 'dark'] as const) {
       await darkTheme(page)
     }
     // The session proves the tab's stream is live before the file releases
-    // the prompt: the theme switches before a modal makes the banner inert.
+    // the prompt: the theme switches before a modal makes the Settings
+    // trigger inert.
     await openM4Session(page, 'Compose a prompt')
     writeFileSync(promptFile, 'open')
     const dialog = page.getByRole('dialog', { name: 'Security key PIN' })

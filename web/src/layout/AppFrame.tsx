@@ -6,7 +6,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type ChangeEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -16,7 +15,6 @@ import { isComposingKey } from '../composer/editor/keymap'
 import { dockCard, land } from '../interactions/focus'
 import { rightToggle, type RightDismissReason } from '../right/control'
 import { createThemeStore, usePaintTheme, type ThemeStore } from '../theme/preference'
-import type { ThemePreference } from '../theme/theme'
 import styles from './AppFrame.module.css'
 import {
   clampRightWidth,
@@ -38,7 +36,7 @@ export interface AppFrameProps {
   // the drawer. The reason travels with the ask: a card arrival is the only
   // one that hands the focus to the card (Ruling R17).
   onRightDismiss?: (reason?: RightDismissReason) => void
-  // status is the connection row, rendered under the banner and above the
+  // status is the connection row, rendered above the
   // columns: the shell owns what it says, the frame owns where it goes.
   status?: ReactNode
   children: ReactNode
@@ -125,7 +123,7 @@ export default function AppFrame({
   const [viewport, setViewport] = useState(() => window.innerWidth)
   const [ownTheme] = useState(() => createThemeStore(resolveStorage(storage)))
   const themeStore = theme ?? ownTheme
-  const preference = usePaintTheme(themeStore)
+  usePaintTheme(themeStore)
   const frame = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
@@ -291,10 +289,6 @@ export default function AppFrame({
     }
     setRightWidth(clampRightWidth(next, live, leftWidth))
     setViewport(live)
-  }
-
-  const choosePreference = (event: ChangeEvent<HTMLSelectElement>) => {
-    themeStore.set(event.target.value as ThemePreference)
   }
 
   // Closing the drawer returns focus to the opener outside it, so the next
@@ -495,8 +489,11 @@ export default function AppFrame({
   return (
     <SessionChoiceContext.Provider value={chooseSession}>
       <div className={styles.app}>
-        <div className={styles.banner}>
-          {narrow ? (
+        {/* Below the breakpoint the drawer's own toggle is hidden with the
+            panel, so a bare top bar carries the opener. Above it nothing
+            sits over the columns: the banner row is gone (M6). */}
+        {narrow ? (
+          <div className={styles.topbar} data-topbar="">
             <button
               ref={opener}
               type="button"
@@ -508,17 +505,8 @@ export default function AppFrame({
             >
               »
             </button>
-          ) : null}
-          <p className={styles.bannerText}>Preview: the new web UI is incomplete</p>
-          <label className={styles.theme}>
-            <span>Theme</span>
-            <select className={styles.themeSelect} value={preference} onChange={choosePreference}>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-              <option value="system">System</option>
-            </select>
-          </label>
-        </div>
+          </div>
+        ) : null}
         {status}
         <div
           ref={frame}

@@ -64,7 +64,10 @@ describe('the Mod+/ key', () => {
     before.focus()
     press()
     expect(screen.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeInTheDocument()
-    expect(await screen.findByRole('searchbox', { name: 'Search shortcuts' })).toHaveFocus()
+    // The chunk loads on the first open: give it more than the default wait.
+    expect(
+      await screen.findByRole('searchbox', { name: 'Search shortcuts' }, { timeout: 3000 }),
+    ).toHaveFocus()
     press()
     expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).toBeNull()
     await act(async () => undefined)

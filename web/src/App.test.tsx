@@ -64,9 +64,13 @@ describe('App', () => {
     vi.mocked(useGateway).mockReturnValue(gateway())
   })
 
-  it('shows the preview banner once the tab is ready', () => {
+  // The banner row is gone (M6): the ready tab is the frame at once, and the
+  // theme lives in Settings > General (Ruling R7).
+  it('draws no banner once the tab is ready', () => {
     render(<App />)
-    expect(screen.getByText('Preview: the new web UI is incomplete')).toBeInTheDocument()
+    expect(screen.queryByText('Preview: the new web UI is incomplete')).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Theme' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument()
   })
 
   it('offers the session sidebar once the tab is ready', () => {

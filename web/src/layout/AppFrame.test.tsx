@@ -11,6 +11,7 @@ import RightColumn from '../right/RightColumn'
 import { rightServices } from '../right/testing'
 import SessionRow from '../sidebar/SessionRow'
 import { setMediaQueryMatches } from '../test/mediaQueries'
+import { createThemeStore } from '../theme/preference'
 import app from '../theme/app.css?raw'
 import { contrast, rgbOf, vars } from '../theme/contrast'
 import design from '../theme/design-platform.css?raw'
@@ -40,15 +41,34 @@ function rule(sheet: string, selector: string, property: string): string | null 
 }
 
 describe('AppFrame', () => {
-  it('shows the preview banner above everything', () => {
+  it('draws no preview banner and no theme select', () => {
     render(
       <AppFrame sidebar={<p>sidebar</p>}>
         <p>conversation</p>
       </AppFrame>,
     )
-    expect(screen.getByText('Preview: the new web UI is incomplete')).toBeInTheDocument()
+    expect(screen.queryByText('Preview: the new web UI is incomplete')).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Theme' })).toBeNull()
+    expect(document.querySelector('[data-topbar]'), 'a wide window has no top bar').toBeNull()
     expect(screen.getByText('sidebar')).toBeInTheDocument()
     expect(screen.getByText('conversation')).toBeInTheDocument()
+  })
+
+  // The narrow top bar is the only thing over the columns, and it is 0px
+  // tall above the breakpoint: no banner row is left behind to move the
+  // shell when it goes (M6).
+  it('starts the drawer and the overlay at the top bar height', () => {
+    expect(rule(frameCss, '.topbar', 'height')).toBe('var(--crush-layout-topbar-height)')
+    expect(rule(frameCss, ".frame[data-drawer='true'] .sidebar", 'inset')).toBe(
+      'var(--crush-layout-topbar-height) auto 0 0',
+    )
+    expect(
+      rule(frameCss, ".frame[data-right-overlay='true'] .right", 'inset'),
+    ).toBe('var(--crush-layout-topbar-height) 0 0 0')
+    expect(rule(app, ':root', '--crush-layout-topbar-height'), 'the narrow top bar').toBe('30px')
+    expect(app).toMatch(/--crush-layout-topbar-height:\s*0px/)
+    expect(frameCss).not.toMatch(/crush-layout-banner-height/)
+    expect(app).not.toMatch(/crush-layout-banner-height/)
   })
 
   it('renders the connection status row above the columns', () => {
@@ -58,9 +78,23 @@ describe('AppFrame', () => {
       </AppFrame>,
     )
     const status = screen.getByText('Reconnecting…')
-    const banner = screen.getByText('Preview: the new web UI is incomplete')
-    // The row sits under the preview banner, above the sidebar and content.
-    expect(banner.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const frame = screen.getByTestId('app-frame')
+    expect(status.compareDocumentPosition(frame) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  // Below the breakpoint the drawer's own toggle is hidden with the panel,
+  // so a bare top bar carries the opener.
+  it('keeps the sidebar opener in a narrow top bar', () => {
+    setMediaQueryMatches(narrowQuery, true)
+    render(
+      <AppFrame sidebar={<p>sidebar</p>}>
+        <p>conversation</p>
+      </AppFrame>,
+    )
+    const bar = document.querySelector('[data-topbar]')
+    expect(bar).not.toBeNull()
+    expect(bar).toContainElement(screen.getByRole('button', { name: 'Open sidebar' }))
+    expect(bar).toHaveTextContent('»')
   })
 
   it('lets the content region take focus for a dismissed alert', () => {
@@ -529,22 +563,21 @@ describe('AppFrame', () => {
     expect(frame?.style.width).toBe('')
   })
 
-  it('applies the chosen theme and stores the preference', async () => {
-    const user = userEvent.setup()
+  // The theme lives in Settings > General now (Ruling R7): the frame paints
+  // the preference and keeps the store's copy, with no select of its own.
+  it('paints the preference Settings writes and stores it', () => {
     const storage = memoryStorage()
+    const theme = createThemeStore(storage)
     render(
-      <AppFrame storage={storage} sidebar={<p>sidebar</p>}>
+      <AppFrame storage={storage} theme={theme} sidebar={<p>sidebar</p>}>
         <p>conversation</p>
       </AppFrame>,
     )
     expect(document.documentElement.dataset.dsTheme).toBe('light')
-
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Theme' }), 'dark')
+    act(() => theme.set('dark'))
     expect(storage.getItem('crush.theme')).toBe('dark')
     expect(document.documentElement.dataset.dsTheme).toBe('dark')
-
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Theme' }), 'light')
-    expect(storage.getItem('crush.theme')).toBe('light')
+    act(() => theme.set('light'))
     expect(document.documentElement.dataset.dsTheme).toBe('light')
   })
 
