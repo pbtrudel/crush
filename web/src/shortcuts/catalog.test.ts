@@ -82,6 +82,7 @@ describe('the shortcut catalog', () => {
       ['Enter'],
       ['Space'],
     ])
+    expect(shortcutCatalog.find((entry) => entry.id === 'picker.filter')?.keys).toEqual([['Enter']])
   })
 
   // macOS takes the option key for a word at a time: the row drops its Ctrl

@@ -112,7 +112,7 @@ export function createSettingsApi(client: ApiClient): SettingsApi {
     initProject: async () =>
       z.object({ session_id: z.string() }).parse(await client.send('POST', '/api/project/init', undefined, quick)).session_id,
     detach: () => post('/api/detach'),
-    modelChoices: (signal) => composer.providers(signal),
+    modelChoices: async (signal) => (await composer.providers(signal)).choices,
     selectModel: async (type, provider, model) =>
       modelInfoSchema.parse(await client.send('POST', '/api/models/select', { type, provider, model }, quick)),
     signInProviders: (signal) => interactions.signInProviders(signal),

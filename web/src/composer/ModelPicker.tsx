@@ -11,7 +11,7 @@ import {
 
 import type { ModelInfo } from '../api/wire'
 import { errorText, useToasts } from '../app/toasts'
-import type { ComposerApi, ModelChoice } from './api'
+import type { ComposerApi, ModelChoice, ProviderList } from './api'
 import { isComposingKey } from './editor/keymap'
 import styles from './Picker.module.css'
 import { usePending } from './usePending'
@@ -115,6 +115,48 @@ function isChosen(model: ModelInfo, optimistic: Optimistic | null, provider: str
     return optimistic === `${provider}/${id}`
   }
   return provider === model.provider && id === model.id
+}
+
+// maxRecent caps the Recent group, as the config caps its own list.
+const maxRecent = 5
+
+// matchesFilter reports whether a choice matches the search text by name,
+// id or provider name, case aside. An empty or blank search keeps every
+// choice.
+function matchesFilter(choice: ModelChoice, query: string): boolean {
+  const needle = query.trim().toLowerCase()
+  if (needle === '') {
+    return true
+  }
+  return [choice.name, choice.id, choice.provider_name].some((field) => field.toLowerCase().includes(needle))
+}
+
+// recentChoices builds the Recent group: the gateway's list, newest first,
+// without entries the choices no longer offer and without repeats. The
+// current model is always there: when the list lacks it, it goes first.
+// The group keeps at most five rows.
+function recentChoices(list: ProviderList, model: ModelInfo): ModelChoice[] {
+  const byKey = new Map<string, ModelChoice>()
+  for (const choice of list.choices) {
+    byKey.set(`${choice.provider}/${choice.id}`, choice)
+  }
+  const picked: ModelChoice[] = []
+  const seen = new Set<string>()
+  for (const entry of list.recent) {
+    const key = `${entry.provider}/${entry.id}`
+    const choice = byKey.get(key)
+    if (choice === undefined || seen.has(key)) {
+      continue
+    }
+    seen.add(key)
+    picked.push(choice)
+  }
+  const currentKey = `${model.provider}/${model.id}`
+  const current = byKey.get(currentKey)
+  if (current !== undefined && !seen.has(currentKey)) {
+    picked.unshift(current)
+  }
+  return picked.slice(0, maxRecent)
 }
 
 export interface ModelPickerProps {
@@ -240,26 +282,50 @@ export default function ModelPicker({ model, api, generation, onModel, onSignIn 
   const popover = usePopover()
   const toasts = useToasts()
   const panelId = useId()
-  const [choices, setChoices] = useState<ModelChoice[] | null>(null)
+  const [listing, setListing] = useState<ProviderList | null>(null)
   const [failed, setFailed] = useState(false)
+  // query is the search text. It empties when the menu closes, so every
+  // open starts with the whole list.
+  const [query, setQuery] = useState('')
   // One change at a time: the guard a second press reads before the render
   // that marks the controls aria-disabled has committed.
   const { pending, start, finish, mounted } = usePending()
   const [optimistic, setOptimistic] = useState<Optimistic | null>(null)
-  // The arrows move the list without choosing it.
+  // The Recent group and the provider groups are separate radio groups, so
+  // one model can be checked in both without two radios sharing a name.
+  // Each group keeps its own arrow preview.
+  const recentArrows = useRadioArrows(`${panelId}-recent`)
   const modelArrows = useRadioArrows(`${panelId}-model`)
   // openRef answers whether the panel is still open when a late answer
   // lands, without making the answer handler depend on a render.
   const openRef = useRef(popover.open)
   openRef.current = popover.open
 
+  const choices = listing?.choices ?? null
+  const visibleRecent =
+    listing === null ? [] : recentChoices(listing, model).filter((choice) => matchesFilter(choice, query))
+  const groups =
+    listing === null
+      ? []
+      : byProvider(listing.choices)
+          .map((group) => ({ ...group, choices: group.choices.filter((choice) => matchesFilter(choice, query)) }))
+          .filter((group) => group.choices.length > 0)
+  // firstMatch is the model Enter in the search box chooses: the first row
+  // the menu draws, Recent before the providers.
+  const firstMatch: ModelChoice | undefined = visibleRecent[0] ?? groups[0]?.choices[0]
+  const noMatch = listing !== null && query.trim() !== '' && visibleRecent.length === 0 && groups.length === 0
+
   // A model the gateway names (a frame or a route answer), or a fresh open,
   // retires an arrow preview and an optimistic choice: the checked radio
-  // follows the model again.
+  // follows the model again. A close empties the search.
   useEffect(() => {
+    recentArrows.reset()
     modelArrows.reset()
     setOptimistic(null)
-  }, [model.id, model.provider, modelArrows.reset, popover.open])
+    if (!popover.open) {
+      setQuery('')
+    }
+  }, [model.id, model.provider, modelArrows.reset, popover.open, recentArrows.reset])
 
   // The choices are read each time the panel opens, never cached: a sign-in
   // in the terminal can add a provider between two opens. Closing the panel
@@ -270,12 +336,12 @@ export default function ModelPicker({ model, api, generation, onModel, onSignIn 
       return
     }
     const controller = new AbortController()
-    setChoices(null)
+    setListing(null)
     setFailed(false)
     api.providers(controller.signal).then(
       (list) => {
         if (!controller.signal.aborted) {
-          setChoices(list)
+          setListing(list)
         }
       },
       (cause: unknown) => {
@@ -289,9 +355,8 @@ export default function ModelPicker({ model, api, generation, onModel, onSignIn 
     return () => controller.abort()
   }, [api, popover.open, toasts])
 
-  // Opening moves the focus into the panel. It lands on the checked model
-  // radio once the choices arrive, and stays where the person put it if
-  // they already tabbed to a control while the list loaded.
+  // Opening starts the menu at the top: the search box takes the focus and
+  // the list scrolls back to its first row.
   useEffect(() => {
     if (!popover.open) {
       return
@@ -300,19 +365,9 @@ export default function ModelPicker({ model, api, generation, onModel, onSignIn 
     if (panel === null) {
       return
     }
-    const active = document.activeElement
-    if (active !== null && active !== panel && panel.contains(active)) {
-      return
-    }
-    const checked = panel.querySelector<HTMLInputElement>('input[type="radio"][name$="-model"]:checked')
-    if (checked !== null) {
-      checked.focus()
-      return
-    }
-    if (choices === null) {
-      panel.focus()
-    }
-  }, [choices, popover.open, popover.panelRef])
+    panel.scrollTop = 0
+    panel.querySelector<HTMLInputElement>('input[type="search"]')?.focus()
+  }, [popover.open, popover.panelRef])
 
   // apply sends one change. The request is built only once the guard is
   // clear: a second press that slipped past the marked controls must not
@@ -352,30 +407,112 @@ export default function ModelPicker({ model, api, generation, onModel, onSignIn 
     [finish, generation, mounted, onModel, popover.close, start, toasts],
   )
 
+  // commit switches to one choice. Choosing what is already the model
+  // changes nothing.
+  const commit = (choice: ModelChoice, arrows: RadioArrows) => {
+    arrows.reset()
+    if (choice.provider === model.provider && choice.id === model.id) {
+      return
+    }
+    apply(() => api.selectModel(choice.provider, choice.id), true, `${choice.provider}/${choice.id}`)
+  }
+
+  // onSearchKeyDown walks from the filter into the list, and Enter chooses
+  // the first row the menu draws. Enter on the current model closes the
+  // menu without a request.
+  const onSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      const first = popover.panelRef.current?.querySelector<HTMLInputElement>('input[type="radio"]')
+      if (first !== null && first !== undefined) {
+        event.preventDefault()
+        first.focus()
+      }
+      return
+    }
+    if (event.key !== 'Enter') {
+      return
+    }
+    // An Enter in the composer's form would send the draft.
+    event.preventDefault()
+    if (firstMatch === undefined) {
+      return
+    }
+    recentArrows.reset()
+    modelArrows.reset()
+    if (firstMatch.provider === model.provider && firstMatch.id === model.id) {
+      popover.close()
+      return
+    }
+    apply(() => api.selectModel(firstMatch.provider, firstMatch.id), true, `${firstMatch.provider}/${firstMatch.id}`)
+  }
+
   const onPickerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     popover.onKeyDown(event)
-    // The group moves and checks natively; only a click, Enter or Space
+    // The groups move and check natively; only a click, Enter or Space
     // chooses.
+    recentArrows.onKeyDown(event)
     modelArrows.onKeyDown(event)
   }
 
   const onPickerKeyUp = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    recentArrows.onKeyUp(event)
     modelArrows.onKeyUp(event)
   }
 
   const onPickerBlur = (event: ReactFocusEvent<HTMLDivElement>) => {
     const next = event.relatedTarget
-    // An arrow moving inside the group blurs one radio for another before
-    // its change arrives; only a focus that leaves the picker retires the
-    // flag.
+    // An arrow moving inside a group blurs one radio for another before its
+    // change arrives; only a focus that leaves the picker retires the flag.
     if (!(next instanceof Node) || event.currentTarget.contains(next)) {
       return
     }
+    recentArrows.forget()
     modelArrows.forget()
     // A focus that leaves for a real target ends the popover without asking
     // for the focus back. A null target (the focused element went away) and
     // a press on the page are the pointer handler's to close.
     popover.dismiss()
+  }
+
+  // renderChoice draws one model row. A Recent row names its provider, so
+  // the two rows for one model read apart.
+  const renderChoice = (choice: ModelChoice, arrows: RadioArrows, name: string, withProvider: boolean) => {
+    const value = `${choice.provider}/${choice.id}`
+    return (
+      <label key={`${name}/${value}`} className={styles.option}>
+        <input
+          type="radio"
+          name={name}
+          checked={
+            arrows.preview !== null ? arrows.preview === value : isChosen(model, optimistic, choice.provider, choice.id)
+          }
+          aria-disabled={pending || undefined}
+          onChange={() => {
+            if (arrows.takes()) {
+              arrows.previewAt(value)
+              return
+            }
+            commit(choice, arrows)
+          }}
+          onClick={() => {
+            // A click chooses a radio the arrows already moved: the group is
+            // checked, so no change event follows.
+            if (arrows.preview === value) {
+              commit(choice, arrows)
+            }
+          }}
+          onKeyDown={(event) => {
+            if (keyCommit(event)) {
+              commit(choice, arrows)
+            }
+          }}
+        />
+        {choice.name !== '' ? choice.name : choice.id}
+        {withProvider ? (
+          <span className={styles.note}> ({choice.provider_name !== '' ? choice.provider_name : choice.provider})</span>
+        ) : null}
+      </label>
+    )
   }
 
   return (
@@ -385,6 +522,7 @@ export default function ModelPicker({ model, api, generation, onModel, onSignIn 
       onKeyUp={onPickerKeyUp}
       onBlur={onPickerBlur}
       onPointerDown={() => {
+        recentArrows.forget()
         modelArrows.forget()
       }}
     >
@@ -410,57 +548,31 @@ export default function ModelPicker({ model, api, generation, onModel, onSignIn 
           tabIndex={-1}
           className={styles.panel}
         >
-          {choices === null && !failed ? <p className={styles.note}>Loading models…</p> : null}
+          <input
+            type="search"
+            className={styles.search}
+            aria-label="Search models"
+            placeholder="Search models"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={onSearchKeyDown}
+          />
+          {listing === null && !failed ? <p className={styles.note}>Loading models…</p> : null}
           {failed ? <p className={styles.note}>The models could not be listed.</p> : null}
-          {choices !== null && choices.length === 0 ? (
+          {choices !== null && choices.length === 0 && query.trim() === '' ? (
             <p className={styles.note}>No configured provider offers a model.</p>
           ) : null}
-          {byProvider(choices ?? []).map((group) => (
+          {noMatch ? <p className={styles.note}>No model matches.</p> : null}
+          {visibleRecent.length > 0 ? (
+            <fieldset className={styles.group}>
+              <legend className={styles.legend}>Recent</legend>
+              {visibleRecent.map((choice) => renderChoice(choice, recentArrows, `${panelId}-recent`, true))}
+            </fieldset>
+          ) : null}
+          {groups.map((group) => (
             <fieldset key={group.provider} className={styles.group}>
               <legend className={styles.legend}>{group.name}</legend>
-              {group.choices.map((choice) => (
-                <label key={`${choice.provider}/${choice.id}`} className={styles.option}>
-                  <input
-                    type="radio"
-                    name={`${panelId}-model`}
-                    checked={
-                      modelArrows.preview !== null
-                        ? modelArrows.preview === `${choice.provider}/${choice.id}`
-                        : isChosen(model, optimistic, choice.provider, choice.id)
-                    }
-                    aria-disabled={pending || undefined}
-                    onChange={() => {
-                      if (modelArrows.takes()) {
-                        modelArrows.previewAt(`${choice.provider}/${choice.id}`)
-                        return
-                      }
-                      modelArrows.reset()
-                      apply(() => api.selectModel(choice.provider, choice.id), true, `${choice.provider}/${choice.id}`)
-                    }}
-                    onClick={() => {
-                      // A click chooses a radio the arrows already moved:
-                      // the group is checked, so no change event follows.
-                      if (modelArrows.preview === `${choice.provider}/${choice.id}`) {
-                        modelArrows.reset()
-                        apply(() => api.selectModel(choice.provider, choice.id), true, `${choice.provider}/${choice.id}`)
-                      }
-                    }}
-                    onKeyDown={(event) => {
-                      if (!keyCommit(event)) {
-                        return
-                      }
-                      // Choosing what is already the model changes nothing.
-                      if (choice.provider === model.provider && choice.id === model.id) {
-                        modelArrows.reset()
-                        return
-                      }
-                      modelArrows.reset()
-                      apply(() => api.selectModel(choice.provider, choice.id), true, `${choice.provider}/${choice.id}`)
-                    }}
-                  />
-                  {choice.name !== '' ? choice.name : choice.id}
-                </label>
-              ))}
+              {group.choices.map((choice) => renderChoice(choice, modelArrows, `${panelId}-model`, false))}
             </fieldset>
           ))}
           {onSignIn === undefined ? null : (

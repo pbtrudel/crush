@@ -217,6 +217,11 @@ func main() {
 		}
 		opts.OnAutomation = fake.ComposerAutomation
 	}
+	// Only the composer scenario shows a Recent group, so the other
+	// scenarios' screenshots and model menus stay as they were.
+	if scenario == "m3" {
+		webtest.SeedRecentModels(fake)
+	}
 	if interactions {
 		seams = webtest.SignInSeams(fake, signinDone)
 		webtest.SeedInteractions(fake, clock)

@@ -8,8 +8,8 @@ import {
 } from 'react'
 
 import type { ModelInfo } from '../api/wire'
+import { isAbort } from '../api/abort'
 import { errorText, useToasts } from '../app/toasts'
-import { isAbort } from '../panel/useJobs'
 import type { ComposerApi } from './api'
 import { keyCommit, usePopover, useRadioArrows } from './ModelPicker'
 import styles from './Picker.module.css'

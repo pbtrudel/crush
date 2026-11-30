@@ -115,6 +115,12 @@ export const shortcutCatalog: readonly ShortcutEntry[] = [
     keys: [['Enter'], ['Space']],
   },
   {
+    id: 'picker.filter',
+    group: 'composer',
+    label: 'Filter the model list by typing, and choose its first match',
+    keys: [['Enter']],
+  },
+  {
     id: 'menu.move',
     group: 'menus',
     label: 'Move through the menu',

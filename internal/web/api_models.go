@@ -18,15 +18,38 @@ func (g *Gateway) registerModelRoutes(api *http.ServeMux) {
 	g.route(api, "POST /api/models/reasoning", g.handleReasoning)
 }
 
+// providersAnswer is the model menu's one read: every choice the browser
+// may switch to, and the main type's recent models in the order Crush
+// keeps them, so the menu can list them first.
+type providersAnswer struct {
+	Choices []workspace.ModelChoice `json:"choices"`
+	Recent  []recentModel           `json:"recent"`
+}
+
+// recentModel names one recently used main model.
+type recentModel struct {
+	Provider string `json:"provider"`
+	ID       string `json:"id"`
+}
+
 // handleProviders lists the models the browser may switch to. The
 // workspace applies the same configured and enabled filter the terminal's
-// model dialog uses, so every choice works without a sign-in.
+// model dialog uses, so every choice works without a sign-in. The recent
+// list is the config's own, already newest first and capped; the browser
+// drops the entries the choices no longer offer.
 func (g *Gateway) handleProviders(w http.ResponseWriter, _ *http.Request) {
-	choices := workspace.ModelChoices(g.ws.Config())
+	cfg := g.ws.Config()
+	choices := workspace.ModelChoices(cfg)
 	if choices == nil {
 		choices = []workspace.ModelChoice{}
 	}
-	writeJSON(w, http.StatusOK, map[string][]workspace.ModelChoice{"choices": choices})
+	recent := make([]recentModel, 0)
+	if cfg != nil {
+		for _, m := range cfg.RecentModels[config.SelectedModelTypeMain] {
+			recent = append(recent, recentModel{Provider: m.Provider, ID: m.Model})
+		}
+	}
+	writeJSON(w, http.StatusOK, providersAnswer{Choices: choices, Recent: recent})
 }
 
 // handleSelectModel switches one model type and answers with the model info

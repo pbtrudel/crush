@@ -79,9 +79,12 @@ func TestProvidersListsChoices(t *testing.T) {
 
 	var answer struct {
 		Choices []workspace.ModelChoice `json:"choices"`
+		Recent  []recentModel           `json:"recent"`
 	}
 	require.NoError(t, json.Unmarshal(body, &answer))
 	require.Len(t, answer.Choices, 2, "the disabled provider's models are left out")
+	require.NotNil(t, answer.Recent, "the recent list is present even when it is empty")
+	require.Empty(t, answer.Recent)
 
 	first := answer.Choices[0]
 	require.Equal(t, "p1", first.Provider)
@@ -97,6 +100,38 @@ func TestProvidersListsChoices(t *testing.T) {
 	require.Equal(t, "m2", second.ID)
 	require.False(t, second.CanReason)
 	require.Empty(t, second.EffortLevels)
+}
+
+// TestProvidersListsRecentModels pins the recent list the model menu reads:
+// the main type's entries in Crush's order, including one the choices no
+// longer offer, which the browser is left to drop.
+func TestProvidersListsRecentModels(t *testing.T) {
+	t.Parallel()
+	cfg := webtest.ModelConfig()
+	cfg.RecentModels = map[config.SelectedModelType][]config.SelectedModel{
+		config.SelectedModelTypeMain: {
+			{Provider: "p1", Model: "m2"},
+			{Provider: "p1", Model: "m1"},
+			{Provider: "p9", Model: "gone"},
+		},
+	}
+	g, _ := startModelConfig(t, cfg)
+
+	rsp, body := doJSON(t, authedClient(t, g), http.MethodGet, g.URL()+"/api/providers", "")
+	rsp.Body.Close()
+	require.Equal(t, http.StatusOK, rsp.StatusCode, string(body))
+
+	var answer struct {
+		Choices []workspace.ModelChoice `json:"choices"`
+		Recent  []recentModel           `json:"recent"`
+	}
+	require.NoError(t, json.Unmarshal(body, &answer))
+	require.Equal(t, []recentModel{
+		{Provider: "p1", ID: "m2"},
+		{Provider: "p1", ID: "m1"},
+		{Provider: "p9", ID: "gone"},
+	}, answer.Recent)
+	require.Len(t, answer.Choices, 2, "the choices are unchanged by the recent list")
 }
 
 func TestSelectModelSwitchesAndPublishes(t *testing.T) {
