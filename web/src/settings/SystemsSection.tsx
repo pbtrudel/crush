@@ -1,10 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { errorText } from '../app/toasts'
-import { land, topDialog, useFocusLeave } from '../interactions/focus'
 import { useStore } from '../store/store'
 import { lspStateText, type LspServer, type McpAction, type McpList, type McpServer } from './api'
-import { SettingRow, SettingsGroup } from './Section'
+import { SettingRow, SettingsButton, SettingsGroup, refusalText } from './Section'
 import type { SettingsSectionDef, SettingsSectionProps } from './sections'
 import styles from './Settings.module.css'
 
@@ -66,18 +64,8 @@ export const signInOpening = 'Opening the sign-in page. If no window opened, sig
 
 const noWebAddress = 'The MCP server did not answer a web address. Open the sign-in from the terminal.'
 
-// systemsError words a refusal the section's way: its own sentence first,
-// then the gateway's, capitalised and closed with a period when the
-// gateway's had no punctuation of its own. A request that never answered
-// borrows errorText's reachability sentence as the detail.
-export function systemsError(sentence: string, cause: unknown): string {
-  const detail = errorText(cause)
-  if (detail === '') {
-    return sentence
-  }
-  const cased = detail.charAt(0).toUpperCase() + detail.slice(1)
-  return `${sentence} ${/[.!?]$/.test(cased) ? cased : `${cased}.`}`
-}
+// systemsError is the shared settings wording (Ruling R24).
+export { refusalText as systemsError } from './Section'
 
 // openSignInPage opens an MCP sign-in page in a new window. Only a web
 // address opens: the gateway refuses every other scheme, and the tab checks
@@ -234,68 +222,6 @@ function useSystems({ services }: SettingsSectionProps, refresh: number): Lists 
   return lists
 }
 
-// actionTargets lists where the keyboard goes when a control goes: the
-// rest of its own row, then the next rows of its group, then the group's
-// heading. It is read while the row still stands, and the hand-back takes
-// the first entry still on the page, so a row whose actions changed keeps
-// the keyboard and a row that went passes it on (Ruling R21).
-function actionTargets(from: HTMLElement): HTMLElement[] {
-  const targets: HTMLElement[] = []
-  const row = from.closest<HTMLElement>('[role="group"]')
-  const section = from.closest<HTMLElement>('section')
-  if (row !== null) {
-    for (const button of row.querySelectorAll<HTMLElement>('button')) {
-      if (button !== from) {
-        targets.push(button)
-      }
-    }
-  }
-  if (row !== null && section !== null) {
-    const rows = [...section.querySelectorAll<HTMLElement>('[role="group"]')]
-    for (const next of rows.slice(rows.indexOf(row) + 1)) {
-      const button = next.querySelector<HTMLElement>('button')
-      if (button !== null) {
-        targets.push(button)
-      }
-    }
-    const heading = section.querySelector<HTMLElement>('h4')
-    if (heading !== null) {
-      targets.push(heading)
-    }
-  }
-  return targets
-}
-
-// ActionButton is one row's control. A control that goes while it holds
-// the keyboard hands it back into the section, not to the page (Ruling
-// R21): only when the focus is still nowhere, and only while the dialog
-// stands.
-function ActionButton({ label, onClick, children }: { label: string; onClick(): void; children: ReactNode }) {
-  const node = useRef<HTMLButtonElement>(null)
-  useFocusLeave(node, (held) => {
-    if (!held) {
-      return
-    }
-    const from = node.current
-    const targets = from === null ? [] : actionTargets(from)
-    queueMicrotask(() => {
-      const focus = document.activeElement
-      if (focus !== null && focus !== document.body) {
-        return
-      }
-      if (topDialog() === null) {
-        return
-      }
-      land(targets.find((target) => target.isConnected) ?? null)
-    })
-  })
-  return (
-    <button ref={node} type="button" className={styles.button} aria-label={label} onClick={onClick}>
-      {children}
-    </button>
-  )
-}
-
 function SystemsBody(props: SettingsSectionProps) {
   const { services } = props
   const [refresh, setRefresh] = useState(0)
@@ -309,7 +235,7 @@ function SystemsBody(props: SettingsSectionProps) {
           services.toasts.push('info', done)
         }
       })
-      .catch((cause: unknown) => services.toasts.push('error', systemsError(refusal, cause)))
+      .catch((cause: unknown) => services.toasts.push('error', refusalText(refusal, cause)))
       .finally(() => setRefresh((count) => count + 1))
   }
   const mcpAct = (server: McpServer, action: McpAction) => {
@@ -354,20 +280,20 @@ function SystemsBody(props: SettingsSectionProps) {
           title="All language servers"
           description="Start the servers for the working directory, or stop every one."
         >
-          <ActionButton
+          <SettingsButton
             label="Start the language servers"
             onClick={() =>
               perform(startRefusal, () => services.api.startLsp(), 'Starting the language servers.')
             }
           >
             Start
-          </ActionButton>
-          <ActionButton
+          </SettingsButton>
+          <SettingsButton
             label="Stop every language server"
             onClick={() => perform(stopRefusal, () => services.api.stopLsp(), 'Stopped the language servers.')}
           >
             Stop all
-          </ActionButton>
+          </SettingsButton>
         </SettingRow>
       </SettingsGroup>
       <SettingsGroup title="MCP servers">
@@ -387,7 +313,7 @@ function SystemsBody(props: SettingsSectionProps) {
             error={server.error === '' ? null : server.error}
           >
             {mcpActions(server).map((action, slot) => (
-              <ActionButton
+              <SettingsButton
                 // Keyed by slot, not by action: a state change rewrites the
                 // buttons in place, so the one that holds the keyboard keeps
                 // it and only its label and action change.
@@ -398,7 +324,7 @@ function SystemsBody(props: SettingsSectionProps) {
                 onClick={() => mcpAct(server, action)}
               >
                 {actionText[action]}
-              </ActionButton>
+              </SettingsButton>
             ))}
           </SettingRow>
         ))}
@@ -413,12 +339,12 @@ function SystemsBody(props: SettingsSectionProps) {
           }
         >
           {mcp.docker.available ? (
-            <ActionButton
+            <SettingsButton
               label={mcp.docker.enabled ? 'Disable Docker MCP' : 'Enable Docker MCP'}
               onClick={() => perform(dockerRefusal, () => services.api.setDockerMcp(!mcp.docker.enabled))}
             >
               {mcp.docker.enabled ? 'Disable' : 'Enable'}
-            </ActionButton>
+            </SettingsButton>
           ) : undefined}
         </SettingRow>
       </SettingsGroup>

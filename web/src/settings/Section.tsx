@@ -1,5 +1,7 @@
-import { useId, type ReactNode } from 'react'
+import { useId, useRef, type ReactNode } from 'react'
 
+import { errorText } from '../app/toasts'
+import { land, topDialog, useFocusLeave } from '../interactions/focus'
 import styles from './Settings.module.css'
 
 export interface SettingRowProps {
@@ -40,5 +42,88 @@ export function SettingsGroup({ title, children }: { title: string; children: Re
       </h4>
       {children}
     </section>
+  )
+}
+
+// refusalText words a refused action the settings way: its own sentence
+// first, then the gateway's, capitalised and closed with a period when the
+// gateway's had no punctuation of its own. A request that never answered
+// borrows errorText's reachability sentence (Ruling R24).
+export function refusalText(sentence: string, cause: unknown): string {
+  const detail = errorText(cause)
+  if (detail === '') {
+    return sentence
+  }
+  const cased = detail.charAt(0).toUpperCase() + detail.slice(1)
+  return `${sentence} ${/[.!?]$/.test(cased) ? cased : `${cased}.`}`
+}
+
+// actionTargets lists where the keyboard goes when a control goes: the
+// rest of its own row, then the next rows of its group, then the group's
+// heading. It is read while the row still stands, and the hand-back takes
+// the first entry still on the page, so a row whose actions changed keeps
+// the keyboard and a row that went passes it on (Ruling R21).
+function actionTargets(from: HTMLElement): HTMLElement[] {
+  const targets: HTMLElement[] = []
+  const row = from.closest<HTMLElement>('[role="group"]')
+  const section = from.closest<HTMLElement>('section')
+  if (row !== null) {
+    for (const button of row.querySelectorAll<HTMLElement>('button')) {
+      if (button !== from) {
+        targets.push(button)
+      }
+    }
+  }
+  if (row !== null && section !== null) {
+    const rows = [...section.querySelectorAll<HTMLElement>('[role="group"]')]
+    for (const next of rows.slice(rows.indexOf(row) + 1)) {
+      const button = next.querySelector<HTMLElement>('button')
+      if (button !== null) {
+        targets.push(button)
+      }
+    }
+    const heading = section.querySelector<HTMLElement>('h4')
+    if (heading !== null) {
+      targets.push(heading)
+    }
+  }
+  return targets
+}
+
+// SettingsButton is one row's control. A control that goes while it holds
+// the keyboard hands it back into the section, not to the page (Ruling
+// R21): only when the focus is still nowhere, and only while a dialog
+// stands.
+export function SettingsButton({
+  label,
+  onClick,
+  children,
+}: {
+  label: string
+  onClick(): void
+  children: ReactNode
+}) {
+  const node = useRef<HTMLButtonElement>(null)
+  useFocusLeave(node, (held) => {
+    if (!held) {
+      return
+    }
+    const from = node.current
+    const targets = from === null ? [] : actionTargets(from)
+    queueMicrotask(() => {
+      const focus = document.activeElement
+      if (focus !== null && focus !== document.body) {
+        return
+      }
+      if (topDialog() === null) {
+        return
+      }
+      land(targets.find((target) => target.isConnected) ?? null)
+    })
+  })
+  return (
+    <button ref={node} type="button" className={styles.button} aria-label={label} onClick={onClick}>
+      {children}
+    </button>
   )
 }
