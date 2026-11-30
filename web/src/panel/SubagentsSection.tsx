@@ -46,7 +46,7 @@ function SubagentsBody(props: PanelSectionProps) {
   // carries the call's jump for a subagent whose id names one.
   const show = (row: RunRow) => {
     const call = callOf(row.run.session_id)
-    openViewer?.({
+    openViewer?.open({
       sessionId: row.run.session_id,
       name: row.run.name === '' ? 'Subagent' : row.run.name,
       status: runStatusText[runState(row.run)],
@@ -128,7 +128,7 @@ function RunLine({ row, headingId, now, error, onOpen }: RunLineProps) {
       {onOpen === null ? (
         <div data-row-part="body">{body}</div>
       ) : (
-        <button type="button" data-row-part="body" aria-label={`View ${name}`} onClick={onOpen}>
+        <button type="button" data-row-part="body" aria-haspopup="dialog" onClick={onOpen}>
           {body}
         </button>
       )}

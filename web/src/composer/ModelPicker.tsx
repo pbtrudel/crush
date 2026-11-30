@@ -12,7 +12,7 @@ import {
 import type { ModelInfo } from '../api/wire'
 import { errorText, useToasts } from '../app/toasts'
 import type { ComposerApi, ModelChoice, ProviderList } from './api'
-import { isComposingKey } from './editor/keymap'
+import { isComposingEvent, isComposingKey } from './editor/keymap'
 import styles from './Picker.module.css'
 import { usePending } from './usePending'
 
@@ -299,6 +299,10 @@ export default function ModelPicker({ model, api, generation, onModel, onSignIn 
   // openRef answers whether the panel is still open when a late answer
   // lands, without making the answer handler depend on a render.
   const openRef = useRef(popover.open)
+  // lastCompositionEnd is when the search box's composition ended: an Enter
+  // that arrives right after it is Safari closing the composition, not a
+  // choice.
+  const lastCompositionEnd = useRef(Number.NEGATIVE_INFINITY)
   openRef.current = popover.open
 
   const choices = listing?.choices ?? null
@@ -432,8 +436,12 @@ export default function ModelPicker({ model, api, generation, onModel, onSignIn 
     if (event.key !== 'Enter') {
       return
     }
-    // An Enter in the composer's form would send the draft.
+    // An Enter in the composer's form would send the draft. It is the
+    // search's only when it is not closing an IME composition.
     event.preventDefault()
+    if (isComposingEvent(event.nativeEvent, performance.now() - lastCompositionEnd.current)) {
+      return
+    }
     if (firstMatch === undefined) {
       return
     }
@@ -555,6 +563,9 @@ export default function ModelPicker({ model, api, generation, onModel, onSignIn 
             placeholder="Search models"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
+            onCompositionEnd={() => {
+              lastCompositionEnd.current = performance.now()
+            }}
             onKeyDown={onSearchKeyDown}
           />
           {listing === null && !failed ? <p className={styles.note}>Loading models…</p> : null}

@@ -1070,6 +1070,16 @@ describe('subagent sessions', () => {
     expect(store.get().sessionData[child.id]).toBeUndefined()
   })
 
+  it('records a deleted session so a reader can say it is gone', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrapPayload([top]))
+    store.watchChild(child.id)
+    store.applyFrame(snapshot(child.id, [msg('c1', 'child says', child.id)], 's1'))
+    store.applyFrame({ seq: 5, type: 'session', payload: { type: 'deleted', payload: child } })
+    expect(store.get().goneChildren).toContain(child.id)
+    expect(store.get().sessionData[child.id]).toBeUndefined()
+  })
+
   it('stops watching a child the workspace deleted', () => {
     const store = createAppStore(memoryStorage())
     store.applyBootstrap(bootstrapPayload([top]))

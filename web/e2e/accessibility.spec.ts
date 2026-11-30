@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { writeFileSync } from 'node:fs'
 
-import { openPanelSession, runningChild, sessionPanel } from './support/panels'
+import { openPanelSession, runningChild, sessionPanel, subagentRow } from './support/panels'
 import { expect, hideSessionPanel, test } from './support/webfake'
 
 test.beforeEach(({ page }) => hideSessionPanel(page))
@@ -624,7 +624,7 @@ for (const theme of ['light', 'dark'] as const) {
     }
     await page.getByRole('button', { name: /^Session panel/ }).click()
     const panel = sessionPanel(page)
-    await panel.getByRole('button', { name: `View ${runningChild}` }).click()
+    await subagentRow(page, runningChild).click()
     const viewer = page.getByRole('dialog', { name: runningChild })
     await expect(viewer.getByText('Scanning lexer.go for the entry points.')).toBeVisible()
     expect(await seriousViolations(page)).toEqual([])

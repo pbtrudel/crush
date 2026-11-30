@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { HttpError } from '../api/http'
 import { teamStateSchema } from '../api/wire'
-import { AgentViewerContext } from '../conversation/agentViewer'
+import { AgentViewerContext, createAgentViewer } from '../conversation/agentViewer'
 import { stubResizeObserver } from '../test/layout'
 import { SessionPanelContext, type SessionPanelServices } from './control'
 import SessionPanel from './SessionPanel'
@@ -113,11 +113,12 @@ describe('the Shared tasks section', () => {
   })
 
   it('opens a teammate’s conversation from View', async () => {
-    const open = vi.fn()
+    const viewer = createAgentViewer()
+    const open = vi.spyOn(viewer, 'open')
     const panel = panelServices()
     act(() => panel.store.set({ team: teamWithSessions }))
     render(
-      <AgentViewerContext.Provider value={open}>
+      <AgentViewerContext.Provider value={viewer}>
         <SessionPanel panel={panel} dismiss={() => undefined} presentation="docked" sections={[teamSection]} />
       </AgentViewerContext.Provider>,
     )

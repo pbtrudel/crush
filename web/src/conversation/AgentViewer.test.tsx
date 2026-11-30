@@ -59,15 +59,17 @@ function Harness({
   app,
   request,
   toasts = createToasts(),
+  onReaderExpand,
 }: {
   app: ReturnType<typeof createAppStore>
   request: AgentViewerRequest
   toasts?: Toasts
+  onReaderExpand?: () => void
 }) {
   const [current, setCurrent] = useState<AgentViewerRequest | null>(null)
   return (
     <ToastContext.Provider value={toasts}>
-      <ToolEnvironmentProvider store={app} renderTranscript={renderTranscript}>
+      <ToolEnvironmentProvider store={app} renderTranscript={renderTranscript} onReaderExpand={onReaderExpand}>
         <button type="button" onClick={() => setCurrent(request)}>
           Open
         </button>
@@ -211,6 +213,50 @@ describe('the agent viewer', () => {
       'That call is not on screen. It may be on an earlier page, or gone.',
     ])
     expect(screen.getByRole('dialog', { name: 'Map the parser' })).toBeInTheDocument()
+  })
+
+  // A session the tab saw deleted leaves no snapshot behind: the viewer
+  // says so rather than waiting for one.
+  it('says a deleted session is gone instead of loading forever', async () => {
+    const { app } = await open()
+    act(() => app.applyFrame(snapshot([msg('c1', 'Scanning lexer.go.')])))
+    expect(await screen.findByText('Scanning lexer.go.')).toBeInTheDocument()
+    act(() =>
+      app.applyFrame({
+        seq: 5,
+        type: 'session',
+        payload: {
+          type: 'deleted',
+          payload: { id: child, parent_session_id: 's1', title: 'Sub', message_count: 1, updated_at: 1, status: 'idle' },
+        },
+      }),
+    )
+    expect(await screen.findByText("This agent's conversation is not available.")).toBeInTheDocument()
+  })
+
+  // Expanding something in the viewer is a reader act on the child's
+  // transcript; the main log keeps following its own end.
+  it('does not stop the main log following when a block expands', async () => {
+    const outerExpand = vi.fn()
+    const app = store()
+    const finish = {
+      id: 'c1',
+      role: 'assistant' as const,
+      session_id: child,
+      parts: [
+        { type: 'text', data: { text: 'Opening grammar.go.' } },
+        { type: 'finish', data: { reason: 'error', message: '', details: 'grammar.go: no rule table', time: 9 } },
+      ],
+      created_at: 1,
+      updated_at: 1,
+    }
+    render(<Harness app={app} request={baseRequest()} onReaderExpand={outerExpand} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Map the parser' })
+    act(() => app.applyFrame(snapshot([finish])))
+    const summary = await within(dialog).findByText('Details')
+    await userEvent.click(summary)
+    expect(outerExpand).not.toHaveBeenCalled()
   })
 
   it('offers no call jump for a teammate without one', async () => {

@@ -226,6 +226,56 @@ describe('ModelPicker', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
+  // Chromium sends an Enter for the IME's choice with isComposing true;
+  // picking a model on it would switch on a keystroke meant for the
+  // composition.
+  it('never picks a model on an Enter that closes a composition', async () => {
+    const calls = api()
+    render(<ModelPicker generation={noFrames} model={model} api={calls} onModel={vi.fn()} />)
+    await userEvent.click(trigger())
+    await userEvent.type(searchBox(), 'two')
+    fireEvent.keyDown(searchBox(), { key: 'Enter', isComposing: true })
+    expect(calls.selectModel).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog', { name: 'Model' })).toBeInTheDocument()
+  })
+
+  // Safari sends the Enter just after compositionend, so the search box
+  // keeps the end's timestamp and refuses the key inside the window.
+  it('never picks a model on the Enter right after compositionend', async () => {
+    const calls = api()
+    render(<ModelPicker generation={noFrames} model={model} api={calls} onModel={vi.fn()} />)
+    await userEvent.click(trigger())
+    await userEvent.type(searchBox(), 'two')
+    const clock = vi.spyOn(performance, 'now')
+    try {
+      clock.mockReturnValue(1000)
+      fireEvent.compositionEnd(searchBox())
+      clock.mockReturnValue(1005)
+      fireEvent.keyDown(searchBox(), { key: 'Enter' })
+      expect(calls.selectModel).not.toHaveBeenCalled()
+      expect(screen.getByRole('dialog', { name: 'Model' })).toBeInTheDocument()
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('still picks a model on an Enter outside the composition window', async () => {
+    const calls = api()
+    render(<ModelPicker generation={noFrames} model={model} api={calls} onModel={vi.fn()} />)
+    await userEvent.click(trigger())
+    await userEvent.type(searchBox(), 'two')
+    const clock = vi.spyOn(performance, 'now')
+    try {
+      clock.mockReturnValue(1000)
+      fireEvent.compositionEnd(searchBox())
+      clock.mockReturnValue(1020)
+      fireEvent.keyDown(searchBox(), { key: 'Enter' })
+      expect(calls.selectModel).toHaveBeenCalledWith('p1', 'm2')
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('closes without a request when Enter picks the current model', async () => {
     const calls = api()
     render(<ModelPicker generation={noFrames} model={model} api={calls} onModel={vi.fn()} />)

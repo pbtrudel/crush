@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useId, useSyncExternalStore, type ReactNode } from 'react'
 
 import type { SessionStatus } from '../api/wire'
 import { useToasts } from '../app/toasts'
@@ -7,7 +7,7 @@ import Modal from '../interactions/Modal'
 import { runState, runStatusText } from '../panel/runs'
 import { teammateStatusText } from '../panel/team'
 import { unknownSessionCode, type AppState, type WireMessage } from '../store/app'
-import { ToolEnvironmentContext } from '../tools/environment'
+import { ToolEnvironmentContext, ToolEnvironmentProvider } from '../tools/environment'
 import type { AgentViewerRequest } from './agentViewer'
 import styles from './AgentViewer.module.css'
 import { callNotOnScreen } from './reveal'
@@ -25,6 +25,10 @@ function neverRefused(): boolean {
 }
 
 function neverUnknown(): boolean {
+  return false
+}
+
+function neverGone(): boolean {
   return false
 }
 
@@ -115,9 +119,17 @@ function Viewer({ request, titleId, onClose }: ViewerProps) {
     () => store?.get().childErrors[sessionId]?.code === unknownSessionCode,
     neverUnknown,
   )
-  const missing = refused || unknown
+  const gone = useSyncExternalStore(
+    store === null ? noSubscribe : store.subscribe,
+    () => store?.get().goneChildren.includes(sessionId) === true,
+    neverGone,
+  )
+  const missing = refused || unknown || gone
   const running = isTurnActive(childStatus) || status === 'Running'
 
+  // The viewer's own environment: expanding a block here must not stop the
+  // main log following its end.
+  const stopFollowing = useCallback(() => undefined, [])
   const revealCall: (() => boolean) | undefined = request.revealCall
   const showCall = () => {
     if (revealCall?.() === true) {
@@ -161,7 +173,14 @@ function Viewer({ request, titleId, onClose }: ViewerProps) {
           </button>
         </div>
       </header>
-      <div className={styles.body}>{body}</div>
+      <ToolEnvironmentProvider
+        mcpServers={environment.mcpServers}
+        store={environment.store}
+        renderTranscript={environment.renderTranscript}
+        onReaderExpand={stopFollowing}
+      >
+        <div className={styles.body}>{body}</div>
+      </ToolEnvironmentProvider>
     </div>
   )
 }

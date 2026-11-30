@@ -13,6 +13,7 @@ import {
   runningChild,
   s1Title,
   sessionPanel,
+  subagentRow,
 } from './support/panels'
 import { expect, test } from './support/webfake'
 
@@ -202,7 +203,7 @@ test('views a subagent’s conversation read-only and hands the focus back on Es
   await openPanelSession(page, panelApp)
   const panel = sessionPanel(page)
   await expect(panel).toHaveAttribute('data-session-panel', 'docked')
-  const view = panel.getByRole('button', { name: `View ${runningChild}` })
+  const view = subagentRow(page, runningChild)
   await view.click()
   const dialog = page.getByRole('dialog', { name: runningChild })
   await expect(dialog).toBeVisible()
@@ -211,8 +212,12 @@ test('views a subagent’s conversation read-only and hands the focus back on Es
   await expect(dialog.getByText('Scanning lexer.go for the entry points.')).toBeVisible()
   await expect(dialog.getByRole('textbox')).toHaveCount(0)
   await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused()
+  // The shell goes inert under the viewer, and comes back as it closes.
+  const shell = page.locator('[data-shell]')
+  await expect(shell).toHaveAttribute('inert')
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
+  await expect(shell).not.toHaveAttribute('inert')
   await expect(view).toBeFocused()
 })
 
@@ -232,12 +237,29 @@ test('views a teammate’s conversation from its View button', async ({ page, pa
   await expect(panel.getByRole('button', { name: 'View alice' })).toBeFocused()
 })
 
+// In a narrow window the panel lays over the transcript. A press inside the
+// viewer's dialog must not count as a press on the page behind it, or the
+// panel would close and the viewer's Close would have no row to return to.
+test('keeps the panel under the viewer in a narrow window', async ({ page, panelApp }) => {
+  await openPanelSession(page, panelApp, 1000)
+  await panelToggle(page).click()
+  const panel = sessionPanel(page)
+  await expect(panel).toHaveAttribute('data-session-panel', 'overlay')
+  const row = subagentRow(page, runningChild)
+  await row.click()
+  const dialog = page.getByRole('dialog', { name: runningChild })
+  await expect(dialog).toBeVisible()
+  await dialog.getByText('Scanning lexer.go for the entry points.').click()
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(panel).toHaveAttribute('data-session-panel', 'overlay')
+  await expect(row).toBeFocused()
+})
+
 test('jumps from a subagent to the call that started it', async ({ page, panelApp }) => {
   await openPanelSession(page, panelApp, 1000)
   await panelToggle(page).click()
-  await sessionPanel(page)
-    .getByRole('button', { name: `View ${runningChild}` })
-    .click()
+  await subagentRow(page, runningChild).click()
   const dialog = page.getByRole('dialog', { name: runningChild })
   await dialog.getByRole('button', { name: 'Show the call in the chat' }).click()
   await expect(dialog).toHaveCount(0)
@@ -255,7 +277,7 @@ test('jumps from an s1 subagent to the call its session id names', async ({ page
   const panel = sessionPanel(page)
   await expect(panel).toHaveAttribute('data-session-panel', 'overlay')
   // The m6 seed gives s1 a subagent named by a real call in its own log.
-  await panel.getByRole('button', { name: 'View Map the parser' }).click()
+  await subagentRow(page, 'Map the parser').click()
   await page
     .getByRole('dialog', { name: 'Map the parser' })
     .getByRole('button', { name: 'Show the call in the chat' })

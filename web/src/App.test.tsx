@@ -10,6 +10,7 @@ import { useGateway, type Gateway } from './app/useGateway'
 import { resetKnownProviders } from './interactions/signin/providers'
 import { createAppStore } from './store/app'
 import { memoryStorage } from './app/storage'
+import { stubResizeObserver } from './test/layout'
 import { setMediaQueryMatches } from './test/mediaQueries'
 
 vi.mock('./app/useGateway', () => ({ useGateway: vi.fn() }))
@@ -309,6 +310,45 @@ describe('sign-in', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Model:/ }))
     await userEvent.click(await screen.findByRole('button', { name: 'Sign in to a provider…' }))
   }
+
+  // The viewer is a dialog of the shell's own: the shell goes inert under
+  // it and live again as it closes, so the focus can go back to the row.
+  it('puts the shell behind an open agent viewer, and gives it back after', async () => {
+    const store = readyStore()
+    store.set({ sessions: [sessionRow()], selectedSessionId: 's1' })
+    store.applyFrame({
+      seq: 1,
+      type: 'agent_runs',
+      payload: [
+        {
+          id: 'm2$$tc-1',
+          kind: 'subagent',
+          name: 'Map the parser',
+          session_id: 'm2$$tc-1',
+          parent_session_id: 's1',
+          status: 'running',
+          started_at: '',
+          finished_at: '',
+        },
+      ],
+    })
+    vi.mocked(useGateway).mockReturnValue(gateway({ store }))
+    const observer = stubResizeObserver()
+    try {
+      render(<App />)
+      act(() => observer.resize(900))
+      const row = await screen.findByRole('button', { name: /^Map the parser/ })
+      await userEvent.click(row)
+      const shell = screen.getByTestId('app-frame').closest('[data-shell]')
+      expect(shell).toHaveAttribute('inert')
+      expect(screen.getByRole('dialog', { name: 'Map the parser' })).toBeInTheDocument()
+      await userEvent.keyboard('{Escape}')
+      expect(shell).not.toHaveAttribute('inert')
+      expect(screen.queryByRole('dialog')).toBeNull()
+    } finally {
+      observer.restore()
+    }
+  })
 
   it('opens the sign-in dialog from the model picker, over an inert shell', async () => {
     const store = readyStore()

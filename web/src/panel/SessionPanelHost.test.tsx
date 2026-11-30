@@ -149,6 +149,27 @@ describe('SessionPanelHost', () => {
     expect(screen.queryByRole('complementary', { name: 'Session panel' })).toBeNull()
   })
 
+  // The agent viewer is a dialog over the transcript: a press in it is not
+  // a press on the page behind, so the overlay it was opened from stays.
+  it('keeps the overlay standing when the press lands in a dialog', async () => {
+    const panel = panelServices()
+    render(
+      <SessionPanelContext.Provider value={panel}>
+        <SessionPanelToggle />
+        <p>Transcript</p>
+        <SessionPanelHost sections={[filled]} />
+        <div role="dialog" aria-modal="true" aria-label="Agent viewer">
+          <button type="button">Inside</button>
+        </div>
+      </SessionPanelContext.Provider>,
+    )
+    act(() => observer.resize(600))
+    act(() => panel.visibility.toggle('s1'))
+    await screen.findByRole('complementary', { name: 'Session panel' })
+    await userEvent.pointer({ keys: '[MouseLeft]', target: screen.getByRole('button', { name: 'Inside' }) })
+    expect(screen.getByRole('complementary', { name: 'Session panel' })).toBeInTheDocument()
+  })
+
   it('hands the focus to the toggle when a docked panel it holds goes', async () => {
     const panel = panelServices()
     mount(panel)

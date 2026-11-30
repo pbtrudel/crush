@@ -8,6 +8,7 @@ import { ToastContext, createToasts, forwardGlobalErrors, type Toasts } from './
 import Unauthorized from './app/Unauthorized'
 import Unreachable from './app/Unreachable'
 import { useGateway } from './app/useGateway'
+import { AgentViewerContext, createAgentViewer } from './conversation/agentViewer'
 import ConversationContainer from './conversation/ConversationContainer'
 import { createInteractionApi } from './interactions/api'
 import { forwardInteractionNotices } from './interactions/notices'
@@ -83,6 +84,8 @@ interface ShellProps {
 // inert.
 function Shell({ client, store, storage, toasts }: ShellProps) {
   const interactions = useMemo(() => createInteractionApi(client), [client])
+  const [agentViewer] = useState(createAgentViewer)
+  const viewing = useSyncExternalStore(agentViewer.subscribe, agentViewer.get, agentViewer.get)
   const [launcher] = useState(createSignInLauncher)
   const signInRequest = useSyncExternalStore(launcher.subscribe, launcher.get)
   // The side panel: every session's layout, saved in storage; the
@@ -201,9 +204,12 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
   const securePrompt = useStore(store, secureDialogPrompt)
   const modal =
     securePrompt !== null || signInRequest !== null || settingsRequest !== null || shortcutsOpen !== null
+  // The agent viewer stands over the shell too: its dialog is portalled
+  // outside the shell, so the shell can be inert under it.
+  const underViewer = modal || viewing !== null
   // React 18 does not know the inert attribute, so it goes through as an
   // unknown string attribute: any value other than undefined means inert.
-  const inert = modal ? { inert: '' } : {}
+  const inert = underViewer ? { inert: '' } : {}
   const signInInert = securePrompt !== null ? { inert: '' } : {}
   // Settings sits under a sign-in it opened, under a secure prompt, and
   // under the shortcuts reference.
@@ -216,33 +222,35 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
       <SettingsContext.Provider value={settingsLauncher}>
         <RightPanelContext.Provider value={control}>
           <SessionPanelContext.Provider value={panelServices}>
-            <div data-shell="" {...inert}>
-              <AppFrame
-                covered={modal}
-                theme={theme}
-                sidebar={<SidebarContainer client={client} store={store} />}
-                foot={<SettingsTrigger />}
-                status={<ConnectionStatus store={store} />}
-                requests={requests}
-                right={
-                  sessionId !== null && rightOpen ? (
-                    <RightColumn
-                      key={sessionId}
-                      sessionId={sessionId}
-                      layouts={layouts}
-                      services={services}
-                      focusPending={focusPending}
-                      onFocused={onFocused}
-                      onCollapse={collapse}
-                      dismissal={dismissal}
-                    />
-                  ) : undefined
-                }
-                onRightDismiss={collapse}
-              >
-                <ConversationContainer client={client} store={store} storage={storage} />
-              </AppFrame>
-            </div>
+            <AgentViewerContext.Provider value={agentViewer}>
+              <div data-shell="" {...inert}>
+                <AppFrame
+                  covered={modal}
+                  theme={theme}
+                  sidebar={<SidebarContainer client={client} store={store} />}
+                  foot={<SettingsTrigger />}
+                  status={<ConnectionStatus store={store} />}
+                  requests={requests}
+                  right={
+                    sessionId !== null && rightOpen ? (
+                      <RightColumn
+                        key={sessionId}
+                        sessionId={sessionId}
+                        layouts={layouts}
+                        services={services}
+                        focusPending={focusPending}
+                        onFocused={onFocused}
+                        onCollapse={collapse}
+                        dismissal={dismissal}
+                      />
+                    ) : undefined
+                  }
+                  onRightDismiss={collapse}
+                >
+                  <ConversationContainer client={client} store={store} storage={storage} />
+                </AppFrame>
+              </div>
+            </AgentViewerContext.Provider>
           </SessionPanelContext.Provider>
         </RightPanelContext.Provider>
       </SettingsContext.Provider>

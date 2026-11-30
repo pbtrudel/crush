@@ -283,7 +283,7 @@ function MemberRow({ member, panel, headingId, interrupt }: MemberRowProps) {
             className={styles.action}
             aria-label={`View ${member.name}`}
             onClick={() =>
-              openViewer({
+              openViewer.open({
                 sessionId: member.session_id,
                 name: member.name,
                 status: teammateStatusText(member.status),

@@ -17,8 +17,8 @@ import SessionPanelToggle from '../panel/SessionPanelToggle'
 import RightToggle from '../right/RightToggle'
 import type { WireMessage } from '../store/app'
 import { ToolEnvironmentContext } from '../tools/environment'
-import AgentViewer from './AgentViewer'
-import { AgentViewerContext, type AgentViewerRequest } from './agentViewer'
+import { useAgentViewer } from './agentViewer'
+import AgentViewerHost from './AgentViewerHost'
 import EndOfTurn, { retryReason } from './EndOfTurn'
 import type { FollowHold } from './followHold'
 import ReplyStatus from './ReplyStatus'
@@ -130,6 +130,7 @@ function HistoryEdge({ hasMore, loadingOlder, error, onLoadOlder }: HistoryEdgeP
 }
 
 function Log({
+  sessionId,
   title,
   messages,
   hasMore,
@@ -147,12 +148,13 @@ function Log({
   const pinned = useRef(true)
   const shape = useRef<Shape | null>(null)
   const [away, setAway] = useState(false)
-  // viewed is the child conversation the session panel opened, or null. A
-  // new session remounts this log (Conversation keys it), which closes the
-  // viewer with the parent it belonged to.
-  const [viewed, setViewed] = useState<AgentViewerRequest | null>(null)
-  const openViewer = useCallback((request: AgentViewerRequest) => setViewed(request), [])
-  const closeViewer = useCallback(() => setViewed(null), [])
+  // A new session takes the viewer with it: the child belonged to the
+  // session that opened it.
+  const viewer = useAgentViewer()
+  const { close } = viewer ?? {}
+  useEffect(() => {
+    close?.()
+  }, [close, sessionId])
 
   // The index is rebuilt only when a result changes, so a streamed token
   // renders the message it lands in and no other.
@@ -533,10 +535,8 @@ function Log({
               Back to bottom
             </button>
           ) : null}
-          <AgentViewerContext.Provider value={openViewer}>
-            <SessionPanelHost />
-            <AgentViewer request={viewed} onClose={closeViewer} />
-          </AgentViewerContext.Provider>
+          <SessionPanelHost />
+          <AgentViewerHost />
         </div>
         <ReplyStatus status={status} finish={lastFinish} />
       </section>

@@ -104,7 +104,11 @@ function Host({ panel, sections }: { panel: SessionPanelServices; sections?: rea
       target instanceof Element &&
       (document.getElementById(panelId)?.contains(target) === true ||
         panelToggle()?.contains(target) === true ||
-        target.closest('[role="menu"]') !== null)
+        target.closest('[role="menu"]') !== null ||
+        // A dialog stands over the panel: a press in it is not a press on
+        // the transcript behind, so the overlay stays and its opener is
+        // still there when the dialog closes.
+        target.closest('[role="dialog"][aria-modal="true"]') !== null)
     const onPointerDown = (event: PointerEvent) => {
       if (!inside(event.target)) {
         dismiss()

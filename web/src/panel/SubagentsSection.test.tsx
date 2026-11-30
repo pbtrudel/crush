@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentRun } from '../api/wire'
+import { AgentViewerContext, createAgentViewer } from '../conversation/agentViewer'
 import { ToastContext } from '../app/toasts'
 import Conversation from '../conversation/Conversation'
 import type { WireMessage } from '../store/app'
@@ -70,16 +71,18 @@ function mount(runs: AgentRun[]) {
   render(
     <ToastContext.Provider value={panel.toasts}>
       <SessionPanelContext.Provider value={panel}>
-        <ToolEnvironmentProvider store={panel.store}>
-          <Conversation
-            sessionId="s1"
-            title="Lead"
-            messages={messages}
-            hasMore={false}
-            loadingOlder={false}
-            onLoadOlder={vi.fn()}
-          />
-        </ToolEnvironmentProvider>
+        <AgentViewerContext.Provider value={createAgentViewer()}>
+          <ToolEnvironmentProvider store={panel.store}>
+            <Conversation
+              sessionId="s1"
+              title="Lead"
+              messages={messages}
+              hasMore={false}
+              loadingOlder={false}
+              onLoadOlder={vi.fn()}
+            />
+          </ToolEnvironmentProvider>
+        </AgentViewerContext.Provider>
       </SessionPanelContext.Provider>
     </ToastContext.Provider>,
   )
@@ -122,7 +125,7 @@ describe('the Subagents section', () => {
   it('opens a subagent’s conversation from its row', async () => {
     const panel = mount([run('m2$$tc-1', 'running', 'Map the parser')])
     const watch = vi.spyOn(panel.store, 'watchChild')
-    await userEvent.click(await screen.findByRole('button', { name: 'View Map the parser' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Map the parser/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Map the parser' })
     expect(watch).toHaveBeenCalledWith('m2$$tc-1')
     expect(dialog).toHaveTextContent("Loading the agent's conversation…")
@@ -131,12 +134,12 @@ describe('the Subagents section', () => {
 
   it('opens every row, not only depth zero', async () => {
     mount([run('m2$$tc-1', 'running', 'Map the parser'), run('m2$$tc-2', 'running', 'Nested', 'm2$$tc-1')])
-    expect(await screen.findByRole('button', { name: 'View Nested' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /^Nested/ })).toBeInTheDocument()
   })
 
   it('opens the call a subagent came from from the viewer', async () => {
     mount([run('m2$$tc-1', 'running', 'Map the parser')])
-    await userEvent.click(await screen.findByRole('button', { name: 'View Map the parser' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Map the parser/ }))
     await screen.findByRole('dialog', { name: 'Map the parser' })
     await userEvent.click(screen.getByRole('button', { name: 'Show the call in the chat' }))
     const header = await screen.findByRole('button', { name: /Agent/, expanded: true })
@@ -146,7 +149,7 @@ describe('the Subagents section', () => {
 
   it('offers no call jump for a run with no call in its id', async () => {
     mount([run('other', 'running', 'Elsewhere')])
-    await userEvent.click(await screen.findByRole('button', { name: 'View Elsewhere' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Elsewhere/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Elsewhere' })
     expect(within(dialog).queryByRole('button', { name: 'Show the call in the chat' })).toBeNull()
   })
@@ -154,23 +157,26 @@ describe('the Subagents section', () => {
   it('closes the viewer when the parent session changes', async () => {
     const panel = panelServices()
     act(() => panel.store.set({ agentRuns: [run('m2$$tc-1', 'running', 'Map the parser')] }))
+    const viewer = createAgentViewer()
     const tree = (sessionId: string) => (
       <SessionPanelContext.Provider value={panel}>
-        <ToolEnvironmentProvider store={panel.store}>
-          <Conversation
-            sessionId={sessionId}
-            title={sessionId === 's1' ? 'Lead' : 'Other'}
-            messages={messages}
-            hasMore={false}
-            loadingOlder={false}
-            onLoadOlder={vi.fn()}
-          />
-        </ToolEnvironmentProvider>
+        <AgentViewerContext.Provider value={viewer}>
+          <ToolEnvironmentProvider store={panel.store}>
+            <Conversation
+              sessionId={sessionId}
+              title={sessionId === 's1' ? 'Lead' : 'Other'}
+              messages={messages}
+              hasMore={false}
+              loadingOlder={false}
+              onLoadOlder={vi.fn()}
+            />
+          </ToolEnvironmentProvider>
+        </AgentViewerContext.Provider>
       </SessionPanelContext.Provider>
     )
     const view = render(tree('s1'))
     act(() => observer.resize(900))
-    await userEvent.click(await screen.findByRole('button', { name: 'View Map the parser' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Map the parser/ }))
     await screen.findByRole('dialog', { name: 'Map the parser' })
     view.rerender(tree('s2'))
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -189,10 +195,10 @@ describe('the Subagents section', () => {
   it('keeps the focus in the section when the focused run leaves', async () => {
     const panel = mount([run('m2$$tc-1', 'running', 'Map the parser'), run('other', 'running', 'Elsewhere')])
     await screen.findByRole('region', { name: 'Subagents' })
-    screen.getByRole('button', { name: 'View Map the parser' }).focus()
+    screen.getByRole('button', { name: /^Map the parser/ }).focus()
     act(() => panel.store.set({ agentRuns: [run('other', 'running', 'Elsewhere')] }))
     await act(async () => undefined)
-    expect(screen.queryByRole('button', { name: 'View Map the parser' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Map the parser/ })).toBeNull()
     expect(screen.getByRole('heading', { level: 2, name: 'Subagents' })).toHaveFocus()
   })
 
@@ -215,7 +221,7 @@ describe('the Subagents section', () => {
   // keyboard on the body: the log takes it and the person is told why.
   it('hands the keyboard back, and says so, when the call never shows', async () => {
     const panel = mount([run('m2$$tc-9', 'running', 'Map the parser')])
-    await userEvent.click(await screen.findByRole('button', { name: 'View Map the parser' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Map the parser/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Map the parser' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Show the call in the chat' }))
     await vi.waitFor(() => expect(screen.getByTestId('conversation-log')).toHaveFocus())

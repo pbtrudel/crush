@@ -117,6 +117,10 @@ export interface AppState {
   // the viewer can follow the same child, so only the last one to leave may
   // drop its data and its subscription.
   childWatches: Record<string, number>
+  // goneChildren are the sessions the tab saw deleted. They leave
+  // sessionData, so a viewer that was reading one says so instead of
+  // waiting for a snapshot that cannot come.
+  goneChildren: string[]
   // knownChildren are the subagent sessions the tab has been told exist: a
   // session frame for the child, a run the gateway reports, or a bootstrap
   // that listed either. A watch sent before then answers unknown_session, so
@@ -290,6 +294,7 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
     signInGeneration: 0,
     watchedChildren: [],
     childWatches: {},
+    goneChildren: [],
     knownChildren: [],
     refusedChildren: [],
     childStatuses: {},
@@ -1246,6 +1251,7 @@ function dropSession(state: AppState, sessionID: string): AppState {
       ? state.watchedChildren.filter((id) => id !== sessionID)
       : state.watchedChildren,
     childWatches: withoutEntry(state.childWatches, sessionID),
+    goneChildren: [...state.goneChildren.filter((id) => id !== sessionID), sessionID].slice(-maxKnownChildren),
     knownChildren: state.knownChildren.includes(sessionID)
       ? state.knownChildren.filter((id) => id !== sessionID)
       : state.knownChildren,
