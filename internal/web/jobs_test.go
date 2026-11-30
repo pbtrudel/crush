@@ -160,6 +160,22 @@ func TestJobOutputReadsDoneAfterTheText(t *testing.T) {
 	require.JSONEq(t, `{"output":"running\n","truncated":false,"done":true}`, string(body))
 }
 
+// TestJobOutputReadsDoneWhenTheJobVanishes pins the reaped case: a job the
+// manager drops between the output read and the state read was stopped or
+// pruned after it ended, so its output answers done, never a stale false.
+func TestJobOutputReadsDoneWhenTheJobVanishes(t *testing.T) {
+	t.Parallel()
+	g, fake := jobsFixture(t)
+	at := time.Unix(1_800_000_000, 0)
+	fake.SetJob(shell.BackgroundShellInfo{ID: "F", Command: "make", SessionID: "s1", StartedAt: at}, "last words\n", "")
+	fake.OnJobOutput = func() { _ = fake.KillBackgroundJob(context.Background(), "F") }
+	c := authedClient(t, g)
+	rsp, body := doJSON(t, c, http.MethodGet, g.URL()+"/api/sessions/s1/jobs/F/output", "")
+	rsp.Body.Close()
+	require.Equal(t, http.StatusOK, rsp.StatusCode)
+	require.JSONEq(t, `{"output":"last words\n","truncated":false,"done":true}`, string(body))
+}
+
 // TestJobsRefuseAnUnknownSession pins the other Task 2 review fold-in: a
 // session the store cannot read answers unknown_session on every jobs
 // route, the same as the list does, and the job is never touched.

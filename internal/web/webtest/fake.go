@@ -77,11 +77,14 @@ type Fake struct {
 	teamErr    error
 	// projectNeedsInit is what ProjectNeedsInitialization answers;
 	// projectNeedsInitHold, when set, makes it wait for the release first.
-	// Set them with SetProjectNeedsInit and HoldProjectNeedsInit.
-	projectNeedsInit     bool
-	projectNeedsInitErr  error
-	projectNeedsInitHold chan struct{}
-	seq                  int
+	// projectNeedsInitCalls counts its calls, held ones included, so a
+	// test can prove a path reads the state once. Set them with
+	// SetProjectNeedsInit and HoldProjectNeedsInit.
+	projectNeedsInit      bool
+	projectNeedsInitErr   error
+	projectNeedsInitHold  chan struct{}
+	projectNeedsInitCalls int
+	seq                   int
 	// skillCatalog is the visible skill set; skillContent and
 	// skillDisabled back ReadSkill and the toggles. skillDiscovered is the
 	// rest of the discovered set, which only ListAllSkills reports.
@@ -540,6 +543,7 @@ func (f *Fake) MarkProjectInitialized() error {
 // for the release first, as a stat on a dead mount would.
 func (f *Fake) ProjectNeedsInitialization() (bool, error) {
 	f.mu.Lock()
+	f.projectNeedsInitCalls++
 	hold := f.projectNeedsInitHold
 	f.mu.Unlock()
 	if hold != nil {
@@ -548,6 +552,14 @@ func (f *Fake) ProjectNeedsInitialization() (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.projectNeedsInit, f.projectNeedsInitErr
+}
+
+// ProjectNeedsInitCalls reports how many times ProjectNeedsInitialization
+// has been called, counting a call that is still held.
+func (f *Fake) ProjectNeedsInitCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.projectNeedsInitCalls
 }
 
 // HoldProjectNeedsInit makes ProjectNeedsInitialization wait until the
