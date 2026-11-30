@@ -117,6 +117,10 @@ type Fake struct {
 	jobsMu  sync.Mutex
 	jobs    map[string]fakeJob
 	killErr error
+	// OnJobOutput, when set, runs after a BackgroundJobOutput read, outside
+	// the jobs lock, so a test can settle the job between the output read
+	// and the state read that follows it.
+	OnJobOutput func()
 
 	// WorkDir is what WorkingDir returns; webfake points it at the repo
 	// so @ completion has real files.

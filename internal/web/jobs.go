@@ -130,12 +130,18 @@ func (g *Gateway) handleListJobs(w http.ResponseWriter, r *http.Request) {
 }
 
 // sessionJob finds the job the path names under its session, and answers
-// 404 itself when there is none: another session's job, a job already
-// reaped, and a workspace without jobs all read the same.
+// 404 itself when there is none. A session the store cannot read answers
+// unknown_session, the same as the list does, before any job is looked at;
+// another session's job, a job already reaped, and a workspace without
+// jobs then all read the same unknown_job.
 func (g *Gateway) sessionJob(w http.ResponseWriter, r *http.Request) (jobSource, shell.BackgroundShellInfo, bool) {
+	sid := r.PathValue("sid")
+	if !g.sessionExists(w, r, sid) {
+		return nil, shell.BackgroundShellInfo{}, false
+	}
 	if src, ok := g.ws.(jobSource); ok {
 		id := r.PathValue("id")
-		for _, job := range g.sessionJobs(r.Context(), src, r.PathValue("sid")) {
+		for _, job := range g.sessionJobs(r.Context(), src, sid) {
 			if job.ID == id {
 				return src, job, true
 			}
@@ -143,6 +149,20 @@ func (g *Gateway) sessionJob(w http.ResponseWriter, r *http.Request) (jobSource,
 	}
 	writeError(w, http.StatusNotFound, "unknown_job", "no such background job in this session")
 	return nil, shell.BackgroundShellInfo{}, false
+}
+
+// jobDone reports whether the job is done as of a snapshot read after its
+// output, so a job that finished between the two reads still answers done
+// with the text the output read left. A job the manager no longer lists was
+// reaped after its output was read, which only happens once it ended, so it
+// reads as done.
+func jobDone(src jobSource, id string) bool {
+	for _, job := range src.BackgroundJobs() {
+		if job.ID == id {
+			return job.Done
+		}
+	}
+	return true
 }
 
 // jobOutputText joins stdout and stderr the way the agent's completion
@@ -177,7 +197,11 @@ func (g *Gateway) handleJobOutput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	text, truncated := jobOutputText(stdout, stderr)
-	writeJSON(w, http.StatusOK, jobOutputResponse{Output: text, Truncated: truncated, Done: job.Done})
+	writeJSON(w, http.StatusOK, jobOutputResponse{
+		Output:    text,
+		Truncated: truncated,
+		Done:      jobDone(src, job.ID),
+	})
 }
 
 // handleKillJob stops a job. The stop outlives the request, like the MCP

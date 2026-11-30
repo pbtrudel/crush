@@ -139,6 +139,51 @@ func TestJobOutputAnswersTheJobsText(t *testing.T) {
 	require.JSONEq(t, `{"output":"FAIL\n\n[stderr]\nexit status 2\n","truncated":false,"done":true}`, string(body))
 }
 
+// TestJobOutputReadsDoneAfterTheText pins the Task 2 review fold-in: the
+// done flag is read after the output, so a job that finishes between the
+// two reads still answers done with the text that read left.
+func TestJobOutputReadsDoneAfterTheText(t *testing.T) {
+	t.Parallel()
+	g, fake := jobsFixture(t)
+	at := time.Unix(1_800_000_000, 0)
+	fake.SetJob(shell.BackgroundShellInfo{ID: "E", Command: "make", SessionID: "s1", StartedAt: at}, "running\n", "")
+	fake.OnJobOutput = func() {
+		fake.SetJob(shell.BackgroundShellInfo{
+			ID: "E", Command: "make", SessionID: "s1", StartedAt: at,
+			CompletedAt: at.Add(2 * time.Second), Done: true, ExitCode: 1,
+		}, "running\n", "")
+	}
+	c := authedClient(t, g)
+	rsp, body := doJSON(t, c, http.MethodGet, g.URL()+"/api/sessions/s1/jobs/E/output", "")
+	rsp.Body.Close()
+	require.Equal(t, http.StatusOK, rsp.StatusCode)
+	require.JSONEq(t, `{"output":"running\n","truncated":false,"done":true}`, string(body))
+}
+
+// TestJobsRefuseAnUnknownSession pins the other Task 2 review fold-in: a
+// session the store cannot read answers unknown_session on every jobs
+// route, the same as the list does, and the job is never touched.
+func TestJobsRefuseAnUnknownSession(t *testing.T) {
+	t.Parallel()
+	g, fake := jobsFixture(t)
+	c := authedClient(t, g)
+
+	status, _ := listJobs(t, g, c, "missing")
+	require.Equal(t, http.StatusNotFound, status)
+
+	rsp, body := doJSON(t, c, http.MethodGet, g.URL()+"/api/sessions/missing/jobs/A/output", "")
+	rsp.Body.Close()
+	require.Equal(t, http.StatusNotFound, rsp.StatusCode)
+	require.Contains(t, string(body), "unknown_session")
+	require.NotContains(t, string(body), `"output"`, "another session's output never reaches the tab")
+
+	rsp, body = doJSON(t, c, http.MethodPost, g.URL()+"/api/sessions/missing/jobs/A/kill", "")
+	rsp.Body.Close()
+	require.Equal(t, http.StatusNotFound, rsp.StatusCode)
+	require.Contains(t, string(body), "unknown_session")
+	require.NotContains(t, fake.CallLog(), "KillBackgroundJob:A", "an unknown session never reaches a job")
+}
+
 func TestJobOutputKeepsTheTailOnARuneBoundary(t *testing.T) {
 	t.Parallel()
 	text, truncated := jobOutputText("out", "")

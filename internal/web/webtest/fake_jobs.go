@@ -51,11 +51,16 @@ func (f *Fake) BackgroundJobs() []shell.BackgroundShellInfo {
 }
 
 // BackgroundJobOutput answers what a job has written so far, and whether
-// the fake still keeps it.
+// the fake still keeps it. OnJobOutput, when set, runs afterwards, outside
+// the jobs lock.
 func (f *Fake) BackgroundJobOutput(id string) (string, string, bool) {
 	f.jobsMu.Lock()
-	defer f.jobsMu.Unlock()
 	job, ok := f.jobs[id]
+	hook := f.OnJobOutput
+	f.jobsMu.Unlock()
+	if ok && hook != nil {
+		hook()
+	}
 	return job.stdout, job.stderr, ok
 }
 
