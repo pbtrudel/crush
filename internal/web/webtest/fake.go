@@ -106,6 +106,12 @@ type Fake struct {
 	batchMu       sync.Mutex
 	batchSessions map[string]string
 
+	// jobsMu guards jobs and killErr, the background jobs fake_jobs.go
+	// serves. It is its own lock, like batchMu.
+	jobsMu  sync.Mutex
+	jobs    map[string]fakeJob
+	killErr error
+
 	// WorkDir is what WorkingDir returns; webfake points it at the repo
 	// so @ completion has real files.
 	WorkDir string

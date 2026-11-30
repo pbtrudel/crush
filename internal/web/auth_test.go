@@ -291,6 +291,9 @@ func TestEveryRouteRequiresTheToken(t *testing.T) {
 		"GET /api/workspace/file",
 		"GET /api/workspace/files",
 		"GET /api/workspace/search",
+		"GET /api/sessions/{sid}/jobs",
+		"GET /api/sessions/{sid}/jobs/{id}/output",
+		"POST /api/sessions/{sid}/jobs/{id}/kill",
 	} {
 		require.Contains(t, g.apiRoutes, want)
 	}
