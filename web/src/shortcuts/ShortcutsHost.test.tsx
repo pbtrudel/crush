@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useSyncExternalStore } from 'react'
 import { describe, expect, it } from 'vitest'
@@ -64,10 +64,12 @@ describe('the Mod+/ key', () => {
     before.focus()
     press()
     expect(screen.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeInTheDocument()
-    // The chunk loads on the first open: give it more than the default wait.
-    expect(
-      await screen.findByRole('searchbox', { name: 'Search shortcuts' }, { timeout: 3000 }),
-    ).toHaveFocus()
+    // The chunk loads on the first open, and the search takes the focus in a
+    // passive effect after it: both need waiting for.
+    await screen.findByRole('searchbox', { name: 'Search shortcuts' }, { timeout: 3000 })
+    await waitFor(() =>
+      expect(screen.getByRole('searchbox', { name: 'Search shortcuts' })).toHaveFocus(),
+    )
     press()
     expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).toBeNull()
     await act(async () => undefined)

@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useSyncExternalStore } from 'react'
 import { describe, expect, it } from 'vitest'
@@ -84,6 +84,6 @@ describe('the shortcuts reference', () => {
     await screen.findByRole('searchbox', { name: 'Search shortcuts' })
     await userEvent.keyboard('{Escape}')
     await act(async () => undefined)
-    expect(opener).toHaveFocus()
+    await waitFor(() => expect(opener).toHaveFocus())
   })
 })

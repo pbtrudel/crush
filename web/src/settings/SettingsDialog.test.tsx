@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useSyncExternalStore } from 'react'
 import { describe, expect, it } from 'vitest'
@@ -36,8 +36,11 @@ describe('the settings dialog', () => {
     await userEvent.click(trigger)
     const dialog = screen.getByRole('dialog', { name: 'Settings' })
     expect(await screen.findByText('General body')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'General' })).toHaveAttribute('aria-current', 'page')
-    expect(screen.getByRole('button', { name: 'General' })).toHaveFocus()
+    const general = screen.getByRole('button', { name: 'General' })
+    expect(general).toHaveAttribute('aria-current', 'page')
+    // The chunk that draws the rail focuses its active cell in an effect
+    // once it exists: that lands a render after the text.
+    await waitFor(() => expect(general).toHaveFocus())
     expect(dialog).toHaveAttribute('aria-modal', 'true')
   })
 
