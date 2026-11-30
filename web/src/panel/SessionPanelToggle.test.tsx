@@ -59,7 +59,7 @@ describe('SessionPanelToggle', () => {
   it('counts a docked panel with nothing to show as not shown', () => {
     const panel = panelServices()
     panel.visibility.reportFit(true)
-    panel.visibility.reportContent(true)
+    panel.visibility.reportContent('s1', true)
     render(
       <SessionPanelContext.Provider value={panel}>
         <SessionPanelToggle />
@@ -67,7 +67,7 @@ describe('SessionPanelToggle', () => {
     )
     const button = screen.getByRole('button', { name: 'Session panel' })
     expect(button).toHaveAttribute('aria-expanded', 'true')
-    act(() => panel.visibility.reportContent(false))
+    act(() => panel.visibility.reportContent('s1', false))
     expect(button, 'nothing is drawn, so nothing is expanded').toHaveAttribute('aria-expanded', 'false')
     expect(button.hasAttribute('aria-controls')).toBe(false)
   })

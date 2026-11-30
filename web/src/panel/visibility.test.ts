@@ -24,10 +24,25 @@ describe('createPanelVisibility', () => {
     expect(createPanelVisibility(broken).get().docked).toBe(true)
   })
 
+  // Ruling M6: a session switch mounts the next session's aside before the
+  // last one's cleanup runs, so the cleanup must not clear what the new
+  // session already reported.
+  it('keeps the next session’s report when the last session’s aside goes', () => {
+    const panel = createPanelVisibility(memoryStorage())
+    panel.reportFit(true)
+    panel.reportContent('s1', true)
+    panel.reportContent('s2', true)
+    panel.clearContent('s1')
+    expect(panel.get().content, 'the old aside’s cleanup clears only its own report').toBe(true)
+
+    panel.clearContent('s2')
+    expect(panel.get().content).toBe(false)
+  })
+
   it('flips the saved preference when the body has room and something to show', () => {
     const storage = memoryStorage()
     const panel = createPanelVisibility(storage)
-    panel.reportContent(true)
+    panel.reportContent('s1', true)
     panel.reportFit(true)
     expect(presentationOf(panel.get(), 's1')).toBe('docked')
     expect(presentationOf(panel.get(), 's2'), 'docking is one preference for every session').toBe('docked')
@@ -90,7 +105,7 @@ describe('createPanelVisibility', () => {
     const storage = memoryStorage()
     const panel = createPanelVisibility(storage)
     panel.reportFit(true)
-    panel.reportContent(true)
+    panel.reportContent('s1', true)
     panel.toggle('s1')
     expect(storage.getItem(panelKey)).toBe('hidden')
     expect(presentationOf(panel.get(), 's1')).toBe('hidden')
@@ -137,7 +152,7 @@ describe('createPanelVisibility', () => {
     panel.reportFit(true)
     panel.toggle('s1')
     expect(presentationOf(panel.get(), 's1')).toBe('overlay')
-    panel.reportContent(true)
+    panel.reportContent('s1', true)
     expect(panel.get().overlay, 'the dock takes over').toBeNull()
     expect(presentationOf(panel.get(), 's1')).toBe('docked')
     expect(panel.get().docked, 'the docked default stands').toBe(true)
@@ -146,7 +161,7 @@ describe('createPanelVisibility', () => {
     const narrow = createPanelVisibility(memoryStorage())
     narrow.reportFit(false)
     narrow.toggle('s1')
-    narrow.reportContent(true)
+    narrow.reportContent('s1', true)
     expect(presentationOf(narrow.get(), 's1'), 'no room, so the overlay stays').toBe('overlay')
   })
 })

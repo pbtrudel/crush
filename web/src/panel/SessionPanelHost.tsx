@@ -159,13 +159,15 @@ function PanelAside({ panel, presentation, dismiss, sections }: PanelAsideProps)
   const report = useCallback(
     (has: boolean) => {
       setContent(has)
-      visibility.reportContent(has)
+      visibility.reportContent(panel.sessionId, has)
     },
-    [visibility],
+    [visibility, panel.sessionId],
   )
   const failed = useCallback(() => report(true), [report])
-  // An aside that goes leaves nothing behind for the next session to read.
-  useEffect(() => () => visibility.reportContent(false), [visibility])
+  // An aside that goes leaves nothing behind for the session that follows,
+  // and nothing of the next session's either: the switch mounts the new
+  // aside before this cleanup runs, so it clears only its own report.
+  useEffect(() => () => visibility.clearContent(panel.sessionId), [visibility, panel.sessionId])
   useFocusLeave(aside, (held) => {
     if (held) {
       queueMicrotask(() => land(panelToggle()))

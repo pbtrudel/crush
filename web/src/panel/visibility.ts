@@ -17,12 +17,16 @@ export interface PanelView {
   // fits is whether the body on screen has room to dock.
   fits: boolean
   // content is whether any section has something to show, as the panel's
-  // chunk last reported it. The aside resets it to false when it unmounts,
-  // so it is always false while the preference is hidden: a restore of a
-  // session that does have content therefore mounts as an overlay for one
-  // frame, until the chunk's first report hands it over to the dock
-  // (Ruling R17b).
+  // chunk last reported it, and contentSession is the session that report
+  // belongs to. The aside resets it when it unmounts, but only its own
+  // report: a session switch mounts the next session's aside before the
+  // last one's cleanup runs, and that cleanup must not clear the new
+  // session's. So it is always false while the preference is hidden: a
+  // restore of a session that does have content therefore mounts as an
+  // overlay for one frame, until the chunk's first report hands it over to
+  // the dock (Ruling R17b).
   content: boolean
+  contentSession: string | null
 }
 
 export type Presentation = 'docked' | 'overlay' | 'hidden'
@@ -36,7 +40,10 @@ export interface PanelVisibility extends Store<PanelView> {
   // reportContent says whether any section has something to show: a press
   // on a panel with nothing to dock is answered with the overlay instead of
   // saving a preference that would hide nothing (Ruling R17).
-  reportContent(has: boolean): void
+  reportContent(sessionId: string, has: boolean): void
+  // clearContent forgets a session's report as its aside unmounts, and only
+  // that session's: the aside of the session switched to reports first.
+  clearContent(sessionId: string): void
 }
 
 // readDocked reads a missing, corrupt or unreadable value as the default,
@@ -72,7 +79,13 @@ export function presentationOf(view: PanelView, sessionId: string): Presentation
 }
 
 export function createPanelVisibility(storage: Storage): PanelVisibility {
-  const store = createStore<PanelView>({ docked: readDocked(storage), overlay: null, fits: false, content: false })
+  const store = createStore<PanelView>({
+    docked: readDocked(storage),
+    overlay: null,
+    fits: false,
+    content: false,
+    contentSession: null,
+  })
   return Object.assign(store, {
     toggle: (sessionId: string) => {
       const view = store.get()
@@ -110,10 +123,16 @@ export function createPanelVisibility(storage: Storage): PanelVisibility {
     // Content that arrives under a wide, docked body hands an empty panel's
     // overlay line over to the dock (Ruling R17b). A body without room keeps
     // its overlay, and so does a hidden preference: neither can dock.
-    reportContent: (has: boolean) => {
+    reportContent: (sessionId: string, has: boolean) => {
       const view = store.get()
       const handsOver = has && view.fits && view.docked && view.overlay !== null
-      store.set(handsOver ? { content: has, overlay: null } : { content: has })
+      const report = { content: has, contentSession: has ? sessionId : null }
+      store.set(handsOver ? { ...report, overlay: null } : report)
+    },
+    clearContent: (sessionId: string) => {
+      store.set((view) =>
+        view.contentSession === sessionId ? { content: false, contentSession: null } : {},
+      )
     },
   })
 }
