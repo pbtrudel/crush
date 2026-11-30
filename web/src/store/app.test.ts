@@ -114,6 +114,19 @@ describe('reduceBootstrap', () => {
     store.applyBootstrap(bootstrap)
     expect(store.get().error).toBeNull()
   })
+
+  it("forgets a subagent's refusal on a reconnect", () => {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrapPayload([top]))
+    store.applyFrame(
+      frame('web_error', { session_id: child.id, code: 'snapshot_failed', error: 'the session could not be read' }, 6),
+    )
+    expect(store.get().childErrors[child.id]?.code).toBe('snapshot_failed')
+    // A bootstrap re-reads the world: the child's row shows Loading, not the
+    // refusal of the connection before it.
+    store.applyBootstrap(bootstrapPayload([top]))
+    expect(store.get().childErrors).toEqual({})
+  })
 })
 
 describe('the files revision', () => {

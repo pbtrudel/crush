@@ -134,9 +134,10 @@ function AgentBody({ call, result, status, messageId, depth }: ToolBodyProps) {
   // What the child block draws: its transcript once its snapshot lands, the
   // gateway's refusal if the subscription failed, and a loading note until
   // either arrives. A refusal is shown only while nothing loaded and no
-  // answer is in hand: the store keeps just the last web_error, so an old one
-  // must not outlive the transcript it failed to fetch, and an answer already
-  // says what the tool did.
+  // answer is in hand: the store keeps the child's last error under its own
+  // id and the child's snapshot drops it, so an old one must not outlive the
+  // transcript it failed to fetch, and an answer already says what the tool
+  // did.
   let child: ReactNode = null
   if (nests) {
     if (messages !== undefined && messages.length > 0) {

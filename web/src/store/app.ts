@@ -83,6 +83,10 @@ export const emptyTeam: TeamState = { team_id: '', members: [], tasks: [] }
 // failing subagents keeps its newest.
 export const maxChildErrors = 32
 
+// noChildErrors is the one empty map, so a bootstrap that finds no child
+// error keeps the identity a reader compares.
+const noChildErrors: Record<string, WebError> = {}
+
 export interface AppState {
   connection: ConnectionState
   bootstrap: Bootstrap | null
@@ -302,7 +306,7 @@ export function createAppStore(storage: Storage = localStorage): Store<AppState>
     endedShellRuns: [],
     agentRuns: [],
     team: emptyTeam,
-    childErrors: {},
+    childErrors: noChildErrors,
     systemsRevision: 0,
     configRevision: 0,
     configStale: false,
@@ -563,6 +567,10 @@ export function reduceBootstrap(state: AppState, payload: Bootstrap): AppState {
     planReadySessionId: payload.plan_ready_session_id,
     agentRuns: payload.agent_runs,
     team: payload.team ?? emptyTeam,
+    // A bootstrap re-reads the world, so a child's refusal from the
+    // connection before it is stale: the row shows Loading until the child
+    // answers again.
+    childErrors: noChildErrors,
     // The interactions the gateway still holds, so a reload keeps the card
     // it would otherwise have missed. A test fixture may cast a bootstrap
     // without these, so each falls back to nothing open.
