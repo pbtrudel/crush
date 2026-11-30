@@ -60,6 +60,10 @@ its header comment and lists what changed:
   (`packages/client/ui-agent-team/src/client/TeamBoard.module.css`).
 - `web/src/panel/JobsSection.module.css`
   (`packages/client/ui-jobs/src/client/JobsSection.module.css`).
+- `web/src/settings/Settings.module.css`
+  (`packages/client/ui-settings-general/src/client/SettingsRoot.module.css`
+  and the setting rows of
+  `packages/client/ui-shortcuts/src/client/Reference.module.css`).
 
 MIT License
 

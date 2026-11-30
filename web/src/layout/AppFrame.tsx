@@ -34,6 +34,9 @@ import { clampSidebarWidth, sidebarDefaultWidth, sidebarRailWidth } from './side
 
 export interface AppFrameProps {
   sidebar: ReactNode
+  // foot is the sidebar's last row: the settings trigger. It shows in the
+  // rail too, so settings stay one press away with the sidebar collapsed.
+  foot?: ReactNode
   right?: ReactNode
   // onRightDismiss closes the side panel. Below the breakpoint the panel
   // lays over the conversation, and Escape asks for it the way it closes
@@ -127,6 +130,7 @@ function rememberPreference(storage: Storage | undefined, preference: ThemePrefe
 
 export default function AppFrame({
   sidebar,
+  foot,
   right,
   status,
   children,
@@ -566,6 +570,11 @@ export default function AppFrame({
               {narrow ? '«' : collapsed ? '»' : '«'}
             </button>
             {sidebarHidden ? null : sidebar}
+            {foot === undefined ? null : (
+              <div className={styles.foot} data-rail={collapsed && !narrow ? 'true' : 'false'}>
+                {foot}
+              </div>
+            )}
           </div>
           <div
             className={styles.resizer}

@@ -275,4 +275,19 @@ describe('Modal', () => {
     )
     expect(screen.getByRole('dialog', { name: 'Unlock' })).toHaveAttribute('aria-busy', 'true')
   })
+
+  it('takes the wide size only when asked', () => {
+    const { rerender } = render(
+      <Modal labelledBy="t">
+        <h2 id="t">Title</h2>
+      </Modal>,
+    )
+    expect(screen.getByRole('dialog').className).not.toMatch(/wide/)
+    rerender(
+      <Modal labelledBy="t" wide>
+        <h2 id="t">Title</h2>
+      </Modal>,
+    )
+    expect(screen.getByRole('dialog').className).toMatch(/wide/)
+  })
 })

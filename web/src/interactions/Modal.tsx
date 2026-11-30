@@ -1,3 +1,4 @@
+import { clsx } from 'clsx'
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 
 import { isComposingKey } from '../composer/editor/keymap'
@@ -8,6 +9,9 @@ export interface ModalProps {
   labelledBy: string
   describedBy?: string
   busy?: boolean
+  // wide is the settings size: a large panel whose own sheet lays out its
+  // inside, with no padding of the Modal's.
+  wide?: boolean
   onEscape?(): void
   children: ReactNode
 }
@@ -41,7 +45,14 @@ function connectedOpener(active: Element | null, dialog: Element): HTMLElement |
 // dialog to walk; the trap below keeps it from leaving through the
 // toasts, which stay live outside the shell. The focus it takes and gives
 // back is decided once per mount, so StrictMode's second run keeps it.
-export default function Modal({ labelledBy, describedBy, busy = false, onEscape, children }: ModalProps) {
+export default function Modal({
+  labelledBy,
+  describedBy,
+  busy = false,
+  wide = false,
+  onEscape,
+  children,
+}: ModalProps) {
   const dialog = useRef<HTMLDivElement>(null)
   // opening is where the focus came from and where it goes first. It is a
   // ref, not state: nothing here renders from it, and the second mount
@@ -142,7 +153,7 @@ export default function Modal({ labelledBy, describedBy, busy = false, onEscape,
         aria-describedby={describedBy}
         aria-busy={busy}
         tabIndex={-1}
-        className={styles.dialog}
+        className={clsx(styles.dialog, wide && styles.wide)}
         onKeyDown={onKeyDown}
       >
         {children}

@@ -27,6 +27,17 @@ test('the shell has no serious accessibility violations', async ({ page, app }) 
   ).toEqual([])
 })
 
+// The settings dialog is the shell's own wide Modal: its title names it, its
+// rail and close control are the only controls, and the scan looks at it
+// standing over an inert shell (Task 11).
+test('the settings dialog has no serious accessibility violations', async ({ page, app }) => {
+  await page.goto(app.launchUrl)
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
+  await expect(page.getByText('Nothing to set yet.')).toBeVisible()
+  expect(await seriousViolations(page)).toEqual([])
+})
+
 // seriousViolations names the rules and their targets: an empty array says
 // nothing about what to fix.
 async function seriousViolations(page: Page) {

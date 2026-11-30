@@ -26,6 +26,11 @@ import { createFileTree } from './right/files/tree'
 import { createRightLayouts, layoutOf } from './right/layouts'
 import RightColumn from './right/RightColumn'
 import type { RightServices } from './right/services'
+import { createSettingsApi } from './settings/api'
+import { SettingsContext, createSettingsLauncher } from './settings/launcher'
+import SettingsHost from './settings/SettingsHost'
+import type { SettingsServices } from './settings/services'
+import SettingsTrigger from './settings/SettingsTrigger'
 import SidebarContainer from './sidebar/SidebarContainer'
 import { permissionCount, questionFor, secureDialogPrompt, type AppState, type AppStore } from './store/app'
 import { useStore, type Store } from './store/store'
@@ -159,45 +164,65 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
     () => forwardInteractionNotices(store, toasts, launcher, interactions),
     [store, toasts, launcher, interactions],
   )
+  // Settings: its client, its launcher, and the services its dialog and
+  // sections read. The trigger and host are first paint; the dialog itself
+  // is a chunk of its own.
+  const [settingsLauncher] = useState(createSettingsLauncher)
+  const settingsRequest = useSyncExternalStore(settingsLauncher.subscribe, settingsLauncher.get)
+  const settingsApi = useMemo(() => createSettingsApi(client), [client])
+  const settings = useMemo<SettingsServices>(
+    () => ({ api: settingsApi, store, launcher: settingsLauncher, signIn: launcher, storage, toasts }),
+    [launcher, settingsApi, settingsLauncher, storage, store, toasts],
+  )
   const securePrompt = useStore(store, secureDialogPrompt)
-  const modal = securePrompt !== null || signInRequest !== null
+  const modal = securePrompt !== null || signInRequest !== null || settingsRequest !== null
   // React 18 does not know the inert attribute, so it goes through as an
   // unknown string attribute: any value other than undefined means inert.
   const inert = modal ? { inert: '' } : {}
   const signInInert = securePrompt !== null ? { inert: '' } : {}
+  // Settings sits under a sign-in it opened and under a secure prompt.
+  const settingsInert = securePrompt !== null || signInRequest !== null ? { inert: '' } : {}
   return (
     <SignInContext.Provider value={launcher}>
-      <RightPanelContext.Provider value={control}>
-        <SessionPanelContext.Provider value={panelServices}>
-          <div data-shell="" {...inert}>
-            <AppFrame
-              covered={modal}
-              sidebar={<SidebarContainer client={client} store={store} />}
-              status={<ConnectionStatus store={store} />}
-              requests={requests}
-              right={
-                sessionId !== null && rightOpen ? (
-                  <RightColumn
-                    key={sessionId}
-                    sessionId={sessionId}
-                    layouts={layouts}
-                    services={services}
-                    focusPending={focusPending}
-                    onFocused={onFocused}
-                    onCollapse={collapse}
-                    dismissal={dismissal}
-                  />
-                ) : undefined
-              }
-              onRightDismiss={collapse}
-            >
-              <ConversationContainer client={client} store={store} storage={storage} />
-            </AppFrame>
-          </div>
-        </SessionPanelContext.Provider>
-      </RightPanelContext.Provider>
+      <SettingsContext.Provider value={settingsLauncher}>
+        <RightPanelContext.Provider value={control}>
+          <SessionPanelContext.Provider value={panelServices}>
+            <div data-shell="" {...inert}>
+              <AppFrame
+                covered={modal}
+                sidebar={<SidebarContainer client={client} store={store} />}
+                foot={<SettingsTrigger />}
+                status={<ConnectionStatus store={store} />}
+                requests={requests}
+                right={
+                  sessionId !== null && rightOpen ? (
+                    <RightColumn
+                      key={sessionId}
+                      sessionId={sessionId}
+                      layouts={layouts}
+                      services={services}
+                      focusPending={focusPending}
+                      onFocused={onFocused}
+                      onCollapse={collapse}
+                      dismissal={dismissal}
+                    />
+                  ) : undefined
+                }
+                onRightDismiss={collapse}
+              >
+                <ConversationContainer client={client} store={store} storage={storage} />
+              </AppFrame>
+            </div>
+          </SessionPanelContext.Provider>
+        </RightPanelContext.Provider>
+      </SettingsContext.Provider>
       <Toaster toasts={toasts} />
       <SignInWatch store={store} />
+      {settingsRequest !== null ? (
+        <div {...settingsInert}>
+          <SettingsHost key={settingsRequest.id} services={settings} request={settingsRequest} />
+        </div>
+      ) : null}
       {signInRequest !== null ? (
         <div {...signInInert}>
           {/* A re-open is a new request: keying on its id starts every

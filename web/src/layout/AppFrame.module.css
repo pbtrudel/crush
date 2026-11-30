@@ -116,6 +116,20 @@
   border-right: 1px solid var(--dsw-alias-border-l2);
 }
 
+/* The sidebar's foot sits under the session list, at the bottom of the
+ * column in both the full sidebar and the rail. */
+.foot {
+  flex: none;
+  margin-top: auto;
+  padding: 4px 8px 8px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
+.foot[data-rail='true'] {
+  padding: 8px 0;
+  border-top: 0;
+}
+
 .rail {
   align-items: center;
 }

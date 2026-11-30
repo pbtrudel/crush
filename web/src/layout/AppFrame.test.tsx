@@ -1316,4 +1316,17 @@ describe('the right column', () => {
       ).toBeGreaterThanOrEqual(4.5)
     }
   })
+
+  it('draws the sidebar foot open and as a rail', async () => {
+    render(
+      <AppFrame sidebar={<nav aria-label="Sessions" />} foot={<button type="button">Foot</button>} storage={memoryStorage()}>
+        <p>content</p>
+      </AppFrame>,
+    )
+    expect(screen.getByRole('button', { name: 'Foot' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+    expect(screen.queryByRole('navigation', { name: 'Sessions' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Foot' }), 'the rail keeps the foot').toBeInTheDocument()
+    expect(screen.getByTestId('sidebar-panel').querySelector('[data-rail="true"]')).not.toBeNull()
+  })
 })
