@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 
-import { expect, test } from './support/webfake'
+import { expect, hideSessionPanel, test } from './support/webfake'
 
 // A zoom at the cursor has to keep the natural pixel under the pointer, and
 // only a browser lays the image out: jsdom has no box to measure, no scroll
@@ -46,6 +46,8 @@ async function naturalSize(image: Locator): Promise<{ width: number; height: num
     return { width: picture.naturalWidth, height: picture.naturalHeight }
   })
 }
+
+test.beforeEach(({ page }) => hideSessionPanel(page))
 
 test('keeps the natural pixel under the cursor through six zoom steps', async ({ page, rightApp }) => {
   // Wide enough for the panel to take a column instead of the overlay, and

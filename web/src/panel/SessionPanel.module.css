@@ -1,0 +1,318 @@
+/* Adapted from DeepSeek Harness
+ * packages/client/ui-session-panel/src/client/SessionPanel.module.css at
+ * 4b399c39a6d1479cd84ca591b4d7c88e24d38a96 (MIT; see
+ * web/THIRD_PARTY_NOTICES.md). Kept: the panel box 12px from the top and
+ * 8px from the end edge, the docked and overlay widths, the section
+ * spacing and hairline, the title row and its clipped progress, and the
+ * shared row parts (body, icon, content, lines, detail, trailing) with
+ * the fold row. Changed: no dock probe, reserve arithmetic or @property
+ * (the host measures the body and docks at 748px); no drag reorder,
+ * grip, drop line or motion; every ink is a local property on an opaque
+ * surface pinned by theme/panelColors.test.ts; the hover fill is the
+ * opaque tag fill; error text uses the Modal's mixes; the layer is a
+ * pointer-transparent box over the conversation body; the typography and
+ * elevation tokens this lift does not carry are local (font: inherit with
+ * a px size, and the two shadow properties below). */
+.layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.panel {
+  --panel-surface: var(--dsw-alias-bg-base);
+  --panel-fg: var(--dsw-alias-label-primary);
+  --panel-title-fg: var(--dsw-alias-label-secondary);
+  --panel-muted-fg: var(--dsw-alias-label-tertiary);
+  --panel-hover-bg: var(--dsw-alias-markdown-tag);
+  --panel-rule: var(--dsw-alias-border-l2);
+  --panel-error-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-900));
+  --panel-shadow:
+    0 0 0 0.5px var(--panel-rule), 0 3px 8px 0 rgb(0 0 0 / 3%), 0 0 16px 0 rgb(0 0 0 / 2%);
+  --panel-shadow-prominent:
+    0 0 0 0.5px var(--panel-rule), 0 3px 8px 0 rgb(0 0 0 / 4%), 0 0 20px 0 rgb(0 0 0 / 5%);
+  position: absolute;
+  top: 12px;
+  right: 8px;
+  box-sizing: border-box;
+  width: 320px;
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 8px;
+  border: 1px solid var(--panel-rule);
+  border-radius: var(--dsw-radius-lg);
+  color: var(--panel-fg);
+  background: var(--panel-surface);
+  box-shadow: var(--panel-shadow);
+  pointer-events: auto;
+}
+
+[data-ds-theme='dark'] .panel {
+  --panel-surface: var(--dsw-alias-bg-layer-1);
+  --panel-error-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 75%, var(--dsw-static-red-100));
+}
+
+/* Over the transcript the panel is narrower than docked, so it covers less
+ * of it, and takes the prominent elevation. */
+.panel[data-session-panel='overlay'] {
+  width: min(280px, calc(100% - 16px));
+  box-shadow: var(--panel-shadow-prominent);
+}
+
+/* A docked panel with nothing to show is hidden (Ruling R6a); the rule
+ * keeps the attribute winning over any display a later rule sets. */
+.panel[hidden] {
+  display: none;
+}
+
+.panel:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+
+.note {
+  margin: 6px;
+  color: var(--panel-muted-fg);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.error {
+  margin: 0 6px 6px;
+  color: var(--panel-error-fg);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.section {
+  position: relative;
+  padding: 4px 0 6px;
+}
+
+.section + .section {
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--panel-rule);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  padding: 0 6px;
+}
+
+.title {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--panel-title-fg);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title:focus {
+  outline: none;
+}
+
+.title:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+}
+
+.actions {
+  display: inline-flex;
+  flex: 1 1000 0;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--panel-muted-fg);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.body {
+  min-width: 0;
+}
+
+.panel :where([data-session-panel-row]) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 6px;
+  border-radius: var(--dsw-radius-sm);
+  color: var(--panel-fg);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.panel :where([data-session-panel-row] > [data-row-part='body']) {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+}
+
+.panel :where([data-session-panel-row] > button[data-row-part='body']) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.panel :where([data-session-panel-row] > button[data-row-part='body'])::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  content: '';
+}
+
+.panel :where([data-session-panel-row] > button[data-row-part='body']:focus-visible) {
+  outline: none;
+}
+
+.panel :where([data-session-panel-row]:has(> button[data-row-part='body']:focus-visible)) {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+
+.panel :where([data-session-panel-row] [data-row-part='icon']) {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 20px;
+}
+
+.panel :where([data-session-panel-row] [data-row-part='content']) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel :where([data-session-panel-row] > [data-row-part='body']:has([data-row-part='detail'])) {
+  align-items: flex-start;
+  padding: 4px 0;
+}
+
+.panel :where([data-session-panel-row] [data-row-part='lines']) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.panel :where([data-session-panel-row] [data-row-part='detail']) {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--panel-muted-fg);
+  font-size: 12px;
+  line-height: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel :where([data-session-panel-row] [data-row-part='detail'][data-tone='error']) {
+  color: var(--panel-error-fg);
+  white-space: normal;
+}
+
+.panel :where([data-session-panel-row] > [data-row-part='trailing']) {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--panel-muted-fg);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel :where([data-session-panel-row] > [data-row-part='trailing']) button {
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  color: var(--panel-muted-fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .panel :where([data-session-panel-row]:has(> button[data-row-part='body']):hover) {
+    background: var(--panel-hover-bg);
+  }
+
+  .panel :where([data-session-panel-row] > [data-row-part='trailing']) button:hover {
+    color: var(--panel-fg);
+    background: var(--panel-hover-bg);
+  }
+}
+
+.panel :where([data-session-panel-row='fold']) {
+  color: var(--panel-muted-fg);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The status dot: the row's text says the state, the dot only marks it. */
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--panel-muted-fg);
+}
+
+.dot[data-state='running'] {
+  background: var(--dsw-alias-state-business-primary);
+}
+
+.dot[data-state='done'] {
+  background: var(--dsw-alias-state-success-primary);
+}
+
+.dot[data-state='warning'] {
+  background: var(--dsw-alias-state-warn-primary);
+}
+
+.dot[data-state='error'] {
+  background: var(--dsw-alias-state-error-primary);
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

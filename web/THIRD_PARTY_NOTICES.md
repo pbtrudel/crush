@@ -52,6 +52,10 @@ its header comment and lists what changed:
 - `web/src/right/review/ReviewTab.module.css`
   (`packages/client/ui-deliverables/src/client/ReviewTab.module.css` and
   `packages/client/ui-deliverables/src/client/FileDiff.module.css`).
+- `web/src/panel/SessionPanel.module.css`
+  (`packages/client/ui-session-panel/src/client/SessionPanel.module.css`).
+- `web/src/panel/SessionPanelToggle.module.css`
+  (`packages/client/ui-session-panel/src/client/SessionPanelToggle.module.css`).
 
 MIT License
 

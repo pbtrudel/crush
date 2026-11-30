@@ -1336,6 +1336,28 @@ describe('ComposerContainer', () => {
     await waitFor(() => expect(box()).toHaveFocus())
   })
 
+  // An Escape the composer acts on is taken, so the session panel's
+  // overlay does not close on the same press; one it does not act on is
+  // left for the overlay (Ruling R11).
+  it('takes an Escape that closes a card and leaves one that closes nothing', async () => {
+    const { client, store } = setup({
+      'POST /api/sessions/s1/ask': new Response(JSON.stringify({ answer: 'Recursive descent.' }), { status: 200 }),
+    })
+    const storage = chipDraft('ask', '/ask', ' How?', 's1')
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={storage} />)
+    pressKey(box(), 'Enter')
+    expect(await screen.findByRole('region', { name: 'Side question' })).toBeInTheDocument()
+    let kept = true
+    act(() => {
+      kept = fireEvent.keyDown(box(), { key: 'Escape', cancelable: true })
+    })
+    expect(kept, 'the Escape that closed the card is taken').toBe(false)
+    act(() => {
+      kept = fireEvent.keyDown(box(), { key: 'Escape', cancelable: true })
+    })
+    expect(kept, 'an Escape with no card to close is left alone').toBe(true)
+  })
+
   it('keeps the side answer open on Escape inside the toasts and closes it from the editor', async () => {
     const { client, store, toasts } = setup({
       'POST /api/sessions/s1/ask': new Response(JSON.stringify({ answer: 'Recursive descent.' }), { status: 200 }),

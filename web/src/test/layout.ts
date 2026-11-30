@@ -64,3 +64,39 @@ export function scrollState(
   })
   Object.defineProperty(element, 'clientHeight', { configurable: true, value: clientHeight })
 }
+
+// stubResizeObserver installs a ResizeObserver jsdom lacks. resize(width)
+// reports that width for every observed element; restore puts back what
+// was there before.
+export function stubResizeObserver(): { resize(width: number): void; restore(): void } {
+  const original = globalThis.ResizeObserver
+  const live = new Set<{ callback: ResizeObserverCallback; targets: Element[] }>()
+  class StubObserver {
+    private readonly entry: { callback: ResizeObserverCallback; targets: Element[] }
+    constructor(callback: ResizeObserverCallback) {
+      this.entry = { callback, targets: [] }
+      live.add(this.entry)
+    }
+    observe(target: Element) {
+      this.entry.targets.push(target)
+    }
+    unobserve() {}
+    disconnect() {
+      live.delete(this.entry)
+    }
+  }
+  globalThis.ResizeObserver = StubObserver as unknown as typeof ResizeObserver
+  return {
+    resize: (width) => {
+      for (const entry of [...live]) {
+        const entries = entry.targets.map(
+          (target) => ({ target, contentRect: { width, height: 600 } }) as unknown as ResizeObserverEntry,
+        )
+        entry.callback(entries, {} as ResizeObserver)
+      }
+    },
+    restore: () => {
+      globalThis.ResizeObserver = original
+    },
+  }
+}

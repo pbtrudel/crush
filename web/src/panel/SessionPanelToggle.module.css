@@ -1,0 +1,58 @@
+/* Adapted from DeepSeek Harness
+ * packages/client/ui-session-panel/src/client/SessionPanelToggle.module.css
+ * at 4b399c39a6d1479cd84ca591b4d7c88e24d38a96 (MIT; see
+ * web/THIRD_PARTY_NOTICES.md). Kept: the 28px icon-only trigger, the
+ * expanded fill and ink, and the 6px running dot at the glyph's corner
+ * with its ring. Changed: no Button primitive, tooltip or unavailable
+ * state (the toggle renders only with a session); the expanded fill is
+ * the opaque tag fill, pinned by theme/panelColors.test.ts; the
+ * indicator is one span, not a slot. */
+.toggle {
+  --toggle-surface: var(--dsw-alias-bg-base);
+  --toggle-fg: var(--dsw-alias-label-secondary);
+  --toggle-active-fg: var(--dsw-alias-label-primary);
+  --toggle-active-bg: var(--dsw-alias-markdown-tag);
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--toggle-fg);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.toggle[aria-expanded='true'] {
+  color: var(--toggle-active-fg);
+  background: var(--toggle-active-bg);
+}
+
+.toggle:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) {
+  .toggle:hover {
+    background: var(--toggle-active-bg);
+  }
+}
+
+.running {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dsw-alias-state-business-primary);
+  box-shadow: 0 0 0 1.5px var(--toggle-surface);
+}

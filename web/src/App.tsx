@@ -16,6 +16,9 @@ import SignInDialog from './interactions/signin/SignInDialog'
 import SignInWatch from './interactions/signin/SignInWatch'
 import { SignInContext, createSignInLauncher } from './interactions/signin/launcher'
 import AppFrame from './layout/AppFrame'
+import { createPanelApi } from './panel/api'
+import { SessionPanelContext, type SessionPanelServices } from './panel/control'
+import { createPanelVisibility } from './panel/visibility'
 import { createRightApi } from './right/api'
 import { RightPanelContext, type RightDismissReason, type RightPanelControl } from './right/control'
 import { openTab, setOpen } from './right/dock'
@@ -83,7 +86,16 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
   // open.
   const files = useMemo(() => createFileTree(rightApi), [rightApi])
   const services = useMemo<RightServices>(() => ({ api: rightApi, store, files }), [files, rightApi, store])
+  // The session panel: its client, the docking preference every session
+  // shares, and the services its toggle, host and sections read.
+  const panelApi = useMemo(() => createPanelApi(client), [client])
+  const [panelVisibility] = useState(() => createPanelVisibility(storage))
   const sessionId = useStore(store, (state) => state.selectedSessionId)
+  const panelServices = useMemo<SessionPanelServices | null>(
+    () =>
+      sessionId === null ? null : { sessionId, store, api: panelApi, visibility: panelVisibility, toasts },
+    [panelApi, panelVisibility, sessionId, store, toasts],
+  )
   const workingDir = useStore(store, (state) => state.bootstrap?.working_dir ?? '')
   const rightOpen = useStore(layouts, (state) => sessionId !== null && layoutOf(state, sessionId).open)
   // focusPending moves the keyboard to what a button just opened; the
@@ -156,31 +168,33 @@ function Shell({ client, store, storage, toasts }: ShellProps) {
   return (
     <SignInContext.Provider value={launcher}>
       <RightPanelContext.Provider value={control}>
-        <div data-shell="" {...inert}>
-          <AppFrame
-            covered={modal}
-            sidebar={<SidebarContainer client={client} store={store} />}
-            status={<ConnectionStatus store={store} />}
-            requests={requests}
-            right={
-              sessionId !== null && rightOpen ? (
-                <RightColumn
-                  key={sessionId}
-                  sessionId={sessionId}
-                  layouts={layouts}
-                  services={services}
-                  focusPending={focusPending}
-                  onFocused={onFocused}
-                  onCollapse={collapse}
-                  dismissal={dismissal}
-                />
-              ) : undefined
-            }
-            onRightDismiss={collapse}
-          >
-            <ConversationContainer client={client} store={store} storage={storage} />
-          </AppFrame>
-        </div>
+        <SessionPanelContext.Provider value={panelServices}>
+          <div data-shell="" {...inert}>
+            <AppFrame
+              covered={modal}
+              sidebar={<SidebarContainer client={client} store={store} />}
+              status={<ConnectionStatus store={store} />}
+              requests={requests}
+              right={
+                sessionId !== null && rightOpen ? (
+                  <RightColumn
+                    key={sessionId}
+                    sessionId={sessionId}
+                    layouts={layouts}
+                    services={services}
+                    focusPending={focusPending}
+                    onFocused={onFocused}
+                    onCollapse={collapse}
+                    dismissal={dismissal}
+                  />
+                ) : undefined
+              }
+              onRightDismiss={collapse}
+            >
+              <ConversationContainer client={client} store={store} storage={storage} />
+            </AppFrame>
+          </div>
+        </SessionPanelContext.Provider>
       </RightPanelContext.Provider>
       <Toaster toasts={toasts} />
       <SignInWatch store={store} />

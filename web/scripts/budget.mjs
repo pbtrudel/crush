@@ -43,6 +43,7 @@ const lazyMarkers = [
   { name: 'Composer extras', text: 'crush-lazy:composer-extras' },
   { name: 'Trigger menu', text: 'crush-lazy:trigger-menu' },
   { name: 'Right panel', text: 'crush-lazy:right-panel' },
+  { name: 'Session panel', text: 'crush-lazy:session-panel' },
 ]
 const assets = readdirSync(join(dist, 'assets')).filter((name) => name.endsWith('.js'))
 const firstPaint = new Set(sources.map((source) => source.replace(/^\//, '')))

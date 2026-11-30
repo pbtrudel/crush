@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs'
 
 import type { Locator, Page } from '@playwright/test'
 
-import { expect, test as base } from './support/webfake'
+import { expect, hideSessionPanel, test as base } from './support/webfake'
 
 // The CSP listener runs before the page's own scripts; a refused inline
 // style, eval or image in any interaction surface fails the test that
@@ -125,6 +125,8 @@ async function openSignIn(page: Page): Promise<void> {
 function triggerPath(name: string): string {
   return test.info().outputPath(name)
 }
+
+test.beforeEach(({ page }) => hideSessionPanel(page))
 
 test.describe('approval card', () => {
   test('approves a command with Enter and gives the composer back', async ({ page, launchInteractions }) => {

@@ -313,4 +313,30 @@ describe('useJobs', () => {
     expect(result.current.list?.jobs).toEqual([{ ...job, done: true, finished_at: 9 }])
     expect(result.current.list).not.toBe(held)
   })
+
+  // The Task 6 carry from Task 5's re-review: a client that ignores its
+  // signal and answers after the tab hid is dropped by the read's own
+  // aborted check, not only by the effect's liveness.
+  it('drops a read the hidden tab aborted instead of waiting for it', async () => {
+    const api = fakePanelApi()
+    let late: ((answer: JobList) => void) | undefined
+    vi.mocked(api.listJobs).mockImplementationOnce(
+      () =>
+        new Promise<JobList>((resolve) => {
+          late = resolve
+        }),
+    )
+    const { result } = renderHook(() => useJobs(api, 's1', true))
+    await settle()
+    hidden = true
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    // The read ignored its abort and answered anyway: the panel is paused,
+    // so the answer must not land.
+    await act(async () => {
+      late?.({ available: true, jobs: [job] })
+    })
+    expect(result.current.list).toBeNull()
+  })
 })

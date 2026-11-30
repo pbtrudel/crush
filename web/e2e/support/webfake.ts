@@ -1,4 +1,4 @@
-import { test as base, expect } from '@playwright/test'
+import { test as base, expect, type Page } from '@playwright/test'
 import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -308,5 +308,15 @@ export const test = base.extend<
     await running.stop()
   },
 })
+
+// hideSessionPanel saves the hidden session panel before every page load,
+// as a person who closed it once would have. The M1 to M5 specs predate
+// the panel, which docks by default (Ruling R6c); a spec that tests the
+// panel does not call it.
+export async function hideSessionPanel(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('crush.panel', 'hidden')
+  })
+}
 
 export { expect }

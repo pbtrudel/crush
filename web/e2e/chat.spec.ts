@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs'
 
 import type { Locator, Page } from '@playwright/test'
 
-import { expect, test as base } from './support/webfake'
+import { expect, hideSessionPanel, test as base } from './support/webfake'
 
 // CspWatch is the violations one page reported: the browser's console
 // message for each refusal, whether it came from a real console report or
@@ -171,6 +171,8 @@ function lastStreamLineInView(view: Locator) {
     }
   })
 }
+
+test.beforeEach(({ page }) => hideSessionPanel(page))
 
 test('renders Markdown, code and math with no raw HTML and no CSP violation', async ({ page, chatApp }) => {
   await page.goto(chatApp.launchUrl)

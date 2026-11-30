@@ -70,6 +70,14 @@
   padding-left: 44px;
 }
 
+/* A docked session panel with something to show takes the body's end
+   gutter: the rows keep clear of its 320px, 20px clearance and 8px edge.
+   A docked panel with nothing to show is hidden and keeps no gutter
+   (Ruling R6a). */
+.body:has([data-session-panel='docked']:not([hidden])) .row {
+  padding-right: 348px;
+}
+
 .edge {
   display: flex;
   flex-direction: column;

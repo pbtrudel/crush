@@ -2,7 +2,9 @@ import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { writeFileSync } from 'node:fs'
 
-import { expect, test } from './support/webfake'
+import { expect, hideSessionPanel, test } from './support/webfake'
+
+test.beforeEach(({ page }) => hideSessionPanel(page))
 
 test('the shell has no serious accessibility violations', async ({ page, app }) => {
   await page.goto(app.launchUrl)

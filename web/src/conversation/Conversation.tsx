@@ -9,6 +9,8 @@ import { isTurnActive } from '../chat/toolStatus'
 import { turnFooters } from '../chat/turns'
 import { useResults } from '../chat/useResults'
 import UsageSummary, { type Usage } from '../chat/UsageSummary'
+import SessionPanelHost from '../panel/SessionPanelHost'
+import SessionPanelToggle from '../panel/SessionPanelToggle'
 import RightToggle from '../right/RightToggle'
 import type { WireMessage } from '../store/app'
 import EndOfTurn, { retryReason } from './EndOfTurn'
@@ -387,6 +389,7 @@ function Log({
         <h1 className={styles.title}>{title === '' ? untitled : title}</h1>
         <div className={styles.headerEnd}>
           {usage !== null ? <UsageSummary usage={usage} /> : null}
+          <SessionPanelToggle />
           <RightToggle />
         </div>
       </header>
@@ -456,6 +459,7 @@ function Log({
             Back to bottom
           </button>
         ) : null}
+        <SessionPanelHost />
       </div>
       <ReplyStatus status={status} finish={lastFinish} />
     </section>

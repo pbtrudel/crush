@@ -89,10 +89,12 @@ export interface ComposerProps {
   // editor.
   toolbar?: ReactNode
   above?: ReactNode
-  // onEscape closes a card above the editor. It is called only for a key
-  // that arrives from inside the composer (the editor or the card) and that
-  // no inner handler (the menu, the argument form) already took.
-  onEscape?(): void
+  // onEscape closes a card above the editor, and answers whether it did.
+  // It is called only for a key that arrives from inside the composer
+  // (the editor or the card) and that no inner handler (the menu, the
+  // argument form) already took. A key it acted on is taken, so the
+  // session panel's overlay does not close on the same press (Ruling R11).
+  onEscape?(): boolean
   // focusEditor is a counter the container bumps when a card hid while
   // another stayed open (the plan handoff over a side answer): the editor
   // takes the focus back just as it does when the last card closes.
@@ -660,12 +662,16 @@ export default function Composer({
   // Escape reaches this handler only from a descendant of the composer, so
   // the drawer and the toasts keep their own Escape. An inner card or the
   // trigger menu that already used the key calls preventDefault, and an
-  // IME's Escape is never a dismissal.
+  // IME's Escape is never a dismissal. A card the handler closed takes the
+  // key too, so a layer under the composer (the session panel's overlay)
+  // does not act on the same press (Ruling R11).
   const onComposerKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (concealed || event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event.nativeEvent)) {
       return
     }
-    onEscape?.()
+    if (onEscape?.() === true) {
+      event.preventDefault()
+    }
   }
 
   // Only a ready, rendered option can be active: a pending refinement

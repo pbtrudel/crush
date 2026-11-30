@@ -2,13 +2,15 @@ import { writeFileSync } from 'node:fs'
 
 import type { Page } from '@playwright/test'
 
-import { expect, test } from './support/webfake'
+import { expect, hideSessionPanel, test } from './support/webfake'
 
 // row is the sidebar entry for a seeded session. The title is the locator's
 // text and the markers live inside the same list item.
 function row(page: Page, title: string) {
   return page.locator('li', { hasText: title })
 }
+
+test.beforeEach(({ page }) => hideSessionPanel(page))
 
 test('boots from the launch link and drops the token from the URL', async ({ page, app }) => {
   await page.goto(app.launchUrl)
