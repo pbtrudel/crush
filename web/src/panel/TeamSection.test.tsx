@@ -439,6 +439,22 @@ describe('one arm at a time', () => {
     expect(screen.getByRole('button', { name: 'Interrupt alice' }), 'the arm did not come back').toBeInTheDocument()
   })
 
+  // Ruling R22: one arm per section, but a stop whose request is in flight
+  // stays pending while another row is armed.
+  it('keeps a stop pending while the arm moves to another teammate', async () => {
+    const panel = mountWith(boardOf([{ name: 'alice' }, { name: 'bob' }]))
+    vi.mocked(panel.api.interruptTeammate).mockImplementationOnce(() => new Promise<void>(() => undefined))
+    await userEvent.click(await screen.findByRole('button', { name: 'Interrupt alice' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm interrupting alice' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Interrupt bob' }))
+    expect(screen.getByRole('button', { name: 'Confirm interrupting bob' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Interrupt alice' }), 'alice is still in flight').toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    expect(panel.api.interruptTeammate).toHaveBeenCalledTimes(1)
+  })
+
   it('does not repeat a stop that is in flight', async () => {
     const panel = mount()
     vi.mocked(panel.api.interruptTeammate).mockImplementationOnce(() => new Promise<void>(() => undefined))
@@ -459,6 +475,17 @@ describe('one arm at a time', () => {
     await act(async () => undefined)
     expect(screen.queryByRole('button', { name: /^Interrupt alice/ })).toBeNull()
     expect(composer, 'the keyboard stays where the person put it').toHaveFocus()
+  })
+
+  // The form hides the message button: a stop that goes while it holds the
+  // keyboard lands on the section's heading instead (Ruling R6b).
+  it('hands the keyboard to the heading when the message button is hidden', async () => {
+    const panel = mountWith(boardOf([{ name: 'alice' }]))
+    await userEvent.click(await screen.findByRole('button', { name: 'Message alice' }))
+    screen.getByRole('button', { name: 'Interrupt alice' }).focus()
+    act(() => panel.store.set({ team: boardOf([{ name: 'alice', status: 'inactive' }]) }))
+    await act(async () => undefined)
+    expect(screen.getByRole('heading', { level: 2, name: 'Shared tasks' })).toHaveFocus()
   })
 
   it('keeps the keyboard in the row when the armed stop goes', async () => {

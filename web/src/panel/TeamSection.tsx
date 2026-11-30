@@ -6,7 +6,6 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
-  type RefObject,
 } from 'react'
 
 import type { TeamMember, TeamTask } from '../api/wire'
@@ -14,7 +13,7 @@ import { errorText } from '../app/toasts'
 import { isComposingKey } from '../composer/editor/keymap'
 import { land, useFocusLeave } from '../interactions/focus'
 import { useStore } from '../store/store'
-import { landInPanel, type SessionPanelServices } from './control'
+import { landInPanel, useGone, type SessionPanelServices } from './control'
 import Fold, { foldLimit, foldable } from './Fold'
 import type { PanelSectionDef, PanelSectionProps } from './sections'
 import panelStyles from './SessionPanel.module.css'
@@ -113,17 +112,6 @@ function TeamBody(props: PanelSectionProps) {
       ) : null}
     </div>
   )
-}
-
-// useGone hands the keyboard to the section's heading when a row goes with
-// the focus inside it: a task can leave the board, and a row folded away
-// takes its focus with it (Rulings R6b, M27).
-function useGone(headingId: string, node: RefObject<HTMLElement | null>) {
-  useFocusLeave(node, (held) => {
-    if (held) {
-      queueMicrotask(() => landInPanel(headingId))
-    }
-  })
 }
 
 function TaskRow({
@@ -302,7 +290,16 @@ function MemberRow({ member, panel, headingId, interrupt }: MemberRowProps) {
             member={member}
             panel={panel}
             interrupt={interrupt}
-            onGone={() => land(messageButton.current)}
+            onGone={() => {
+              // The form hides the message button, so the row's own hand-back
+              // has nowhere to land: the section's heading takes the keyboard
+              // (Ruling R6b).
+              if (messageButton.current === null) {
+                landInPanel(headingId)
+              } else {
+                land(messageButton.current)
+              }
+            }}
           />
         ) : null}
       </div>

@@ -1,7 +1,7 @@
-import { createContext, useContext } from 'react'
+import { createContext, useContext, type RefObject } from 'react'
 
 import type { Toasts } from '../app/toasts'
-import { land } from '../interactions/focus'
+import { land, useFocusLeave } from '../interactions/focus'
 import type { AppState, AppStore } from '../store/app'
 import type { Store } from '../store/store'
 import type { PanelApi } from './api'
@@ -40,6 +40,17 @@ export function panelToggle(): HTMLElement | null {
 // heading is in a panel that no longer shows. A heading that cannot take
 // the focus leaves the active element where it was, which is how that is
 // told apart from one that can.
+// useGone hands a section's heading the keyboard when a row goes with the
+// focus inside it: a task or a teammate can leave the board, a job its list,
+// and no blur follows the removal (Rulings R6b, M27).
+export function useGone(headingId: string, node: RefObject<HTMLElement | null>): void {
+  useFocusLeave(node, (held) => {
+    if (held) {
+      queueMicrotask(() => landInPanel(headingId))
+    }
+  })
+}
+
 export function landInPanel(headingId: string): void {
   const heading = document.getElementById(headingId)
   heading?.focus()

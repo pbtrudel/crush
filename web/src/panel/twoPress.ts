@@ -21,7 +21,6 @@ export interface TwoPress {
 }
 
 interface Phase {
-  key: string
   state: Exclude<TwoPressState, 'idle'>
   // attempt names the action this phase belongs to, so an answer only
   // settles the press that asked for it.
@@ -31,69 +30,130 @@ interface Phase {
   settled: boolean
 }
 
-// useTwoPress is DSH's two-press stop (ui-jobs JobsSection at the pin): one
-// arm for the whole section, keyed by row, so arming a row disarms any
-// other. The arm runs out after twoPressMs. A pending stop lasts until its
-// own request answers -- fetchWithin's deadline bounds it -- and only then
-// does the row show what happened: a refusal keeps the failed hint for
-// twoPressFailMs, and a success waits that long for the row's frame before
-// offering the stop again (Rulings R20, R21). stoppable is the set of rows
-// that can still act: a row that leaves it (a teammate that stops running, a
-// job that settles) is disarmed.
+const noPhases: ReadonlyMap<string, Phase> = new Map()
+
+function without(phases: ReadonlyMap<string, Phase>, key: string): ReadonlyMap<string, Phase> {
+  if (!phases.has(key)) {
+    return phases
+  }
+  const next = new Map(phases)
+  next.delete(key)
+  return next
+}
+
+// waiting is how long a phase lasts on its own, or null while it waits for
+// something else: a pending stop waits for its request, and that request's
+// own deadline bounds it.
+function waiting(phase: Phase): number | null {
+  if (phase.state === 'armed') {
+    return twoPressMs
+  }
+  return phase.state === 'failed' || phase.settled ? twoPressFailMs : null
+}
+
+// useTwoPress is DSH's two-press stop (ui-jobs JobsSection at the pin) with
+// the one change the panel needs: one arm for the whole section, keyed by
+// row, so arming a row disarms any other -- but a row whose stop is already
+// in flight stays pending until its request answers, even while another row
+// is armed (Ruling R22). The arm runs out after twoPressMs; a refusal keeps
+// the failed hint for twoPressFailMs, and a success waits that long for the
+// row's frame before the stop is offered again (Rulings R20, R21).
+// stoppable is the set of rows that can still act: a row that leaves it (a
+// teammate that stops running, a job that settles) is disarmed.
 export function useTwoPress(stoppable: ReadonlySet<string>): TwoPress {
-  const [phase, setPhase] = useState<Phase | undefined>(undefined)
+  const [phases, setPhases] = useState(noPhases)
   const attempts = useRef(0)
+  const timers = useRef(new Map<string, number>())
 
   // The disarm is its own effect: the set changes on every team frame, and a
   // timer restarted with it would never run out (Ruling R21).
   useEffect(() => {
-    if (phase !== undefined && !stoppable.has(phase.key)) {
-      setPhase(undefined)
-    }
-  }, [phase, stoppable])
+    setPhases((current) => {
+      const gone = [...current.keys()].filter((key) => !stoppable.has(key))
+      return gone.reduce(without, current)
+    })
+  }, [stoppable])
 
-  // The timers read the phase alone. An armed row waits twoPressMs for its
-  // confirming press; a pending one waits for its request and nothing else;
-  // a failed one, or one that took but has no frame yet, keeps the row's
-  // answer for twoPressFailMs.
+  // One timer per row, started when its phase first needs one and cleared
+  // when the phase goes -- never restarted by a frame that leaves the phase
+  // alone (Ruling R21).
   useEffect(() => {
-    if (phase === undefined || (phase.state === 'pending' && !phase.settled)) {
-      return
+    for (const [key, timer] of timers.current) {
+      const phase = phases.get(key)
+      if (phase !== undefined && waiting(phase) !== null) {
+        continue
+      }
+      window.clearTimeout(timer)
+      timers.current.delete(key)
     }
-    const timer = window.setTimeout(
-      () => setPhase(undefined),
-      phase.state === 'armed' ? twoPressMs : twoPressFailMs,
-    )
-    return () => window.clearTimeout(timer)
-  }, [phase])
+    for (const [key, phase] of phases) {
+      if (timers.current.has(key)) {
+        continue
+      }
+      const wait = waiting(phase)
+      if (wait === null) {
+        continue
+      }
+      timers.current.set(
+        key,
+        window.setTimeout(() => {
+          timers.current.delete(key)
+          setPhases((current) => without(current, key))
+        }, wait),
+      )
+    }
+  })
 
-  const stateOf = useCallback(
-    (key: string): TwoPressState => (phase !== undefined && phase.key === key ? phase.state : 'idle'),
-    [phase],
+  // No timer outlives the section that owns it.
+  useEffect(
+    () => () => {
+      for (const timer of timers.current.values()) {
+        window.clearTimeout(timer)
+      }
+      timers.current.clear()
+    },
+    [],
   )
+
+  const stateOf = useCallback((key: string): TwoPressState => phases.get(key)?.state ?? 'idle', [phases])
 
   const press = useCallback(
     (key: string, action: () => Promise<boolean>) => {
-      if (phase?.key === key && phase.state === 'pending') {
+      const phase = phases.get(key)
+      if (phase?.state === 'pending') {
         return
       }
-      if (phase?.key !== key || phase.state !== 'armed') {
-        setPhase({ key, state: 'armed', attempt: attempts.current, settled: false })
+      if (phase?.state !== 'armed') {
+        // One arm for the section: the other arms and hints go, but a stop
+        // already in flight keeps its row pending (Ruling R22).
+        setPhases((current) => {
+          const next = new Map(
+            [...current].filter(([other, entry]) => other === key || entry.state === 'pending'),
+          )
+          next.set(key, { state: 'armed', attempt: attempts.current, settled: false })
+          return next
+        })
         return
       }
       attempts.current += 1
       const attempt = attempts.current
-      setPhase({ key, state: 'pending', attempt, settled: false })
+      setPhases((current) => new Map(current).set(key, { state: 'pending', attempt, settled: false }))
       const answer = (took: boolean) => {
-        setPhase((current) =>
-          current?.key === key && current.state === 'pending' && current.attempt === attempt
-            ? { key, state: took ? 'pending' : 'failed', attempt, settled: took }
-            : current,
-        )
+        setPhases((current) => {
+          const entry = current.get(key)
+          if (entry?.state !== 'pending' || entry.attempt !== attempt) {
+            return current
+          }
+          return new Map(current).set(key, {
+            state: took ? 'pending' : 'failed',
+            attempt,
+            settled: took,
+          })
+        })
       }
       action().then(answer, () => answer(false))
     },
-    [phase],
+    [phases],
   )
   return { stateOf, press }
 }
