@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import DiffView from './DiffView'
@@ -14,5 +14,24 @@ describe('DiffView', () => {
     const pre = container.querySelector('pre')
     expect(pre).toHaveAttribute('tabindex', '0')
     expect(pre).toHaveAttribute('aria-label', 'Diff')
+  })
+
+  // Whole mode leaves the lines to its reader, which bounds them itself:
+  // the side panel's review tab draws a diff from a file's first version to
+  // its latest, and a "Show all 40 lines" there would need a second click
+  // for a diff the reader asked to see.
+  it('draws every line it is given in whole mode, and wraps on request', () => {
+    const lines = Array.from({ length: 60 }, (_, index) => ({
+      kind: 'add' as const,
+      text: `line ${index}`,
+      oldNumber: null,
+      newNumber: index + 1,
+    }))
+    const { container, rerender } = render(<DiffView lines={lines} whole />)
+    expect(container.querySelectorAll('[data-kind="add"]')).toHaveLength(60)
+    expect(screen.queryByRole('button', { name: /Show all/ })).toBeNull()
+    expect(container.querySelector('pre')?.hasAttribute('data-wrap')).toBe(false)
+    rerender(<DiffView lines={lines} whole wrap />)
+    expect(container.querySelector('pre')?.getAttribute('data-wrap')).toBe('true')
   })
 })

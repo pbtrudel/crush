@@ -73,15 +73,19 @@ type FileSummary struct {
 // FileDiff is the diff between two versions of one edited path. From and
 // To are positions in the tree's history, the same numbering as
 // FileSummary.VersionIDs. Truncated answers carry only the unified text.
+// UnifiedCut reports that the unified text itself lost its tail to the
+// cap, which the text alone cannot show: a cut that lands between hunks
+// leaves every hunk it holds whole.
 type FileDiff struct {
-	Path      string `json:"path"`
-	From      int64  `json:"from"`
-	To        int64  `json:"to"`
-	Old       string `json:"old"`
-	New       string `json:"new"`
-	Unified   string `json:"unified"`
-	Language  string `json:"language"`
-	Truncated bool   `json:"truncated"`
+	Path       string `json:"path"`
+	From       int64  `json:"from"`
+	To         int64  `json:"to"`
+	Old        string `json:"old"`
+	New        string `json:"new"`
+	Unified    string `json:"unified"`
+	Language   string `json:"language"`
+	Truncated  bool   `json:"truncated"`
+	UnifiedCut bool   `json:"unified_cut"`
 }
 
 var errUnknownVersion = errors.New("version is not in this file's history")
@@ -339,6 +343,7 @@ func buildDiff(path string, a, b history.File, fromIdx, toIdx int64) FileDiff {
 	if len(d.Old)+len(d.New)+len(d.Unified) > maxDiffBytes {
 		d.Old, d.New, d.Truncated = "", "", true
 		d.Unified = truncateLines(d.Unified, maxDiffBytes)
+		d.UnifiedCut = len(d.Unified) < len(unified)
 	}
 	return d
 }

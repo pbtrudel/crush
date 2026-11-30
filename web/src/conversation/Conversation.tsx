@@ -9,6 +9,7 @@ import { isTurnActive } from '../chat/toolStatus'
 import { turnFooters } from '../chat/turns'
 import { useResults } from '../chat/useResults'
 import UsageSummary, { type Usage } from '../chat/UsageSummary'
+import RightToggle from '../right/RightToggle'
 import type { WireMessage } from '../store/app'
 import EndOfTurn, { retryReason } from './EndOfTurn'
 import type { FollowHold } from './followHold'
@@ -384,7 +385,10 @@ function Log({
     <section className={styles.conversation} aria-label="Conversation">
       <header className={styles.header}>
         <h1 className={styles.title}>{title === '' ? untitled : title}</h1>
-        {usage !== null ? <UsageSummary usage={usage} /> : null}
+        <div className={styles.headerEnd}>
+          {usage !== null ? <UsageSummary usage={usage} /> : null}
+          <RightToggle />
+        </div>
       </header>
       <div className={styles.body}>
         <TurnRail marks={marks} active={activeTurn} onJump={jumpToTurn} />

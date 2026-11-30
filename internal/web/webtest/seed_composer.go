@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,22 +44,7 @@ var composerFiles = map[string]string{
 // its files.
 func SeedComposer(f *Fake, clock time.Time) error {
 	for rel, content := range composerFiles {
-		path := filepath.Join(f.WorkDir, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return err
-		}
-		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-		if errors.Is(err, os.ErrExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		_, err = file.WriteString(content)
-		if closeErr := file.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
+		if err := writeFixture(f.WorkDir, rel, []byte(content)); err != nil {
 			return err
 		}
 	}

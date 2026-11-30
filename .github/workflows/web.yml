@@ -51,10 +51,9 @@ jobs:
 
   e2e:
     runs-on: ubuntu-26.04
-    # The suite is two spec files on one worker, so it is one job: sharding it
-    # multiplied the setup cost by three for no wall-clock gain. 25 minutes
-    # covers setup, the webfake build, the browser install and a slow test with
-    # margin.
+    # The suite runs on one worker, so it is one job: sharding it multiplied
+    # the setup cost by three for no wall-clock gain. 25 minutes covers setup,
+    # the webfake build, the browser install and a slow test with margin.
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

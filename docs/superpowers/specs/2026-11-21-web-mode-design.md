@@ -264,8 +264,10 @@ session (including child subagent sessions):
 
 `GET /sessions/{sid}/files/diff?path=...&from=<version>&to=<version>` returns
 `{"old": "...", "new": "...", "unified": "...", "language": "go",
-"truncated": false}`. Defaults: first to latest version. Payloads over 1 MB
-return `truncated: true` and only the unified diff. Paths are validated
+"truncated": false, "unified_cut": false}`. Defaults: first to latest version.
+Payloads over 1 MB return `truncated: true` and only the unified diff, and
+`unified_cut: true` says that unified text itself was cut at the cap, so a
+client can tell a complete diff from a partial one. Paths are validated
 against the session's history set, never read from arbitrary disk locations.
 
 ## 3. Visual language

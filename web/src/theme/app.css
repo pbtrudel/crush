@@ -10,6 +10,7 @@
   --crush-layout-sidebar-default: 280px;
   --crush-layout-sidebar-rail: 56px;
   --crush-layout-right-default: 45vw;
+  --crush-layout-right-min: 320px;
   --crush-layout-right-max: 70vw;
   --crush-layout-center-min: 400px;
   --crush-layout-banner-height: 30px;

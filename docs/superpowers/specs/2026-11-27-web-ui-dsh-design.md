@@ -378,6 +378,49 @@ languages, KaTeX and Lexical plugins load lazily.
   passphrase after the dialog closes, and the IME and screen reader passes
   M3 deferred are still owed for the cards, the dialogs and the notices.
 
+### Known limitations (M5)
+
+- The file tree has no file watch: it reads its levels again on Refresh,
+  on the open session's file events and at its runs' ends, so a file
+  changed outside Crush shows after a refresh.
+- The review tab shows each file from its first version to its latest
+  in the session and its subagents, unified only (no split view, no
+  version range); a diff over 5,000 lines shows its head, a diff over
+  the 1 MiB answer cap shows the cut unified text (the JSON names
+  `unified_cut`), and a side over 8 MiB has no diff.
+- A preview draws the first 512 KiB or 5,000 lines of a text, highlights
+  only under the chat's 16 KiB cap, and does not follow its file until
+  Reload. Text must be UTF-8: a UTF-16 file reads as binary, and a
+  Markdown document formats only near its first 32 KiB.
+- Tabs do not drag and panes do not float; a tab moves with "Move the
+  tab to the other pane". A tab's close mark is pointer-only; the
+  keyboard closes a tab with Delete. Tabs beyond the 20-tab cap close the
+  leftmost inactive tab silently.
+- The side panel belongs to a session: with none open there is no
+  panel. Its width is not saved; its layout is, per session, in the
+  browser.
+- The search matches names, or paths when the query holds a slash, by
+  substring: at most 200 matches, within 3 s and 200,000 entries.
+  Ignored folders are not searched, while the tree lists them greyed.
+- A name the gateway refuses — a `\` or a leading letter and `:` on
+  Linux — is listed but never opens (R13, R18).
+- Tool and history paths are matched against the working directory with
+  `/` separators, so on Windows the chat's file rows offer no side panel
+  actions; a working directory that differs from the resolved path the
+  tools report (`/var` against `/private/var`) misses the same way.
+- History is keyed by `SmartJoin(working_dir, path)`, so a tool path that
+  reaches the file another way — through a second symlink, with `./`,
+  `..` or a trailing slash, or through `~` — makes "Review the changes"
+  say the file has no changes yet, and the preview and the review miss
+  it.
+- The workspace routes serve hidden and ignored files (`.env`,
+  `.git/config`) behind the token, as the agent and the TUI read them;
+  the tree greys an ignored entry, it does not refuse it.
+- Neither the sidebar nor the side panel can be resized while the wide
+  overlay stands; the sidebar still collapses. No width or split drag has
+  a single-pointer alternative (WCAG 2.2 2.5.7), as for M1's sidebar
+  resizer (Ruling R14).
+
 ## Error handling
 
 - Stream: reconnect with backoff; a connection banner shows reconnecting and
@@ -387,8 +430,17 @@ languages, KaTeX and Lexical plugins load lazily.
   them as toasts or inline rows next to the failing action.
 - Deleting a running session, or one shown in the terminal, is refused
   server-side as today; the UI shows the reason.
-- `GET /api/workspace/file` rejects paths outside the working directory and
-  files above a size cap (32 MiB) with explicit errors.
+- The workspace routes refuse with explicit codes: 400 `bad_path` (a NUL
+  byte), 403 `outside_workspace` (an absolute path, a `..` escape, a
+  symlink that resolves outside, or a Windows spelling: a backslash or a
+  drive letter with its colon), 404 `not_found`, 400 `not_a_file` or
+  `not_a_directory`, 413 `file_too_large` (over 32 MiB, refused from the
+  file's stat before any read), 415 `unsupported_type` (anything but
+  UTF-8 text, an SVG that is text, or a PNG, JPEG, GIF, WebP, BMP or ICO
+  whose bytes match its name) and, on the search route, 400 `bad_query`
+  (a NUL byte or a query over 256 characters). A file answer carries its
+  own `default-src 'none'; sandbox` policy and `Content-Disposition:
+  attachment`.
 
 ## Testing
 

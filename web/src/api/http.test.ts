@@ -111,6 +111,34 @@ describe('ApiClient', () => {
     })
   })
 
+  it('reads a raw answer with its type and the bearer header', async () => {
+    const fetchImpl = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response('# Guide\n', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }),
+    )
+    const client = new ApiClient({ storage: memoryStorage({ 'crush.token': 't' }), fetchImpl })
+    const { type, blob } = await client.getBlob('/api/workspace/file?path=a.md')
+    expect(type).toBe('text/plain; charset=utf-8')
+    expect(await blob.text()).toBe('# Guide\n')
+    const init = fetchImpl.mock.calls[0][1]
+    expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer t')
+    expect(init?.method).toBe('GET')
+  })
+
+  it('throws the gateway refusal of a raw read', async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ error: 'the path is outside the working directory', code: 'outside_workspace' }), {
+          status: 403,
+        }),
+    )
+    const client = new ApiClient({ storage: memoryStorage({ 'crush.token': 't' }), fetchImpl })
+    await expect(client.getBlob('/api/workspace/file?path=..')).rejects.toMatchObject({
+      status: 403,
+      code: 'outside_workspace',
+    })
+  })
+
   it('turns an error envelope into an HttpError', async () => {
     const client = new ApiClient({
       storage: memoryStorage(),
@@ -238,6 +266,23 @@ describe('request deadlines', () => {
     const client = new ApiClient({ storage: memoryStorage({ 'crush.token': 't' }), fetchImpl })
     await expect(client.send('POST', '/api/x', {}, { timeoutMs: 1000 })).rejects.toMatchObject({ status: 400 })
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('puts a deadline on a raw read too', async () => {
+    vi.useFakeTimers()
+    const client = new ApiClient({ storage: memoryStorage({ 'crush.token': 't' }), fetchImpl: hanging() })
+    const read = client.getBlob('/api/workspace/file?path=a', { timeoutMs: 1000 })
+    const settled = expect(read).rejects.toMatchObject({ status: 0, code: timeoutCode, message: timeoutText })
+    await vi.advanceTimersByTimeAsync(1000)
+    await settled
+  })
+
+  it("keeps the caller's own abort of a raw read an abort", async () => {
+    const client = new ApiClient({ storage: memoryStorage({ 'crush.token': 't' }), fetchImpl: hanging() })
+    const controller = new AbortController()
+    const read = client.getBlob('/api/workspace/file?path=a', { signal: controller.signal, timeoutMs: 60_000 })
+    controller.abort()
+    await expect(read).rejects.toMatchObject({ name: 'AbortError' })
   })
 
   it('says what the route asked for when the deadline fires', async () => {

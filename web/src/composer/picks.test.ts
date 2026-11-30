@@ -257,13 +257,8 @@ describe('skillFiles', () => {
     const files = await skillFiles({ attachSkill: async (name: string) => ({ name: `${name}.md`, mime_type: 'text/markdown', content: '# Go tests' }) } as ComposerApi, ['go-tests'])
     expect(files[0].name).toBe('go-tests.md')
     expect(files[0].type).toBe('text/markdown')
-    // jsdom's Blob has no text(): read the file the way the browser sends
-    // it, through a reader.
-    const text = await new Promise<string>((resolve) => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(String(reader.result))
-      reader.readAsText(files[0])
-    })
-    expect(text).toBe('# Go tests')
+    // The test setup gives jsdom's Blob the text() a browser has, so the
+    // file reads the way production reads it.
+    expect(await files[0].text()).toBe('# Go tests')
   })
 })

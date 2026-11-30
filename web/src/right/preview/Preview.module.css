@@ -1,0 +1,203 @@
+/* Adapted from DeepSeek Harness
+ * packages/client/ui-sidebar-documentpreview/src/client/code/CodeBody.module.css
+ * at 4b399c39a6d1479cd84ca591b4d7c88e24d38a96 (MIT; see
+ * web/THIRD_PARTY_NOTICES.md). Kept: a renderer that fills the pane, the
+ * code on the pane's own ground with 16px around it, one scrollport whose
+ * scrollbar starts below the banner, pre by default and pre-wrap with
+ * anywhere breaks when wrapping. Changed: Crush's CodeBlock draws the code
+ * (its card, gutter and copy button), so the rules reach into it through
+ * element selectors; a header with the path, the size and Reload, a
+ * status line and a toolbar were added; the inks are local properties
+ * pinned by theme/rightColors.test.ts. */
+.preview {
+  --preview-surface: var(--dsw-alias-bg-base);
+  --preview-path-fg: var(--dsw-alias-label-secondary);
+  --preview-meta-fg: var(--dsw-alias-label-tertiary);
+  --preview-status-fg: var(--dsw-alias-label-secondary);
+  --preview-tool-fg: var(--dsw-alias-label-secondary);
+  --preview-tool-hover-bg: var(--dsw-alias-markdown-tag);
+  --preview-toggle-fg: var(--dsw-alias-label-primary);
+  --preview-toggle-on-bg: var(--dsw-alias-markdown-tag);
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--preview-surface);
+}
+
+.header {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  box-sizing: border-box;
+  height: 38px;
+  padding: 0 6px 0 16px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+}
+
+.path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--preview-path-fg);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta {
+  flex: none;
+  color: var(--preview-meta-fg);
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+}
+
+.tool {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--preview-tool-fg);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .tool:hover {
+    background: var(--preview-tool-hover-bg);
+  }
+}
+
+.status {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: 0;
+  padding: 16px;
+  color: var(--preview-status-fg);
+  font-size: 13px;
+}
+
+.statusText {
+  margin: 0;
+}
+
+.retry,
+.toggle {
+  padding: 2px 8px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--preview-toggle-fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.toggle[aria-pressed='true'] {
+  background: var(--preview-toggle-on-bg);
+}
+
+.tool:focus-visible,
+.retry:focus-visible,
+.toggle:focus-visible,
+.scroll:focus-visible,
+.document:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+
+.code {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.toolbar {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  padding: 6px 10px 0;
+}
+
+.note {
+  margin: 0;
+  padding: 6px 16px 0;
+  color: var(--preview-meta-fg);
+  font-size: 12px;
+}
+
+/* One scroll region: CodeBlock's card grows to its content and its own
+ * pre stops scrolling, so the region that scrolls is this focusable one.
+ * It is the query container a banner's width is measured against. */
+.scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 10px 16px;
+  container-type: inline-size;
+}
+
+.scroll > div {
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 100%;
+  overflow: visible;
+}
+
+/* The card is as wide as its longest line, so its banner would sit off to
+ * the right with the line: the banner is the region's visible width, on the
+ * card's own fill, and sticks to the left edge as the lines pass under it. */
+.scroll > div > div:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  width: 100cqw;
+  background: inherit;
+}
+
+.scroll pre {
+  overflow: visible;
+}
+
+.code[data-wrap='true'] .scroll > div {
+  width: auto;
+}
+
+.code[data-wrap='true'] .scroll pre > code > span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.document {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 16px 16px;
+}
+
+/* A rendered document is the one scroll region a Markdown preview has, and
+ * the one that takes the focus. The chat lets a fenced block, display math
+ * and a table scroll on their own; here they cannot, so no nested
+ * unfocusable scrollport is left (axe's scrollable-region-focusable, both
+ * themes), and a fenced line wraps instead of running off to the right. */
+.document pre,
+.document [data-math='display'],
+.document div:has(> table) {
+  overflow: visible;
+}
+
+.document pre > code > span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

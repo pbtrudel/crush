@@ -12,6 +12,7 @@ import OutputBlock, { ToolSection } from '../OutputBlock'
 import { useReveal } from '../reveal'
 import styles from '../Tools.module.css'
 import type { ToolBodyProps, ToolView } from '../view'
+import PanelActions from './PanelActions'
 
 // maxCodeLines bounds the file text a collapsed read or write view draws: the
 // bound an output block gets, so one huge file cannot stall the log.
@@ -79,12 +80,15 @@ function ReadBody({ call, input, result }: ToolBodyProps) {
   }
   const path = stringField(metadata, 'file_path') || stringField(input, 'file_path')
   return (
-    <CodeFile
-      code={content}
-      language={languageForPath(path)}
-      lineStart={(numberField(input, 'offset') ?? 0) + 1}
-      revealKey={`${call.id}:code`}
-    />
+    <>
+      <CodeFile
+        code={content}
+        language={languageForPath(path)}
+        lineStart={(numberField(input, 'offset') ?? 0) + 1}
+        revealKey={`${call.id}:code`}
+      />
+      <PanelActions path={path} />
+    </>
   )
 }
 
@@ -180,6 +184,11 @@ function EditBody({ call, input, result }: ToolBodyProps) {
     [environment, call.id, filePair, callPairs],
   )
   const newText = after !== '' ? after : lastNewString(input)
+  const path = stringField(input, 'file_path')
+  // Task 13 carry: neither action is offered before the call answers. A call
+  // still waiting on its permission has no result yet, and a denied one
+  // changed nothing (its error branch below returns before them).
+  const actions = result === undefined ? null : <PanelActions path={path} review />
   if (isError) {
     return <ErrorSection content={result?.content ?? ''} revealKey={`${call.id}:error`} />
   }
@@ -195,10 +204,16 @@ function EditBody({ call, input, result }: ToolBodyProps) {
             <OutputBlock text={newText} revealKey={`${call.id}:new`} />
           </ToolSection>
         )}
+        {actions}
       </>
     )
   }
-  return <DiffView lines={diffed.lines} revealKey={`${call.id}:diff`} />
+  return (
+    <>
+      <DiffView lines={diffed.lines} revealKey={`${call.id}:diff`} />
+      {actions}
+    </>
+  )
 }
 
 function editSummary(input: ToolInput | null, result: ToolBodyProps['result']): string {
@@ -213,24 +228,35 @@ export const multiEditView: ToolView = { title: () => 'Edit', summary: editSumma
 function WriteBody({ call, input, result }: ToolBodyProps) {
   const patch = stringField(parseInput(result?.metadata ?? ''), 'diff')
   const lines = useMemo(() => diffFromPatch(patch), [patch])
+  const path = stringField(input, 'file_path')
+  // Task 13 carry: a write still waiting on its permission offers nothing
+  // to open, and a denied one returns its error before any action.
+  const actions = result === undefined ? null : <PanelActions path={path} review />
   if (result?.isError) {
     return <ErrorSection content={result.content} revealKey={`${call.id}:error`} />
   }
   if (lines.length > 0) {
-    return <DiffView lines={lines} revealKey={`${call.id}:diff`} />
+    return (
+      <>
+        <DiffView lines={lines} revealKey={`${call.id}:diff`} />
+        {actions}
+      </>
+    )
   }
   // The content arrives one token at a time; previewing half of it would
   // show a file that is not the one the model is writing.
   if (!call.finished) {
     return <p className={styles.note}>Writing…</p>
   }
-  const path = stringField(input, 'file_path')
   return (
-    <CodeFile
-      code={stringField(input, 'content')}
-      language={languageForPath(path)}
-      revealKey={`${call.id}:code`}
-    />
+    <>
+      <CodeFile
+        code={stringField(input, 'content')}
+        language={languageForPath(path)}
+        revealKey={`${call.id}:code`}
+      />
+      {actions}
+    </>
   )
 }
 

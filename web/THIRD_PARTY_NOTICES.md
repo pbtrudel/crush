@@ -31,6 +31,27 @@ its header comment and lists what changed:
   (`packages/client/ui-approval/src/client/ApprovalPanel.module.css`).
 - `web/src/interactions/QuestionCard.module.css`
   (`packages/client/ui-user-questions/src/client/QuestionComposer.module.css`).
+- `web/src/right/Dock.module.css`
+  (`packages/client/ui-dockkit/src/components/dockkit.module.css`).
+- `web/src/right/GuideTab.module.css`
+  (`packages/client/ui-sidebar-right/src/client/tabs/guide/GuideBody.module.css`).
+- `web/src/right/files/FileTree.module.css`
+  (`packages/client/ui-sidebar-files/src/client/FileTree.module.css`).
+- `web/src/right/files/FilesTab.module.css`
+  (`packages/client/ui-sidebar-files/src/client/FilesBody.module.css`).
+- `web/src/right/files/searchTree.ts`
+  (`packages/client/ui-sidebar-files/src/client/search-tree.ts`).
+- `web/src/right/preview/suffix.ts`
+  (`packages/client/ui-sidebar-documentpreview/src/client/document/suffix.ts`).
+- `web/src/right/preview/Preview.module.css`
+  (`packages/client/ui-sidebar-documentpreview/src/client/code/CodeBody.module.css`).
+- `web/src/right/preview/ImagePreview.module.css`
+  (`packages/client/ui-sidebar-documentpreview/src/client/image/ImageBody.module.css`).
+- `web/src/right/preview/pan.ts`
+  (`packages/client/ui-sidebar-documentpreview/src/client/image/pan.ts`).
+- `web/src/right/review/ReviewTab.module.css`
+  (`packages/client/ui-deliverables/src/client/ReviewTab.module.css` and
+  `packages/client/ui-deliverables/src/client/FileDiff.module.css`).
 
 MIT License
 

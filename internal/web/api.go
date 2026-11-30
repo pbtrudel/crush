@@ -55,6 +55,7 @@ func (g *Gateway) registerAPI(api *http.ServeMux) {
 	g.route(api, "POST /api/questions/cancel", g.handleQuestionCancel)
 	g.registerPromptRoutes(api)
 	g.route(api, "GET /api/complete/files", g.handleCompleteFiles)
+	g.registerWorkspaceRoutes(api)
 	g.route(api, "POST /api/team/members/{member}/message", g.handleTeamMessage)
 	g.route(api, "POST /api/team/members/{member}/interrupt", g.handleTeamInterrupt)
 	g.registerCommandRoutes(api)

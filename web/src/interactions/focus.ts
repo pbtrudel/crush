@@ -33,8 +33,9 @@ function shownEditor(): HTMLElement | null {
 }
 
 // dockCard is the root of the request the dock shows: the card that stands
-// in for the concealed composer.
-function dockCard(): HTMLElement | null {
+// in for the concealed composer, and what a side panel that goes while such
+// a card arrives hands the keyboard to (Ruling R17).
+export function dockCard(): HTMLElement | null {
   return document.querySelector<HTMLElement>('[data-interactions] section[tabindex="-1"]')
 }
 

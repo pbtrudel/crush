@@ -127,6 +127,33 @@ describe('App', () => {
     expect(screen.getByText('/web')).toBeInTheDocument()
   })
 
+  // Ruling R7: the header toggle is always there while a session is open,
+  // so the focus always has a place to go back to; with no session there
+  // is no panel to open (R6).
+  it('offers the side panel toggle only while a session is open', () => {
+    render(<App />)
+    expect(screen.queryByRole('button', { name: 'Side panel' })).toBeNull()
+  })
+
+  it('opens the side panel from the header toggle', async () => {
+    const store = createAppStore(memoryStorage())
+    store.set({ sessions: [sessionRow()], selectedSessionId: 's1' })
+    vi.mocked(useGateway).mockReturnValue(gateway({ store }))
+    render(<App />)
+    const toggle = screen.getByRole('button', { name: 'Side panel' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(await screen.findByRole('tab', { name: 'New tab' })).toBeInTheDocument()
+    expect(screen.getByRole('complementary', { name: 'Side panel' })).toContainElement(
+      screen.getByRole('tab', { name: 'New tab' }),
+    )
+    // The header toggle stays while the panel shows, and closes it again.
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('complementary', { name: 'Side panel' })).toBeNull()
+  })
+
   it('no longer draws the M1 alert row', () => {
     render(<App />)
     expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull()
