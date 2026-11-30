@@ -6,7 +6,15 @@ export interface ShortcutEntry {
   id: string
   group: ShortcutGroup
   label: string
+  // macLabel replaces label on macOS when the two platforms word a row
+  // differently: the word-move chord's Ctrl note is desktop only.
+  macLabel?: string
   keys: string[][]
+}
+
+// entryLabel answers the words a row shows on this platform.
+export function entryLabel(entry: ShortcutEntry, mac: boolean): string {
+  return mac && entry.macLabel !== undefined ? entry.macLabel : entry.label
 }
 
 export const groupTitles: Record<ShortcutGroup, string> = {
@@ -75,6 +83,7 @@ export const shortcutCatalog: readonly ShortcutEntry[] = [
     id: 'composer.word',
     group: 'composer',
     label: 'Move a word at a time, over a chip (Ctrl+arrow too)',
+    macLabel: 'Move a word at a time, over a chip',
     keys: [
       ['Alt', '←'],
       ['Alt', '→'],
@@ -198,6 +207,6 @@ export function matchShortcuts(
     const keys = entry.keys
       .map((chord) => chord.map((part) => keyLabel(part, mac)).join('+'))
       .join(' ')
-    return `${entry.label} ${keys}`.toLowerCase().includes(needle)
+    return `${entryLabel(entry, mac)} ${keys}`.toLowerCase().includes(needle)
   })
 }

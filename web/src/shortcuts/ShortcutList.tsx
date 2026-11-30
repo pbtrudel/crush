@@ -1,6 +1,6 @@
 import { useId } from 'react'
 
-import { groupTitles, keyLabel, type ShortcutEntry, type ShortcutGroup } from './catalog'
+import { entryLabel, groupTitles, keyLabel, type ShortcutEntry, type ShortcutGroup } from './catalog'
 import styles from './Reference.module.css'
 
 // order is the reference's reading order; a group with no row left draws
@@ -54,7 +54,7 @@ function Group({
       <ul className={styles.rows}>
         {rows.map((entry) => (
           <li key={entry.id} className={styles.row}>
-            <span className={styles.label}>{entry.label}</span>
+            <span className={styles.label}>{entryLabel(entry, mac)}</span>
             <span className={styles.chords}>
               {entry.keys.map((chord) => (
                 <span key={chord.join('+')} className={styles.chord}>

@@ -59,6 +59,9 @@ describe('AppFrame', () => {
   // shell when it goes (M6).
   it('starts the drawer and the overlay at the top bar height', () => {
     expect(rule(frameCss, '.topbar', 'height')).toBe('var(--crush-layout-topbar-height)')
+    expect(rule(frameCss, '.topbar', 'box-sizing'), 'the border sits inside the height').toBe(
+      'border-box',
+    )
     expect(rule(frameCss, ".frame[data-drawer='true'] .sidebar", 'inset')).toBe(
       'var(--crush-layout-topbar-height) auto 0 0',
     )

@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { groupTitles, keyLabel, matchShortcuts, shortcutCatalog, type ShortcutGroup } from './catalog'
+import {
+  entryLabel,
+  groupTitles,
+  keyLabel,
+  matchShortcuts,
+  shortcutCatalog,
+  type ShortcutGroup,
+} from './catalog'
 
 describe('the shortcut catalog', () => {
   it('names the platform modifier', () => {
@@ -65,6 +72,16 @@ describe('the shortcut catalog', () => {
       ['Enter'],
       ['Space'],
     ])
+  })
+
+  // macOS takes the option key for a word at a time: the row drops its Ctrl
+  // note there (Task 18 carry).
+  it('drops the Ctrl note from the word row on macOS', () => {
+    const word = shortcutCatalog.find((entry) => entry.id === 'composer.word')
+    expect(word).toBeDefined()
+    expect(entryLabel(word!, true)).not.toMatch(/Ctrl/)
+    expect(entryLabel(word!, false)).toMatch(/Ctrl/)
+    expect(entryLabel(shortcutCatalog[0], true)).toBe('Show the keyboard shortcuts')
   })
 
   it('matches a description or a key, case aside', () => {

@@ -7,8 +7,10 @@
   flex-direction: column;
 }
 
-/* The narrow top bar: only the sidebar opener, under 768px. */
+/* The narrow top bar: only the sidebar opener, under 768px. Its border sits
+ * inside the height, so the bar is exactly as tall as the variable. */
 .topbar {
+  box-sizing: border-box;
   display: flex;
   flex: none;
   align-items: center;

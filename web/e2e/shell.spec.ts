@@ -96,6 +96,10 @@ test('opens the drawer at 375px and returns focus to the opener', async ({ page,
   await page.goto(app.launchUrl)
   const opener = page.getByRole('button', { name: 'Open sidebar' })
   await expect(opener).toBeVisible()
+  // The bar is exactly as tall as the layout variable: its border sits
+  // inside the 30px (Task 18 carry).
+  const bar = page.locator('[data-topbar]')
+  expect(await bar.evaluate((el) => Math.round(el.getBoundingClientRect().height))).toBe(30)
   const panel = page.getByTestId('sidebar-panel')
   await expect(panel).not.toBeVisible()
 
