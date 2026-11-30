@@ -1,6 +1,6 @@
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual'
 import { clsx } from 'clsx'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { SessionStatus, WebError } from '../api/wire'
 import MessageView, { drawsNothing } from '../chat/MessageView'
@@ -13,9 +13,11 @@ import SessionPanelHost from '../panel/SessionPanelHost'
 import SessionPanelToggle from '../panel/SessionPanelToggle'
 import RightToggle from '../right/RightToggle'
 import type { WireMessage } from '../store/app'
+import { ToolEnvironmentContext } from '../tools/environment'
 import EndOfTurn, { retryReason } from './EndOfTurn'
 import type { FollowHold } from './followHold'
 import ReplyStatus from './ReplyStatus'
+import { ConversationRevealContext, type ConversationReveal } from './reveal'
 import { anchoredScrollTop, isAtEnd, prependedCount } from './scroll'
 import TurnRail from './TurnRail'
 import { turnMarks, type TurnMark } from './turns'
@@ -330,6 +332,55 @@ function Log({
     [virtualizer],
   )
 
+  // reveal brings a call into view for the session panel. The row is
+  // virtualized, so the focus waits for the frame that mounts its header.
+  const environment = useContext(ToolEnvironmentContext)
+  const drawnRef = useRef(drawn)
+  drawnRef.current = drawn
+  const [revealing, setRevealing] = useState<{ callId: string; count: number } | null>(null)
+  const reveal = useMemo<ConversationReveal>(
+    () => ({
+      reveal: (messageId, callId) => {
+        const index = drawnRef.current.findIndex((entry) => entry.id === messageId)
+        if (index < 0) {
+          return false
+        }
+        if (!environment.expanded.has(callId)) {
+          environment.toggle(callId)
+        }
+        pinned.current = false
+        setAway(true)
+        virtualizer.scrollToIndex(index + 1, { align: 'start' })
+        setRevealing((previous) => ({ callId, count: (previous?.count ?? 0) + 1 }))
+        return true
+      },
+    }),
+    [environment, virtualizer],
+  )
+  useEffect(() => {
+    if (revealing === null) {
+      return
+    }
+    let frames = 0
+    let frame = 0
+    const focusHeader = () => {
+      const call = [...(log.current?.querySelectorAll<HTMLElement>('[data-call-id]') ?? [])].find(
+        (node) => node.dataset.callId === revealing.callId,
+      )
+      const header = call?.querySelector<HTMLElement>(':scope > button')
+      if (header !== undefined && header !== null) {
+        header.focus()
+        return
+      }
+      frames += 1
+      if (frames < 10) {
+        frame = requestAnimationFrame(focusHeader)
+      }
+    }
+    frame = requestAnimationFrame(focusHeader)
+    return () => cancelAnimationFrame(frame)
+  }, [revealing])
+
   const trackScroll = useCallback(() => {
     const element = log.current
     if (element === null) {
@@ -384,84 +435,86 @@ function Log({
   }, [])
 
   return (
-    <section className={styles.conversation} aria-label="Conversation">
-      <header className={styles.header}>
-        <h1 className={styles.title}>{title === '' ? untitled : title}</h1>
-        <div className={styles.headerEnd}>
-          {usage !== null ? <UsageSummary usage={usage} /> : null}
-          <SessionPanelToggle />
-          <RightToggle />
-        </div>
-      </header>
-      <div className={styles.body}>
-        <TurnRail marks={marks} active={activeTurn} onJump={jumpToTurn} />
-        <div
-          ref={log}
-          className={styles.log}
-          data-testid="conversation-log"
-          role="log"
-          aria-label="Conversation log"
-          // The log is a reading surface: announcing every streamed delta
-          // would talk over the reader instead of saying something new.
-          aria-live="off"
-          // Programmatically focusable, so Back to bottom can hand it the
-          // focus before the button disappears.
-          tabIndex={-1}
-          onScroll={trackScroll}
-        >
-          {/* The spacer's height and each row's offset are geometry the
-              virtualizer computes; React writes them through the CSSOM. */}
-          <div className={styles.spacer} style={{ height: virtualizer.getTotalSize() }}>
-            {virtualizer.getVirtualItems().map((item) => {
-              const message = item.index === 0 ? undefined : drawn[item.index - 1]
-              return (
-                <div
-                  key={item.key}
-                  ref={virtualizer.measureElement}
-                  data-index={item.index}
-                  data-key={item.key}
-                  className={clsx(styles.row, railed && styles.rowPadded)}
-                  style={{ transform: `translateY(${item.start}px)` }}
-                >
-                  {message === undefined ? (
-                    <HistoryEdge
-                      hasMore={hasMore}
-                      loadingOlder={loadingOlder}
-                      error={error}
-                      onLoadOlder={onLoadOlder}
-                    />
-                  ) : (
-                    <MessageView
-                      message={message}
-                      results={results}
-                      turnActive={live && item.index - 1 > lastUser}
-                      footer={footers.get(message.id) ?? null}
-                    />
-                  )}
-                </div>
-              )
-            })}
+    <ConversationRevealContext.Provider value={reveal}>
+      <section className={styles.conversation} aria-label="Conversation">
+        <header className={styles.header}>
+          <h1 className={styles.title}>{title === '' ? untitled : title}</h1>
+          <div className={styles.headerEnd}>
+            {usage !== null ? <UsageSummary usage={usage} /> : null}
+            <SessionPanelToggle />
+            <RightToggle />
           </div>
-          {endOfTurn !== undefined ? (
-            <EndOfTurn
-              error={endOfTurn.error}
-              // A queued session has a turn waiting, so it is not idle: its
-              // retry would race the turn about to start. The same gate
-              // hides the error row's Retry while a turn is in flight.
-              retryReason={retryReason(lastFinish, live || status === 'queued')}
-              onRetry={live || status === 'queued' ? null : endOfTurn.onRetry}
-              onDismiss={endOfTurn.onDismissError}
-            />
+        </header>
+        <div className={styles.body}>
+          <TurnRail marks={marks} active={activeTurn} onJump={jumpToTurn} />
+          <div
+            ref={log}
+            className={styles.log}
+            data-testid="conversation-log"
+            role="log"
+            aria-label="Conversation log"
+            // The log is a reading surface: announcing every streamed delta
+            // would talk over the reader instead of saying something new.
+            aria-live="off"
+            // Programmatically focusable, so Back to bottom can hand it the
+            // focus before the button disappears.
+            tabIndex={-1}
+            onScroll={trackScroll}
+          >
+            {/* The spacer's height and each row's offset are geometry the
+                virtualizer computes; React writes them through the CSSOM. */}
+            <div className={styles.spacer} style={{ height: virtualizer.getTotalSize() }}>
+              {virtualizer.getVirtualItems().map((item) => {
+                const message = item.index === 0 ? undefined : drawn[item.index - 1]
+                return (
+                  <div
+                    key={item.key}
+                    ref={virtualizer.measureElement}
+                    data-index={item.index}
+                    data-key={item.key}
+                    className={clsx(styles.row, railed && styles.rowPadded)}
+                    style={{ transform: `translateY(${item.start}px)` }}
+                  >
+                    {message === undefined ? (
+                      <HistoryEdge
+                        hasMore={hasMore}
+                        loadingOlder={loadingOlder}
+                        error={error}
+                        onLoadOlder={onLoadOlder}
+                      />
+                    ) : (
+                      <MessageView
+                        message={message}
+                        results={results}
+                        turnActive={live && item.index - 1 > lastUser}
+                        footer={footers.get(message.id) ?? null}
+                      />
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+            {endOfTurn !== undefined ? (
+              <EndOfTurn
+                error={endOfTurn.error}
+                // A queued session has a turn waiting, so it is not idle: its
+                // retry would race the turn about to start. The same gate
+                // hides the error row's Retry while a turn is in flight.
+                retryReason={retryReason(lastFinish, live || status === 'queued')}
+                onRetry={live || status === 'queued' ? null : endOfTurn.onRetry}
+                onDismiss={endOfTurn.onDismissError}
+              />
+            ) : null}
+          </div>
+          {away ? (
+            <button type="button" className={styles.toEnd} onClick={jumpToEnd}>
+              Back to bottom
+            </button>
           ) : null}
+          <SessionPanelHost />
         </div>
-        {away ? (
-          <button type="button" className={styles.toEnd} onClick={jumpToEnd}>
-            Back to bottom
-          </button>
-        ) : null}
-        <SessionPanelHost />
-      </div>
-      <ReplyStatus status={status} finish={lastFinish} />
-    </section>
+        <ReplyStatus status={status} finish={lastFinish} />
+      </section>
+    </ConversationRevealContext.Provider>
   )
 }

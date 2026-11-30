@@ -30,7 +30,13 @@ function ToolCall({ call, result, status, messageId, depth }: ToolCallProps) {
   const summary = view.summary(input, result)
   const Body = view.Body
   return (
-    <li className={styles.call} data-testid="tool-call" data-tool={call.name} data-status={status}>
+    <li
+      className={styles.call}
+      data-testid="tool-call"
+      data-tool={call.name}
+      data-call-id={call.id}
+      data-status={status}
+    >
       <button
         type="button"
         className={styles.header}
