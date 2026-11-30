@@ -1,47 +1,81 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
-// twoPressMs is how long an armed control waits for its confirming press.
+// twoPressMs is how long an armed row waits for its confirming press.
 export const twoPressMs = 3000
 
-export type TwoPressState = 'idle' | 'armed' | 'pending'
+// twoPressFailMs is how long a row shows that its second press did not take
+// (DSH's kill.failed hint).
+export const twoPressFailMs = 4000
 
-// useTwoPress is DSH's two-press stop: the first press arms, a second one
-// within twoPressMs runs the action, and the arm runs out on its own. The
-// timer belongs to the effect of the armed state, so a StrictMode remount
-// or an unmount clears it.
-export function useTwoPress(): { state: TwoPressState; press(action: () => Promise<void>): void } {
-  const [state, setState] = useState<TwoPressState>('idle')
-  const live = useRef(true)
+export type TwoPressState = 'idle' | 'armed' | 'pending' | 'failed'
+
+export interface TwoPress {
+  // stateOf answers a row's own phase: every other row is idle.
+  stateOf(key: string): TwoPressState
+  // press arms the row, or runs the action when the row is the armed one.
+  // The action answers whether it took: a refusal shows the failed hint for
+  // a moment, and a rejection counts as one. A row whose action is still
+  // pending ignores the press, so a stop cannot be asked for twice.
+  press(key: string, action: () => Promise<boolean>): void
+}
+
+interface Phase {
+  key: string
+  state: Exclude<TwoPressState, 'idle'>
+}
+
+// useTwoPress is DSH's two-press stop (ui-jobs JobsSection at the pin): one
+// arm for the whole section, keyed by row, so arming a row disarms any
+// other. The arm runs out after twoPressMs, a failed one clears after
+// twoPressFailMs, and a pending one waits for its action -- as DSH waits for
+// the row's own frame -- so a second press cannot repeat a stop that is
+// still in flight. stoppable is the set of rows that can still act: a row
+// that leaves it (a teammate that stops running, a job that settles) is
+// disarmed.
+export function useTwoPress(stoppable: ReadonlySet<string>): TwoPress {
+  const [phase, setPhase] = useState<Phase | undefined>(undefined)
+
   useEffect(() => {
-    live.current = true
-    return () => {
-      live.current = false
-    }
-  }, [])
-  useEffect(() => {
-    if (state !== 'armed') {
+    if (phase === undefined) {
       return
     }
-    const timer = window.setTimeout(() => setState('idle'), twoPressMs)
+    if (!stoppable.has(phase.key)) {
+      setPhase(undefined)
+      return
+    }
+    if (phase.state === 'pending') {
+      return
+    }
+    const timer = window.setTimeout(
+      () => setPhase(undefined),
+      phase.state === 'armed' ? twoPressMs : twoPressFailMs,
+    )
     return () => window.clearTimeout(timer)
-  }, [state])
-  const press = useCallback(
-    (action: () => Promise<void>) => {
-      if (state === 'idle') {
-        setState('armed')
-        return
-      }
-      if (state !== 'armed') {
-        return
-      }
-      setState('pending')
-      void action().finally(() => {
-        if (live.current) {
-          setState('idle')
-        }
-      })
-    },
-    [state],
+  }, [phase, stoppable])
+
+  const stateOf = useCallback(
+    (key: string): TwoPressState => (phase !== undefined && phase.key === key ? phase.state : 'idle'),
+    [phase],
   )
-  return { state, press }
+
+  const press = useCallback(
+    (key: string, action: () => Promise<boolean>) => {
+      if (phase?.key === key && phase.state === 'pending') {
+        return
+      }
+      if (phase?.key !== key || phase.state !== 'armed') {
+        setPhase({ key, state: 'armed' })
+        return
+      }
+      setPhase({ key, state: 'pending' })
+      const settle = (took: boolean) => {
+        setPhase((current) =>
+          current?.key === key && current.state === 'pending' && !took ? { key, state: 'failed' } : current,
+        )
+      }
+      action().then(settle, () => settle(false))
+    },
+    [phase],
+  )
+  return { stateOf, press }
 }

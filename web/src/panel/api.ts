@@ -38,8 +38,11 @@ export interface PanelApi {
   // exited when the gateway stopped waiting; it has left the list either
   // way.
   killJob(sessionId: string, jobId: string): Promise<'stopped' | 'stopping'>
-  messageTeammate(sessionId: string, member: string, text: string): Promise<void>
-  interruptTeammate(sessionId: string, member: string): Promise<void>
+  // The team actions take the caller's signal: a form that goes while its
+  // request is in flight aborts it, so nothing resolves into a keyboard that
+  // has moved on (Ruling R8's neighbour, Task 8 fix round 1).
+  messageTeammate(sessionId: string, member: string, text: string, signal?: AbortSignal): Promise<void>
+  interruptTeammate(sessionId: string, member: string, signal?: AbortSignal): Promise<void>
 }
 
 // panelRequestMs bounds every panel request: a poll that hangs must not
@@ -70,11 +73,21 @@ export function createPanelApi(client: ApiClient): PanelApi {
       )
       return answer?.stopping === true ? 'stopping' : 'stopped'
     },
-    messageTeammate: async (sessionId, name, text) => {
-      await client.send('POST', `${member(name)}/message`, { session_id: sessionId, text }, { timeoutMs: panelRequestMs })
+    messageTeammate: async (sessionId, name, text, signal) => {
+      await client.send(
+        'POST',
+        `${member(name)}/message`,
+        { session_id: sessionId, text },
+        { signal, timeoutMs: panelRequestMs },
+      )
     },
-    interruptTeammate: async (sessionId, name) => {
-      await client.send('POST', `${member(name)}/interrupt`, { session_id: sessionId }, { timeoutMs: panelRequestMs })
+    interruptTeammate: async (sessionId, name, signal) => {
+      await client.send(
+        'POST',
+        `${member(name)}/interrupt`,
+        { session_id: sessionId },
+        { signal, timeoutMs: panelRequestMs },
+      )
     },
   }
 }
