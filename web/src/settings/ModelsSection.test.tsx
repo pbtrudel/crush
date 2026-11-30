@@ -44,6 +44,7 @@ function services({ ready = true }: { ready?: boolean } = {}): SettingsServices 
         small: { id: 'haiku', provider: 'anthropic' },
       },
       agent_ready: true,
+      config_stale: false,
       permission_mode: 'normal',
       input_mode: 'code',
       lsp: {},

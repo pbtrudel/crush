@@ -66,6 +66,7 @@ const bootstrap = {
     think: false,
   },
   agent_ready: true,
+  config_stale: false,
   permission_mode: 'standard',
   input_mode: 'code',
   plan_ready_session_id: '',

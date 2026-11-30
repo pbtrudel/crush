@@ -55,6 +55,7 @@ const bootstrap: Bootstrap = {
     think: false,
   },
   agent_ready: true,
+  config_stale: false,
   permission_mode: 'normal',
   input_mode: 'code',
   plan_ready_session_id: '',
@@ -890,6 +891,7 @@ function bootstrapPayload(sessions: Bootstrap['sessions'], agentRuns: unknown[] 
     sessions,
     model: { id: 'm', name: 'M', provider: 'p', context_window: 1000, agent_ready: true },
     agent_ready: true,
+    config_stale: false,
     permission_mode: 'ask',
     input_mode: 'code',
     lsp: {},
@@ -2034,5 +2036,17 @@ describe('the panel state', () => {
     store.applyFrame(frame('config_changed', { type: 'updated', payload: {} }, 12))
     expect(store.get().configStale).toBe(false)
     expect(store.get().configRevision).toBe(before.configRevision + 1)
+  })
+
+  // Ruling R15: every bootstrap reports the gateway's staleness, so a frame
+  // missed while the tab was disconnected is never lost.
+  it('takes the config staleness from each bootstrap', () => {
+    const store = createAppStore(memoryStorage())
+    store.applyBootstrap(bootstrapPayload([top]))
+    expect(store.get().configStale).toBe(false)
+    store.applyBootstrap({ ...bootstrapPayload([top]), config_stale: true })
+    expect(store.get().configStale).toBe(true)
+    store.applyBootstrap({ ...bootstrapPayload([top]), config_stale: false })
+    expect(store.get().configStale).toBe(false)
   })
 })

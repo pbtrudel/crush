@@ -85,6 +85,7 @@
       "agent_ready": true,
       "permission_mode": "normal",
       "input_mode": "code",
+      "config_stale": true,
       "plan_ready_session_id": "s1",
       "lsp": {
         "gopls": {

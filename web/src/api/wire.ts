@@ -279,6 +279,9 @@ export const bootstrapSchema = z
     sessions: z.array(sessionRowSchema),
     model: modelInfoSchema,
     agent_ready: z.boolean(),
+    // Ruling R15: the gateway reports its current staleness, so a tab that
+    // missed the config_stale frame while disconnected is never lost.
+    config_stale: z.boolean(),
     permission_mode: z.string(),
     input_mode: z.enum(['plan', 'code']),
     plan_ready_session_id: z.string().optional().default(''),

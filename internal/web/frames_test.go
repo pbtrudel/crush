@@ -377,6 +377,7 @@ func fixtureBootstrap() Bootstrap {
 		Model:              fixtureModelInfo(),
 		AgentReady:         true,
 		PermissionMode:     "normal",
+		ConfigStale:        true,
 		InputMode:          "code",
 		PlanReadySessionID: "s1",
 		LSP:                map[string]ServerInfo{"gopls": {State: "2", DiagnosticCount: 2}},

@@ -21,15 +21,19 @@ import (
 // session: what the gateway is, what the agent runs, and the interactions
 // that wait for the person.
 type Bootstrap struct {
-	Version            string                `json:"version"`
-	WorkingDir         string                `json:"working_dir"`
-	Branch             string                `json:"branch,omitempty"`
-	CurrentSessionID   string                `json:"current_session_id"`
-	Sessions           []sessionRow          `json:"sessions"`
-	Model              ModelInfo             `json:"model"`
-	AgentReady         bool                  `json:"agent_ready"`
-	PermissionMode     string                `json:"permission_mode"`
-	InputMode          string                `json:"input_mode"`
+	Version          string       `json:"version"`
+	WorkingDir       string       `json:"working_dir"`
+	Branch           string       `json:"branch,omitempty"`
+	CurrentSessionID string       `json:"current_session_id"`
+	Sessions         []sessionRow `json:"sessions"`
+	Model            ModelInfo    `json:"model"`
+	AgentReady       bool         `json:"agent_ready"`
+	PermissionMode   string       `json:"permission_mode"`
+	InputMode        string       `json:"input_mode"`
+	// ConfigStale says a config file changed on disk since the loaded
+	// config, so the shell offers the reload the frames would have asked
+	// for (Ruling R15).
+	ConfigStale        bool                  `json:"config_stale"`
 	PlanReadySessionID string                `json:"plan_ready_session_id,omitempty"`
 	LSP                map[string]ServerInfo `json:"lsp"`
 	MCP                map[string]ServerInfo `json:"mcp"`
@@ -68,6 +72,7 @@ func (g *Gateway) buildBootstrap(ctx context.Context) Bootstrap {
 		MCP:                map[string]ServerInfo{},
 		PermissionMode:     string(proto.PermissionModeToProto(g.ws.PermissionMode())),
 		InputMode:          g.InputMode(),
+		ConfigStale:        g.configStale.Load(),
 		PlanReadySessionID: g.PlanReadySessionID(),
 	}
 	// One readiness call feeds both fields, so a tab cannot read the agent

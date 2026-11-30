@@ -109,6 +109,11 @@ type Gateway struct {
 	done    chan struct{}
 	hub     *hub
 	pending *pending
+	// configStale is the last config signal the pump saw: whether a file
+	// changed on disk since the loaded config. The bootstrap reports it, so
+	// a tab that missed the frame while disconnected starts with the notice
+	// the frames would have raised (Ruling R15).
+	configStale atomic.Bool
 	// securePubMu serialises publishing the open secure prompts, so a
 	// publish that read an older set can never land after a newer one.
 	securePubMu sync.Mutex
@@ -693,6 +698,9 @@ func (g *Gateway) pump(events <-chan any, last string) {
 				if root, _ := g.pending.root(sessionID); root != sessionID {
 					g.refreshSessionStatus(root)
 				}
+			}
+			if stale, known := configStaleness(ev); known {
+				g.configStale.Store(stale)
 			}
 			if typ, raw, ok := encode(ev); ok {
 				raw = g.withInteractionRoot(ev, raw)

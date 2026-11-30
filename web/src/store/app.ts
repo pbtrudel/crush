@@ -564,6 +564,10 @@ export function reduceBootstrap(state: AppState, payload: Bootstrap): AppState {
     gatewayClosing: false,
     permissionMode: payload.permission_mode,
     inputMode: payload.input_mode,
+    // Ruling R15: every bootstrap reports the gateway's staleness, so a
+    // config_stale frame missed while disconnected is never lost. A fixture
+    // cast past the schema falls back to a clean config.
+    configStale: payload.config_stale ?? false,
     planReadySessionId: payload.plan_ready_session_id,
     agentRuns: payload.agent_runs,
     team: payload.team ?? emptyTeam,

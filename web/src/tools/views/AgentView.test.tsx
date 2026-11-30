@@ -54,6 +54,7 @@ function store({ listed = false, runs = false }: StoreOptions = {}) {
       ],
       model: { id: 'm', name: 'M', provider: 'p', context_window: 1000, agent_ready: true },
       agent_ready: true,
+      config_stale: false,
       permission_mode: 'ask',
       input_mode: 'code',
       lsp: {},
