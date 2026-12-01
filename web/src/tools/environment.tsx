@@ -3,6 +3,7 @@ import { createContext, useMemo, useState, type ReactNode } from 'react'
 import type { AppState, AppStore, WireMessage } from '../store/app'
 import type { Store } from '../store/store'
 import { createDiffCache, type DiffCache } from './diffCache'
+import { noExpansion, type ExpansionStore } from './expansion'
 
 export type ChatStore = Store<AppState> & AppStore
 
@@ -20,20 +21,33 @@ export interface IdSet {
   toggle(id: string): void
 }
 
+// OpenSet is what the reader's own clicks say about a row: true or false once
+// they toggle it, and nothing for a row they have not touched, so that row
+// falls back to the choice the browser holds for its tool.
+export interface OpenSet {
+  get(id: string): boolean | undefined
+  subscribe(listener: () => void): () => void
+  set(id: string, open: boolean): void
+}
+
 export interface ToolEnvironment {
   mcpServers: readonly string[]
   store: ChatStore | null
   renderTranscript: RenderTranscript | null
-  // expanded holds the open rows by call id. It lives above the rows, so a
-  // row the virtualized log unmounts and mounts again keeps its state.
-  expanded: IdSet
+  // expanded holds the reader's own answers by call id. It lives above the
+  // rows, so a row the virtualized log unmounts and mounts again keeps its
+  // state.
+  expanded: OpenSet
+  // expansion holds the browser's choice of which cards start open, by tool
+  // name. A row the reader has not touched follows it.
+  expansion: ExpansionStore
   // revealed holds the output blocks the person asked to see whole, by
   // block key, so a revealed result survives a remount too.
   revealed: IdSet
   // diffs keeps each edit's diff by call id for the session on screen, so a
   // row the log unmounts and mounts again does not run jsdiff a second time.
   diffs: DiffCache
-  toggle(callId: string): void
+  setOpen(callId: string, open: boolean): void
   reveal(key: string): void
   // readerExpand tells the log the reader is opening something, so it
   // stops following the end before the opened content grows.
@@ -72,6 +86,31 @@ function createIdSet(): IdSet {
   }
 }
 
+// createOpenSet builds the reader's answers and their subscription. The map
+// is replaced on every change, so a listener that reads an id never sees an
+// answer it has already handled.
+function createOpenSet(): OpenSet {
+  let answers: ReadonlyMap<string, boolean> = new Map()
+  const listeners = new Set<() => void>()
+  return {
+    get: (id) => answers.get(id),
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    set: (id, open) => {
+      const next = new Map(answers)
+      next.set(id, open)
+      answers = next
+      for (const listener of listeners) {
+        listener()
+      }
+    },
+  }
+}
+
 // inertIds is the default context's set: a row rendered without a provider
 // reads nothing and toggles nothing.
 const inertIds: IdSet = {
@@ -86,14 +125,31 @@ const noDiffCache: DiffCache = {
   editDiff: (_callId, _filePair, _callPairs, compute) => compute(),
 }
 
+// inertOpen is the default context's answers: a row rendered without a
+// provider is untouched by the reader.
+const inertOpen: OpenSet = {
+  get: () => undefined,
+  subscribe: () => () => undefined,
+  set: () => undefined,
+}
+
+// inertExpansion is the default context's choice: a row rendered without a
+// provider keeps the chat's own default.
+const inertExpansion: ExpansionStore = {
+  get: () => noExpansion,
+  subscribe: () => () => undefined,
+  choose: () => undefined,
+}
+
 export const ToolEnvironmentContext = createContext<ToolEnvironment>({
   mcpServers: noServers,
   store: null,
   renderTranscript: null,
-  expanded: inertIds,
+  expanded: inertOpen,
+  expansion: inertExpansion,
   revealed: inertIds,
   diffs: noDiffCache,
-  toggle: () => undefined,
+  setOpen: () => undefined,
   reveal: () => undefined,
   readerExpand: () => undefined,
 })
@@ -102,6 +158,9 @@ export interface ToolEnvironmentProviderProps {
   mcpServers?: readonly string[]
   store?: ChatStore | null
   renderTranscript?: RenderTranscript | null
+  // expansion is the browser's choice of which cards start open. A provider
+  // without one keeps the chat's own default for every card.
+  expansion?: ExpansionStore
   // onReaderExpand must be stable, like the other props: the follow hold's
   // own hold function.
   onReaderExpand?: () => void
@@ -124,11 +183,12 @@ export function ToolEnvironmentProvider({
   mcpServers = noServers,
   store = null,
   renderTranscript = null,
+  expansion = inertExpansion,
   onReaderExpand,
   children,
 }: ToolEnvironmentProviderProps) {
   const [scoped] = useState(() => ({
-    expanded: createIdSet(),
+    expanded: createOpenSet(),
     revealed: createIdSet(),
     diffs: createDiffCache(),
   }))
@@ -138,19 +198,20 @@ export function ToolEnvironmentProvider({
       store,
       renderTranscript,
       expanded: scoped.expanded,
+      expansion,
       revealed: scoped.revealed,
       diffs: scoped.diffs,
       readerExpand: () => onReaderExpand?.(),
-      toggle: (callId: string) => {
+      setOpen: (callId: string, open: boolean) => {
         onReaderExpand?.()
-        scoped.expanded.toggle(callId)
+        scoped.expanded.set(callId, open)
       },
       reveal: (key: string) => {
         onReaderExpand?.()
         scoped.revealed.toggle(key)
       },
     }),
-    [mcpServers, store, renderTranscript, onReaderExpand, scoped],
+    [mcpServers, store, renderTranscript, expansion, onReaderExpand, scoped],
   )
   return <ToolEnvironmentContext.Provider value={value}>{children}</ToolEnvironmentContext.Provider>
 }

@@ -18,14 +18,21 @@ export interface ToolCallProps {
 
 // ToolCall is one call in the tree. The header is a real button, so the
 // row opens from the keyboard; the body mounts only while it is open.
-// It reads its own open flag from the environment's set, so a toggle
-// re-renders this row and no other.
+// It reads its own answer from the environment's set, so a toggle
+// re-renders this row and no other. A row the reader has not touched
+// follows the browser's choice for its tool.
 function ToolCall({ call, result, status, messageId, depth }: ToolCallProps) {
   const environment = useContext(ToolEnvironmentContext)
   const view = toolView(call.name)
   const input = useToolInput(call)
   const expanded = environment.expanded
-  const open = useSyncExternalStore(expanded.subscribe, () => expanded.has(call.id))
+  const answered = useSyncExternalStore(expanded.subscribe, () => expanded.get(call.id))
+  const { expansion } = environment
+  const choice = useSyncExternalStore(
+    expansion.subscribe,
+    () => expansion.get()[call.name] ?? 'default',
+  )
+  const open = answered ?? (choice === 'expanded')
   const bodyId = useId()
   const summary = view.summary(input, result)
   const Body = view.Body
@@ -42,7 +49,7 @@ function ToolCall({ call, result, status, messageId, depth }: ToolCallProps) {
         className={styles.header}
         aria-expanded={open}
         aria-controls={open ? bodyId : undefined}
-        onClick={() => environment.toggle(call.id)}
+        onClick={() => environment.setOpen(call.id, !open)}
       >
         <span className={styles.title}>{view.title(call.name, environment.mcpServers)}</span>
         {summary !== '' ? <span className={styles.summary}>{summary}</span> : null}

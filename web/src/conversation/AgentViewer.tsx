@@ -189,6 +189,7 @@ function Viewer({ request, titleId, onClose }: ViewerProps) {
         mcpServers={environment.mcpServers}
         store={environment.store}
         renderTranscript={environment.renderTranscript}
+        expansion={environment.expansion}
         onReaderExpand={stopFollowing}
       >
         <div className={styles.body}>

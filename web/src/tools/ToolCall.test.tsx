@@ -1,10 +1,12 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
+import { memoryStorage } from '../app/storage'
 import type { ToolCallPart, ToolResultPart } from '../chat/parts'
-import { ToolEnvironmentProvider } from './environment'
 import { maxOutputChars } from './clip'
+import { ToolEnvironmentProvider } from './environment'
+import { expansionKey, expansionStore, type ExpansionPreferences, type ExpansionStore } from './expansion'
 import OutputBlock from './OutputBlock'
 import ToolCall from './ToolCall'
 
@@ -14,9 +16,9 @@ function result(overrides: Partial<ToolResultPart> = {}): ToolResultPart {
   return { toolCallId: 'tc-1', name: 'mystery_tool', content: 'it worked', mimeType: '', metadata: '', isError: false, ...overrides }
 }
 
-function tree(props: Partial<Parameters<typeof ToolCall>[0]> = {}) {
+function tree(props: Partial<Parameters<typeof ToolCall>[0]> = {}, expansion?: ExpansionStore) {
   return (
-    <ToolEnvironmentProvider>
+    <ToolEnvironmentProvider expansion={expansion}>
       <ul>
         <ToolCall call={call} result={result()} status="done" messageId="m1" depth={0} {...props} />
       </ul>
@@ -24,8 +26,14 @@ function tree(props: Partial<Parameters<typeof ToolCall>[0]> = {}) {
   )
 }
 
-function row(props: Partial<Parameters<typeof ToolCall>[0]> = {}) {
-  return render(tree(props))
+function row(props: Partial<Parameters<typeof ToolCall>[0]> = {}, expansion?: ExpansionStore) {
+  return render(tree(props, expansion))
+}
+
+// stored is the expansion store a browser holds after the settings saved
+// these choices.
+function stored(preferences: ExpansionPreferences): ExpansionStore {
+  return expansionStore(memoryStorage({ [expansionKey]: JSON.stringify(preferences) }))
 }
 
 function emptyTree() {
@@ -150,6 +158,60 @@ describe('ToolCall', () => {
       status: 'running',
     })
     expect(screen.getByRole('button', { name: /go test \.\/inter/ })).toBeInTheDocument()
+  })
+})
+
+describe('card defaults', () => {
+  it('starts a card open when its tool is expanded', () => {
+    row({}, stored({ mystery_tool: 'expanded' }))
+    expect(screen.getByRole('button', { name: /mystery_tool/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('it worked')).toBeInTheDocument()
+  })
+
+  it('starts a new edit card open when edit is expanded', () => {
+    const edit: ToolCallPart = {
+      id: 'tc-edit',
+      name: 'edit',
+      input: '{"file_path":"parser.go","old_string":"a","new_string":"b"}',
+      finished: true,
+    }
+    render(tree({ call: edit, result: undefined }, stored({ edit: 'expanded' })))
+    expect(screen.getByRole('button', { name: /Edit/ })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('starts a card closed when its tool is collapsed', () => {
+    row({}, stored({ mystery_tool: 'collapsed' }))
+    expect(screen.getByRole('button', { name: /mystery_tool/ })).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('closes a card that would open once the choice is collapsed', () => {
+    const expansion = stored({ mystery_tool: 'expanded' })
+    row({}, expansion)
+    expect(screen.getByRole('button', { name: /mystery_tool/ })).toHaveAttribute('aria-expanded', 'true')
+    act(() => expansion.choose('mystery_tool', 'collapsed'))
+    expect(screen.getByRole('button', { name: /mystery_tool/ })).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('lets a click close a card its tool starts open', async () => {
+    row({}, stored({ mystery_tool: 'expanded' }))
+    const header = screen.getByRole('button', { name: /mystery_tool/ })
+    await userEvent.click(header)
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('lets a click open a card its tool starts closed', async () => {
+    row({}, stored({ mystery_tool: 'collapsed' }))
+    const header = screen.getByRole('button', { name: /mystery_tool/ })
+    await userEvent.click(header)
+    expect(header).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('keeps the click when the tool is left on its default', async () => {
+    row({}, stored({ bash: 'expanded' }))
+    const header = screen.getByRole('button', { name: /mystery_tool/ })
+    expect(header, 'another tool choice does not reach this card').toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(header)
+    expect(header).toHaveAttribute('aria-expanded', 'true')
   })
 })
 
