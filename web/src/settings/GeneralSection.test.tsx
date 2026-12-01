@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { memoryStorage } from '../app/storage'
 import { draftsKey } from '../composer/drafts'
 import { fontsKey } from '../theme/fonts'
+import { expansionKey } from '../tools/expansion'
 import { generalSection } from './GeneralSection'
 import { settingsServices } from './testing'
 
@@ -47,5 +48,20 @@ describe('General settings', () => {
     await user.click(screen.getByRole('button', { name: 'Confirm clearing every saved draft' }))
     expect(services.storage.getItem(draftsKey)).toBeNull()
     expect(services.toasts.get().map((toast) => toast.text)).toEqual(['Saved drafts cleared.'])
+  })
+
+  it('chooses which cards start open', async () => {
+    const services = settingsServices()
+    render(<General services={services} />)
+    const edit = screen.getByRole('combobox', { name: 'edit card' })
+    expect(edit).toHaveValue('default')
+    await userEvent.selectOptions(edit, 'expanded')
+    expect(edit).toHaveValue('expanded')
+    expect(services.storage.getItem(expansionKey)).toBe('{"edit":"expanded"}')
+    await userEvent.selectOptions(edit, 'collapsed')
+    expect(services.storage.getItem(expansionKey)).toBe('{"edit":"collapsed"}')
+    await userEvent.selectOptions(edit, 'default')
+    expect(edit).toHaveValue('default')
+    expect(services.storage.getItem(expansionKey)).toBe('{}')
   })
 })

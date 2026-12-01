@@ -35,6 +35,10 @@ const views = new Map<string, ToolView>([
   ['mcp_servers', genericView],
 ])
 
+// toolNames are the tools the chat has a view for, in the order above. The
+// setting that chooses which cards start open is checked against them.
+export const toolNames: readonly string[] = [...views.keys()]
+
 // toolView answers the view for a tool name: its own entry, else the MCP
 // view for a server call (mcp_<server>_<tool>), else the generic view.
 export function toolView(name: string): ToolView {
