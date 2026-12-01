@@ -173,6 +173,10 @@ func createNewFile(edit editContext, filePath, content string, call fantasy.Tool
 		}), nil
 	}
 
+	if fileChangedSinceLoad(filePath, "", false) {
+		return staleWriteError(filePath), nil
+	}
+
 	if err = writeFileWithParents(filePath, []byte(content)); err != nil {
 		return fantasy.NewTextErrorResponse(fmt.Sprintf("Failed to write file: %s", err)), nil
 	}
@@ -391,8 +395,33 @@ type existingFile struct {
 	sessionID string
 	// content has Unix line endings.
 	content string
-	isCrlf  bool
-	guard   readGuard
+	// raw is the content exactly as it was read, so a write can tell
+	// whether the file changed while the permission prompt was open.
+	raw    string
+	isCrlf bool
+	guard  readGuard
+}
+
+// fileChangedSinceLoad reports whether filePath no longer holds content, the
+// bytes read before the permission prompt. A file that did not exist then and
+// does now counts as changed, because writing it would erase what was
+// created meanwhile.
+func fileChangedSinceLoad(filePath, content string, existed bool) bool {
+	current, err := os.ReadFile(filePath)
+	if err != nil {
+		return existed
+	}
+	return !existed || string(current) != content
+}
+
+// staleWriteError is the response for a write whose file changed on disk
+// while the prompt was open: the write would erase that change, so it stops
+// and asks for a new read instead.
+func staleWriteError(filePath string) fantasy.ToolResponse {
+	return withErrorKind(
+		fantasy.NewTextErrorResponse(fmt.Sprintf("file %s changed while awaiting permission; read it again", filePath)),
+		ErrorKindChangedSinceRead,
+	)
 }
 
 // loadExistingFile opens a file for an edit. With the option off, a file the
@@ -444,7 +473,7 @@ func loadExistingFile(edit editContext, filePath, sessionError string, oldString
 		return existingFile{}, fantasy.NewTextErrorResponse(fmt.Sprintf("Failed to read file: %s", err)), nil
 	}
 
-	file := existingFile{sessionID: sessionID, guard: guard}
+	file := existingFile{sessionID: sessionID, guard: guard, raw: string(content)}
 	file.content, file.isCrlf = fsext.ToUnixLineEndings(string(content))
 	return file, fantasy.ToolResponse{}, nil
 }
@@ -500,6 +529,10 @@ func deleteContent(edit editContext, filePath, oldString string, replaceAll bool
 			Additions:  additions,
 			Removals:   removals,
 		}), nil
+	}
+
+	if fileChangedSinceLoad(filePath, file.raw, true) {
+		return staleWriteError(filePath), nil
 	}
 
 	writeContent := newContent
@@ -584,6 +617,10 @@ func replaceContent(edit editContext, filePath, oldString, newString string, rep
 			Additions:  additions,
 			Removals:   removals,
 		}), nil
+	}
+
+	if fileChangedSinceLoad(filePath, file.raw, true) {
+		return staleWriteError(filePath), nil
 	}
 
 	writeContent := result

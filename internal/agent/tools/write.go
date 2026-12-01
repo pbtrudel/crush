@@ -140,6 +140,10 @@ func NewWriteTool(
 				}), nil
 			}
 
+			if fileChangedSinceLoad(filePath, oldContent, fileInfo != nil) {
+				return staleWriteError(filePath), nil
+			}
+
 			if err = writeFileWithParents(filePath, []byte(params.Content)); err != nil {
 				return fantasy.NewTextErrorResponse(fmt.Sprintf("Failed to write file: %s", err)), nil
 			}

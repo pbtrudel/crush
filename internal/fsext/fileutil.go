@@ -247,12 +247,13 @@ func ToUnixLineEndings(content string) (string, bool) {
 	return content, false
 }
 
-// ToWindowsLineEndings converts Unix line endings (LF) to Windows line endings (CRLF).
+// ToWindowsLineEndings converts Unix line endings (LF) to Windows line endings
+// (CRLF). It normalizes first, so content that already holds a "\r\n" (an
+// edit whose new text brought one along) still has the rest of its lines
+// converted.
 func ToWindowsLineEndings(content string) (string, bool) {
-	if !strings.Contains(content, "\r\n") {
-		return strings.ReplaceAll(content, "\n", "\r\n"), true
-	}
-	return content, false
+	converted := strings.ReplaceAll(strings.ReplaceAll(content, "\r\n", "\n"), "\n", "\r\n")
+	return converted, converted != content
 }
 
 func truncate[T any](input []T, limit int) ([]T, bool) {

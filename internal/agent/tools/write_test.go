@@ -181,3 +181,49 @@ func TestWriteToolRecordsTheToolCall(t *testing.T) {
 	require.Equal(t, "", metas[0].ToolCallID, "the new file's empty baseline names no call")
 	require.Equal(t, "tc-w", metas[1].ToolCallID)
 }
+
+// TestWriteRefusesAWriteTheFileChangedUnder pins the stale write: the file
+// gets an edit of its own while the prompt is open, and the tool must not
+// overwrite it with the content it was asked to write.
+func TestWriteRefusesAWriteTheFileChangedUnder(t *testing.T) {
+	t.Parallel()
+
+	workingDir := t.TempDir()
+	filePath := filepath.Join(workingDir, "f.go")
+	require.NoError(t, os.WriteFile(filePath, []byte("alpha\n"), 0o644))
+
+	ctx := context.WithValue(t.Context(), SessionIDContextKey, "test-session")
+	tool := NewWriteTool(nil, &writingPermissionService{path: filePath, content: "external\n"}, &mockHistoryService{}, mockFileTrackerService{}, workingDir)
+	input, err := json.Marshal(WriteParams{FilePath: filePath, Content: "overwrite\n"})
+	require.NoError(t, err)
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "test-call", Name: WriteToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.True(t, resp.IsError)
+	require.Contains(t, resp.Content, "changed while awaiting permission")
+
+	b, err := os.ReadFile(filePath)
+	require.NoError(t, err)
+	require.Equal(t, "external\n", string(b), "the change made during the prompt must stand")
+}
+
+// A file that did not exist when the tool looked and does when the prompt
+// closes is the same race: writing would erase what was created meanwhile.
+func TestWriteRefusesAFileCreatedWhileAwaitingPermission(t *testing.T) {
+	t.Parallel()
+
+	workingDir := t.TempDir()
+	filePath := filepath.Join(workingDir, "new.go")
+
+	ctx := context.WithValue(t.Context(), SessionIDContextKey, "test-session")
+	tool := NewWriteTool(nil, &writingPermissionService{path: filePath, content: "external\n"}, &mockHistoryService{}, mockFileTrackerService{}, workingDir)
+	input, err := json.Marshal(WriteParams{FilePath: filePath, Content: "mine\n"})
+	require.NoError(t, err)
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "test-call", Name: WriteToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.True(t, resp.IsError)
+	require.Contains(t, resp.Content, "changed while awaiting permission")
+
+	b, err := os.ReadFile(filePath)
+	require.NoError(t, err)
+	require.Equal(t, "external\n", string(b), "the file created during the prompt must stand")
+}

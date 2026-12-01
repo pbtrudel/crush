@@ -121,6 +121,21 @@ func applyPatch(edit editContext, sessionID, patch string, call fantasy.ToolCall
 		}
 	}
 
+	// Every file is checked again before anything is written: one created or
+	// changed while a prompt was open would lose that change.
+	for _, plan := range plans {
+		if plan.op.kind == patchOpAdd {
+			if fileChangedSinceLoad(plan.path, "", false) {
+				return staleWriteError(plan.path), nil, nil
+			}
+		} else if fileChangedSinceLoad(plan.path, plan.raw, true) {
+			return staleWriteError(plan.path), nil, nil
+		}
+		if plan.moveTo != "" && fileChangedSinceLoad(plan.moveTo, "", false) {
+			return staleWriteError(plan.moveTo), nil, nil
+		}
+	}
+
 	meta, written, err := writePatchPlans(edit, sessionID, plans)
 	if err != nil {
 		return fantasy.NewTextErrorResponse(err.Error()), nil, nil
@@ -140,7 +155,10 @@ type patchPlan struct {
 	moveTo     string
 	oldContent string
 	newContent string
-	isCrlf     bool
+	// raw is oldContent exactly as it was read, so the write can tell
+	// whether the file changed while the permission prompt was open.
+	raw    string
+	isCrlf bool
 }
 
 // description is what the permission prompt says this section does.
@@ -212,7 +230,7 @@ func planPatch(edit editContext, sessionID string, ops []patchOp) ([]patchPlan, 
 			if resp.Content != "" {
 				return nil, &editMatchError{kind: MetadataErrorKind(resp.Metadata), msg: resp.Content}
 			}
-			plan.oldContent, plan.isCrlf = file.content, file.isCrlf
+			plan.oldContent, plan.isCrlf, plan.raw = file.content, file.isCrlf, file.raw
 			if op.kind == patchOpDelete {
 				plans = append(plans, plan)
 				continue

@@ -368,3 +368,102 @@ func TestApplyPatchUpdateRecordsTheToolCall(t *testing.T) {
 		require.Equal(t, "", m.ToolCallID, "a baseline names no call")
 	}
 }
+
+// TestApplyPatchRefusesAWriteTheFileChangedUnder pins the stale patch write:
+// the file gets an edit of its own while the prompt is open, and the tool
+// must not overwrite it with the patch resolved against the earlier content.
+func TestApplyPatchRefusesAWriteTheFileChangedUnder(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	filePath := filepath.Join(dir, "notes.txt")
+	require.NoError(t, os.WriteFile(filePath, []byte("alpha\nbeta\n"), 0o644))
+
+	tool := NewApplyPatchTool(nil, &writingPermissionService{path: filePath, content: "alpha\nexternal\n"}, &mockHistoryService{}, &mockEditFileTracker{lastRead: time.Now().Add(time.Second)}, dir)
+	input, err := json.Marshal(ApplyPatchParams{Patch: `*** Begin Patch
+*** Update File: notes.txt
+@@
+ alpha
+-beta
++EDIT
+*** End Patch
+`})
+	require.NoError(t, err)
+
+	ctx := context.WithValue(t.Context(), SessionIDContextKey, "session")
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "call", Name: ApplyPatchToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.True(t, resp.IsError)
+	require.Contains(t, resp.Content, "changed while awaiting permission")
+
+	content, err := os.ReadFile(filePath)
+	require.NoError(t, err)
+	require.Equal(t, "alpha\nexternal\n", string(content), "the change made during the prompt must stand")
+}
+
+// TestApplyPatchRefusesToAddAFileCreatedWhileAwaitingPermission pins the
+// creation race for a patch: the path was free when the patch resolved, and
+// something created it before the prompt closed.
+func TestApplyPatchRefusesToAddAFileCreatedWhileAwaitingPermission(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	addedPath := filepath.Join(dir, "added.txt")
+	tool := NewApplyPatchTool(nil, &writingPermissionService{path: addedPath, content: "external\n"}, &mockHistoryService{}, &mockEditFileTracker{lastRead: time.Now().Add(time.Second)}, dir)
+	input, err := json.Marshal(ApplyPatchParams{Patch: `*** Begin Patch
+*** Add File: added.txt
++mine
+*** End Patch
+`})
+	require.NoError(t, err)
+
+	ctx := context.WithValue(t.Context(), SessionIDContextKey, "session")
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "call", Name: ApplyPatchToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.True(t, resp.IsError)
+	require.Contains(t, resp.Content, "changed while awaiting permission")
+	require.Equal(t, ErrorKindChangedSinceRead, MetadataErrorKind(resp.Metadata))
+
+	content, err := os.ReadFile(addedPath)
+	require.NoError(t, err)
+	require.Equal(t, "external\n", string(content), "the file created during the prompt must stand")
+}
+
+// TestApplyPatchRefusesAMoveOntoAFileThatAppeared pins the same race on a
+// move: the destination was free when the patch resolved, and something
+// created it before the prompt closed.
+func TestApplyPatchRefusesAMoveOntoAFileThatAppeared(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	fromPath := filepath.Join(dir, "from.txt")
+	toPath := filepath.Join(dir, "to.txt")
+	require.NoError(t, os.WriteFile(fromPath, []byte("alpha\nbeta\n"), 0o644))
+
+	tool := NewApplyPatchTool(nil, &writingPermissionService{path: toPath, content: "external\n"}, &mockHistoryService{}, &mockEditFileTracker{lastRead: time.Now().Add(time.Second)}, dir)
+	input, err := json.Marshal(ApplyPatchParams{Patch: `*** Begin Patch
+*** Update File: from.txt
+*** Move to: to.txt
+@@
+ alpha
+-beta
++BETA
+*** End Patch
+`})
+	require.NoError(t, err)
+
+	ctx := context.WithValue(t.Context(), SessionIDContextKey, "session")
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "call", Name: ApplyPatchToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.True(t, resp.IsError)
+	require.Contains(t, resp.Content, "changed while awaiting permission")
+	require.Equal(t, ErrorKindChangedSinceRead, MetadataErrorKind(resp.Metadata))
+
+	content, err := os.ReadFile(toPath)
+	require.NoError(t, err)
+	require.Equal(t, "external\n", string(content), "the destination created during the prompt must stand")
+
+	source, err := os.ReadFile(fromPath)
+	require.NoError(t, err)
+	require.Equal(t, "alpha\nbeta\n", string(source), "a refused move must leave its source alone")
+}
