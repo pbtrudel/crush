@@ -2935,10 +2935,6 @@ type subAgentParams struct {
 	// SessionSetup is an optional callback invoked after session creation
 	// but before agent execution, for custom session configuration.
 	SessionSetup func(sessionID string)
-	// SkipCostRollup leaves billing the parent to the caller. Detached
-	// subagents roll their cost up themselves after every run, including
-	// runs that fail or are stopped part-way.
-	SkipCostRollup bool
 	// Cleanup runs once when the subagent run returns, in the foreground or
 	// after a handoff to the background. A fetch subagent uses it to remove
 	// the folder it owns only once nothing can still write to it.

@@ -140,6 +140,13 @@ func (m *Manager) Close() {
 	var wg sync.WaitGroup
 	for _, s := range sessions {
 		wg.Go(func() {
+			// A step in flight holds the lock and reads the process and
+			// state stop clears, so the session is taken under its own lock
+			// rather than torn out from under the step. The step ends when
+			// its process or the turn that owns it does, which a shutdown
+			// has already arranged by the time Close runs.
+			s.lock.Lock()
+			defer s.lock.Unlock()
 			s.closed = true
 			s.stopIdle()
 			s.stop(ctx)

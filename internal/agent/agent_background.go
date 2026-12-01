@@ -72,10 +72,6 @@ func (c *coordinator) runSubAgentMaybeBackground(
 	// The entry outlives this call, so it owns the cleanup a reopen needs.
 	entry.setCleanup(params.Cleanup)
 
-	// The background goroutine rolls the child's cost up itself, as a
-	// dispatched subagent does, so the synchronous rollup is turned off.
-	params.SkipCostRollup = true
-
 	key := dispatchKey(params.SessionID, label)
 	c.dispatchMu.Lock()
 	c.dispatched.Set(key, entry)
