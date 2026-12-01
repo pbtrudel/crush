@@ -520,25 +520,25 @@ func (e *fakeEnv) CreateSession(ctx context.Context, title string) (session.Sess
 	return e.newSession, nil
 }
 
-func (e *fakeEnv) PermissionGrant(perm permission.PermissionRequest) bool {
+func (e *fakeEnv) PermissionGrant(perm permission.PermissionRequest) (bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.grants = append(e.grants, perm)
-	return true
+	return true, nil
 }
 
-func (e *fakeEnv) PermissionGrantPersistent(perm permission.PermissionRequest) bool {
+func (e *fakeEnv) PermissionGrantPersistent(perm permission.PermissionRequest) (bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.grantSessions = append(e.grantSessions, perm)
-	return true
+	return true, nil
 }
 
-func (e *fakeEnv) PermissionDeny(perm permission.PermissionRequest) bool {
+func (e *fakeEnv) PermissionDeny(perm permission.PermissionRequest) (bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.denies = append(e.denies, perm)
-	return true
+	return true, nil
 }
 
 func (e *fakeEnv) PermissionSetSkipRequests(skip bool) {

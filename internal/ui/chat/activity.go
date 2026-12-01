@@ -126,6 +126,24 @@ func (g *ActivityGroupItem) ChildItems() []ToolMessageItem {
 	return g.items
 }
 
+// Retain drops the grouped tool calls for which keep returns false and
+// reports whether any remain. Styles, expansion and the measured span stay
+// put, so dropping a retried call does not reset or recolor a live run.
+func (g *ActivityGroupItem) Retain(keep func(ToolMessageItem) bool) bool {
+	kept := g.items[:0]
+	for _, item := range g.items {
+		if keep(item) {
+			kept = append(kept, item)
+		}
+	}
+	g.items = kept
+	if len(g.items) == 0 {
+		return false
+	}
+	g.Bump()
+	return true
+}
+
 // Expanded reports whether the user expanded the row.
 func (g *ActivityGroupItem) Expanded() bool {
 	return g.expanded

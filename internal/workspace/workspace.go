@@ -197,15 +197,16 @@ type Workspace interface {
 	// Permissions
 	//
 	// PermissionGrant, PermissionGrantPersistent, and PermissionDeny
-	// return true if the call resolved the pending request and false if
-	// it had already been resolved by another subscriber (or is no
-	// longer pending). A false return is not an error; the modal can
-	// still close locally because the resolution will arrive via the
-	// PermissionNotification event stream regardless of which client
-	// won the race.
-	PermissionGrant(perm permission.PermissionRequest) bool
-	PermissionGrantPersistent(perm permission.PermissionRequest) bool
-	PermissionDeny(perm permission.PermissionRequest) bool
+	// report whether the call resolved the pending request. False with
+	// a nil error means another subscriber resolved it (or it is no
+	// longer pending): the modal can still close locally because the
+	// resolution arrives via the PermissionNotification event stream
+	// regardless of which client won the race. An error means the
+	// answer never reached the agent, so the request is very likely
+	// still pending and the modal must stay up for another try.
+	PermissionGrant(perm permission.PermissionRequest) (bool, error)
+	PermissionGrantPersistent(perm permission.PermissionRequest) (bool, error)
+	PermissionDeny(perm permission.PermissionRequest) (bool, error)
 	PermissionMode() permission.PermissionMode
 	PermissionSetMode(mode permission.PermissionMode)
 

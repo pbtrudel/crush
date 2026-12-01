@@ -10,31 +10,37 @@ import (
 	"github.com/charmbracelet/crush/internal/ui/common"
 )
 
-// promptHistoryLoadedMsg is sent when prompt history is loaded.
+// promptHistoryLoadedMsg is sent when prompt history is loaded. sessionID is
+// the session the history belongs to, so a result landing after a session
+// switch is dropped instead of replacing the new session's history.
 type promptHistoryLoadedMsg struct {
-	messages []string
+	sessionID string
+	messages  []string
 }
 
 // loadPromptHistory loads user messages for history navigation. Both queries
 // stop at the 200 most recent entries; recall only steps back one at a time.
 func (m *UI) loadPromptHistory() tea.Cmd {
+	// Resolve the session here: the command runs off the Update goroutine,
+	// where m.session may already have been replaced or nil'd.
+	sessionID := m.currentSessionID()
 	return func() tea.Msg {
 		ctx, cancel := common.WorkspaceOpContext()
 		defer cancel()
 		var messages []message.Message
 		var err error
 
-		if m.session != nil {
-			messages, err = m.com.Workspace.ListUserMessages(ctx, m.session.ID)
+		if sessionID != "" {
+			messages, err = m.com.Workspace.ListUserMessages(ctx, sessionID)
 		} else {
 			messages, err = m.com.Workspace.ListAllUserMessages(ctx)
 		}
 		if err != nil {
 			slog.Error("Failed to load prompt history", "error", err)
-			return promptHistoryLoadedMsg{messages: nil}
+			return promptHistoryLoadedMsg{sessionID: sessionID}
 		}
 
-		return promptHistoryLoadedMsg{messages: historyEntries(messages)}
+		return promptHistoryLoadedMsg{sessionID: sessionID, messages: historyEntries(messages)}
 	}
 }
 

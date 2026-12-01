@@ -1113,17 +1113,42 @@ func (m *Chat) registerMessageItemIDs(item chat.MessageItem, idx int) {
 // calls are not in keep, as a retried response drops what its failed attempt
 // streamed. Only the live message is retried, so only the tail is scanned.
 func (m *Chat) RemoveStaleToolCalls(messageID string, keep []message.ToolCall) {
+	isStale := func(id string) bool {
+		return !slices.ContainsFunc(keep, func(tc message.ToolCall) bool { return tc.ID == id })
+	}
 	var stale []string
+	pruned := false
 	for i := m.list.Len() - 1; i >= 0; i-- {
 		item, ok := m.list.ItemAt(i).(chat.MessageItem)
 		if !ok {
 			break
 		}
+		// A low verbosity activity row stands in for the run's tool calls,
+		// so the row is part of the tail too: prune its stale children in
+		// place instead of leaving them spinning behind the row.
+		if group, isGroup := item.(*chat.ActivityGroupItem); isGroup {
+			owned := false
+			alive := group.Retain(func(tool chat.ToolMessageItem) bool {
+				if tool.MessageID() != messageID {
+					return true
+				}
+				owned = true
+				return !isStale(tool.ToolCall().ID)
+			})
+			if !owned {
+				break
+			}
+			if !alive {
+				m.list.RemoveItem(i)
+			}
+			pruned = true
+			continue
+		}
 		tool, isTool := item.(chat.ToolMessageItem)
 		switch {
 		case isTool && tool.MessageID() == messageID:
 			id := tool.ToolCall().ID
-			if !slices.ContainsFunc(keep, func(tc message.ToolCall) bool { return tc.ID == id }) {
+			if isStale(id) {
 				stale = append(stale, id)
 			}
 		case item.ID() == messageID || item.ID() == chat.AssistantInfoID(messageID):
@@ -1131,9 +1156,10 @@ func (m *Chat) RemoveStaleToolCalls(messageID string, keep []message.ToolCall) {
 			i = 0
 		}
 	}
-	for _, id := range stale {
-		m.RemoveMessage(id)
+	if pruned {
+		m.rebuildMessageIndex()
 	}
+	m.RemoveMessages(stale...)
 }
 
 // MessageItem returns the message item with the given ID, or nil if not found.
