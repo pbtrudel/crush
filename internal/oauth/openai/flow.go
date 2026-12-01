@@ -59,10 +59,7 @@ func StartBrowserFlow() (*BrowserFlow, error) {
 		result:      make(chan *http.Request, 1),
 	}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc(startPath, flow.handleStart)
-	mux.HandleFunc(callbackPath, flow.handleCallback)
-	flow.server = &http.Server{Handler: mux}
+	flow.server = &http.Server{Handler: flow.handler()}
 	flow.authURL = AuthorizeURL(flow.redirectURI, pkce, state)
 	flow.startURL = fmt.Sprintf("http://localhost:%d%s", port, startPath)
 
@@ -74,6 +71,15 @@ func StartBrowserFlow() (*BrowserFlow, error) {
 	}()
 
 	return flow, nil
+}
+
+// handler serves the handoff and callback pages, refusing any request not
+// addressed to the loopback listener.
+func (f *BrowserFlow) handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc(startPath, f.handleStart)
+	mux.HandleFunc(callbackPath, f.handleCallback)
+	return callback.LoopbackOnly(mux)
 }
 
 // URL returns the authorization URL to open in a browser.
@@ -140,6 +146,18 @@ func (f *BrowserFlow) handleCallback(w http.ResponseWriter, r *http.Request) {
 		Subject:          "OpenAI",
 		ErrorCode:        query.Get("error"),
 		ErrorDescription: query.Get("error_description"),
+	}
+	// Only the redirect this sign-in is waiting for carries its state. A
+	// request without it came from somewhere else, so it gets an accurate
+	// failure page and the flow keeps waiting for the real response
+	// instead of being cancelled by a stray tab.
+	if query.Get("state") != f.state {
+		_ = callback.Serve(w, callback.Result{
+			Subject:          "OpenAI",
+			ErrorCode:        "invalid_state",
+			ErrorDescription: "This authorization response does not belong to a sign-in Crush is waiting for.",
+		})
+		return
 	}
 	if err := callback.Serve(w, result); err != nil {
 		// The browser is committed to whatever we send at this point;

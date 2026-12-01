@@ -148,6 +148,24 @@ func TestGatewayIdentifiesHeartbeatsAndDispatches(t *testing.T) {
 	require.Contains(t, string(identify.D), `"intents":`+strconv.Itoa(defaultGatewayIntents))
 }
 
+func TestGatewayDispatchesReactions(t *testing.T) {
+	t.Parallel()
+
+	var got []gatewayReaction
+	g := newGateway("tok", defaultGatewayIntents)
+	g.onReaction = func(r gatewayReaction) { got = append(got, r) }
+
+	// The bot seeds the reaction emojis on its own cards, so its own
+	// reactions must never reach the bridge as approvals.
+	g.dispatch(gatewayPayload{Op: gwOpDispatch, T: "READY", D: json.RawMessage(`{"session_id":"s1","user":{"id":"bot1"}}`)})
+	g.dispatch(gatewayPayload{Op: gwOpDispatch, T: "MESSAGE_REACTION_ADD", D: json.RawMessage(`{"user_id":"bot1","channel_id":"c1","message_id":"m1","emoji":{"name":"✅"}}`)})
+	g.dispatch(gatewayPayload{Op: gwOpDispatch, T: "MESSAGE_REACTION_ADD", D: json.RawMessage(`{"user_id":"u1","channel_id":"c1","message_id":"m1","emoji":{"name":"✅"}}`)})
+
+	require.Len(t, got, 1, "only the other user's reaction may be dispatched")
+	require.Equal(t, "u1", got[0].UserID)
+	require.Equal(t, "m1", got[0].MessageID)
+}
+
 func TestGatewayDispatchesApplicationCommands(t *testing.T) {
 	t.Parallel()
 

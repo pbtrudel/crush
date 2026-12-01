@@ -387,11 +387,14 @@ func TestHandler_AuthorizeError(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(h.Close)
 
-	// Simulate the user denying consent: redirect back with an error.
+	// Simulate the user denying consent: redirect back with an error. A
+	// real server echoes the state it was given (RFC 6749 §4.1.2.1), and
+	// the callback only settles when it does.
 	h.openURL = func(rawAuthURL string) error {
 		u, _ := url.Parse(rawAuthURL)
 		cb, _ := url.Parse(u.Query().Get("redirect_uri"))
 		q := cb.Query()
+		q.Set("state", u.Query().Get("state"))
 		q.Set("error", "access_denied")
 		q.Set("error_description", "user said no")
 		cb.RawQuery = q.Encode()
@@ -480,7 +483,7 @@ func TestCallbackReceiver_IgnoresNonCallbackPaths(t *testing.T) {
 
 	base := serveReceiver(t, r)
 
-	flight, owned, err := r.begin()
+	flight, owned, err := r.begin(base + "/authorize?state=xyz")
 	require.NoError(t, err)
 	require.True(t, owned)
 
@@ -506,6 +509,121 @@ func TestCallbackReceiver_IgnoresNonCallbackPaths(t *testing.T) {
 	require.Equal(t, "xyz", flight.result.State)
 }
 
+// TestCallbackReceiver_RefusesCallbackWithoutExpectedState pins the gate
+// closed. A flight whose authorization URL carried no state has nothing to
+// match a redirect against, and the old check let that case through: any
+// page that reached the loopback callback settled the sign-in.
+func TestCallbackReceiver_RefusesCallbackWithoutExpectedState(t *testing.T) {
+	t.Parallel()
+
+	r := &callbackReceiver{serverName: "linear"}
+	t.Cleanup(r.close)
+
+	base := serveReceiver(t, r)
+
+	flight, owned, err := r.begin(base + "/authorize")
+	require.NoError(t, err)
+	require.True(t, owned)
+
+	resp, err := http.Get(base + callbackPath + "?code=abc&state=xyz") //nolint:noctx
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	require.NoError(t, err)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	require.Contains(t, string(body), "Authorization failed")
+	require.Empty(t, flight.done, "a flight with no expected state must never settle")
+}
+
+// TestCallbackReceiver_BeginRecordsStateBeforePublishing pins the ordering:
+// the state a redirect is judged against is in place the moment the flight
+// becomes visible. Recording it afterwards left a window where the browser
+// could open (and a page could answer) before the state was known.
+func TestCallbackReceiver_BeginRecordsStateBeforePublishing(t *testing.T) {
+	t.Parallel()
+
+	r := &callbackReceiver{serverName: "linear"}
+	t.Cleanup(r.close)
+
+	base := serveReceiver(t, r)
+
+	// Requests already in flight while the flight is created must all be
+	// judged against the state it is about to expect.
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			resp, err := http.Get(base + callbackPath + "?code=evil&state=wrong") //nolint:noctx
+			if err == nil {
+				resp.Body.Close()
+			}
+		})
+	}
+	flight, owned, err := r.begin(base + "/authorize?state=good")
+	require.NoError(t, err)
+	require.True(t, owned)
+	wg.Wait()
+
+	_, wantState := r.currentWithState()
+	require.Equal(t, "good", wantState, "the flight must publish its expected state")
+	require.Empty(t, flight.done, "a foreign callback racing begin must not settle the flight")
+
+	resp, err := http.Get(base + callbackPath + "?code=abc&state=good") //nolint:noctx
+	require.NoError(t, err)
+	resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	<-flight.done
+	require.NoError(t, flight.err)
+	require.Equal(t, "abc", flight.result.Code)
+}
+
+// TestCallbackReceiver_IgnoresForeignState is a regression test for a
+// stray tab cancelling a sign-in. The first request to reach the callback
+// used to win whatever it carried, so any page able to load the loopback
+// URL ended the authorization the user was still completing.
+func TestCallbackReceiver_IgnoresForeignState(t *testing.T) {
+	t.Parallel()
+
+	r := &callbackReceiver{serverName: "linear"}
+	t.Cleanup(r.close)
+
+	base := serveReceiver(t, r)
+
+	r.handler = &Handler{openURL: func(u string) error {
+		go func() {
+			resp, gerr := http.Get(base + callbackPath + "?code=evil&state=wrong") //nolint:noctx
+			if gerr == nil {
+				resp.Body.Close()
+			}
+		}()
+		return nil
+	}}
+
+	flight, owned, err := r.begin(base + "/authorize?state=good")
+	require.NoError(t, err)
+	require.True(t, owned)
+
+	// The foreign request is refused and leaves the flight waiting.
+	resp, err := http.Get(base + callbackPath + "?code=evil&state=wrong") //nolint:noctx
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	require.NoError(t, err)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	require.Contains(t, string(body), "Authorization failed")
+	require.Empty(t, flight.done, "a foreign state must not complete the flow")
+
+	// The real redirect still lands.
+	resp, err = http.Get(base + callbackPath + "?code=abc&state=good") //nolint:noctx
+	require.NoError(t, err)
+	resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	<-flight.done
+	require.NoError(t, flight.err)
+	require.Equal(t, "abc", flight.result.Code)
+}
+
 // TestCallbackReceiver_RendersFailurePage proves a denied authorization
 // reaches the user as a readable page naming the server, not just a status
 // line in the terminal.
@@ -517,12 +635,12 @@ func TestCallbackReceiver_RendersFailurePage(t *testing.T) {
 
 	base := serveReceiver(t, r)
 
-	flight, owned, err := r.begin()
+	flight, owned, err := r.begin(base + "/authorize?state=xyz")
 	require.NoError(t, err)
 	require.True(t, owned)
 
 	url := base + callbackPath +
-		"?error=access_denied&error_description=user+said+no"
+		"?error=access_denied&error_description=user+said+no&state=xyz"
 	resp, err := http.Get(url) //nolint:noctx
 	require.NoError(t, err)
 	body, err := io.ReadAll(resp.Body)
@@ -578,7 +696,7 @@ func TestCallbackReceiver_ConcurrentAuthorizeOpensOneTab(t *testing.T) {
 	errs := make(chan error, callers)
 	for range callers {
 		wg.Go(func() {
-			result, ferr := r.fetchAuthorizationCode(t.Context(), &auth.AuthorizationArgs{URL: base + "/authorize"})
+			result, ferr := r.fetchAuthorizationCode(t.Context(), &auth.AuthorizationArgs{URL: base + "/authorize?state=xyz"})
 			results <- result
 			errs <- ferr
 		})
@@ -617,7 +735,7 @@ func TestCallbackReceiver_AuthorizeTwiceInSequence(t *testing.T) {
 	r.handler = &Handler{openURL: func(string) error {
 		opens.Add(1)
 		go func() {
-			resp, gerr := http.Get(base + callbackPath + "?code=" + code) //nolint:noctx
+			resp, gerr := http.Get(base + callbackPath + "?code=" + code + "&state=xyz") //nolint:noctx
 			if gerr == nil {
 				resp.Body.Close()
 			}
@@ -625,7 +743,7 @@ func TestCallbackReceiver_AuthorizeTwiceInSequence(t *testing.T) {
 		return nil
 	}}
 
-	args := &auth.AuthorizationArgs{URL: base + "/authorize"}
+	args := &auth.AuthorizationArgs{URL: base + "/authorize?state=xyz"}
 
 	result, err := r.fetchAuthorizationCode(t.Context(), args)
 	require.NoError(t, err)

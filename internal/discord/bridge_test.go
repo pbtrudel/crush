@@ -2,6 +2,8 @@ package discord
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -716,4 +718,30 @@ func TestLaunchRunDoesNotReportRunErrorsAsSendFailures(t *testing.T) {
 	require.Never(t, func() bool {
 		return api.hasPostContaining("Failed to send prompt")
 	}, 200*time.Millisecond, 20*time.Millisecond)
+}
+
+// TestBridgeSkipsFailedAttachmentDownloads pins that an attachment that
+// does not download (non-200) is skipped instead of being handed to the
+// agent as an empty or error-body file.
+func TestBridgeSkipsFailedAttachmentDownloads(t *testing.T) {
+	t.Parallel()
+	b, _, _, _ := testBridge(t, testConfig())
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/missing.png" {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte("image-bytes"))
+	}))
+	t.Cleanup(srv.Close)
+
+	atts := b.fetchAttachments([]gatewayAttachment{
+		{URL: srv.URL + "/missing.png", Filename: "missing.png", Size: 10},
+		{URL: srv.URL + "/ok.png", Filename: "ok.png", Size: 10},
+	})
+
+	require.Len(t, atts, 1)
+	require.Equal(t, "ok.png", atts[0].FileName)
+	require.Equal(t, "image-bytes", string(atts[0].Content))
 }

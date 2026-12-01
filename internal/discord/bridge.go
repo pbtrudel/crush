@@ -1670,6 +1670,11 @@ func (b *Bridge) fetchAttachments(atts []gatewayAttachment) []message.Attachment
 			slog.Debug("Discord bridge: attachment download failed", "error", err.Error())
 			continue
 		}
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			cancel()
+			continue
+		}
 		data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxAttachmentBytes+1))
 		_ = resp.Body.Close()
 		cancel()

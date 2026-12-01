@@ -64,6 +64,12 @@ at /v1/docs/openapi.json.
 			return fmt.Errorf("invalid server host: %v", err)
 		}
 
+		// Fail before loading config or starting anything: the API has no
+		// authentication, so it is only ever served on loopback.
+		if err := server.CheckListenAddress(hostURL.Scheme, hostURL.Host); err != nil {
+			return err
+		}
+
 		logFile := serverLogFile(hostURL)
 
 		if term.IsTerminal(os.Stderr.Fd()) {
