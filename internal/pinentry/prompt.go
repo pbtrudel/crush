@@ -265,13 +265,9 @@ func (c *passphraseCache) get(key string) (string, bool) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.sweepLocked()
 	e, ok := c.entries[key]
 	if !ok {
-		return "", false
-	}
-	if time.Now().After(e.expires) {
-		delete(c.entries, key)
-		zeroBytes(e.secret)
 		return "", false
 	}
 	return string(e.secret), true
@@ -283,12 +279,26 @@ func (c *passphraseCache) set(key, secret string) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.sweepLocked()
 	if old, ok := c.entries[key]; ok {
 		zeroBytes(old.secret)
 	}
 	c.entries[key] = cacheEntry{
 		secret:  []byte(secret),
 		expires: time.Now().Add(c.ttl),
+	}
+}
+
+// sweepLocked zeroes and drops every expired entry. Expiry was enforced only
+// on the key being read, so a credential nobody asked for again stayed in
+// memory in the clear for the life of the process.
+func (c *passphraseCache) sweepLocked() {
+	now := time.Now()
+	for k, e := range c.entries {
+		if now.After(e.expires) {
+			zeroBytes(e.secret)
+			delete(c.entries, k)
+		}
 	}
 }
 

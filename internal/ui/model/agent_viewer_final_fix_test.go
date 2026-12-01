@@ -132,7 +132,7 @@ func TestAgentViewerLoadThemeChangeDuringReadRetriesWithCurrentStyles(t *testing
 			viewerItem := viewer.chat.MessageItem("theme-tool")
 			require.NotNil(t, viewerItem)
 
-			_ = u.setSessionMessages(agentViewerThemeHistory("main", "main-theme-message", "main-theme-tool"))
+			_ = u.setSessionMessages(agentViewerThemeHistory("main", "main-theme-message", "main-theme-tool"), sessionEvidence{})
 			mainItem := u.chat.MessageItem("main-theme-tool")
 			require.NotNil(t, mainItem)
 			secondTheme := agentViewerThemeTestStyles(t, "#030201", "#05ff06")
@@ -198,7 +198,13 @@ func TestAgentViewerUIDelayedHighlightCopyUsesOriginAfterClose(t *testing.T) {
 		return callback
 	}
 	_, copyCmd := u.Update(delayed)
-	runCmdCollect(copyCmd)
+	for _, msg := range runCmdCollect(copyCmd) {
+		if msg == nil {
+			continue
+		}
+		_, next := u.Update(msg)
+		runCmdCollect(next)
+	}
 
 	require.Equal(t, viewerText, copied)
 	require.True(t, u.chat.HasHighlight(), "copying a closed viewer must not clear the main selection")

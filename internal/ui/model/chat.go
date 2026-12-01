@@ -484,6 +484,9 @@ func (m *Chat) groupsActivity() bool {
 // SetMessages sets the chat messages to the provided list of message items.
 func (m *Chat) SetMessages(msgs ...chat.MessageItem) tea.Cmd {
 	m.resetScrollbar() // Reset scrollbar visibility on new session load
+	// The selection belongs to the items being replaced: its drag indices
+	// would point at unrelated rows of the new transcript.
+	m.ClearMouse()
 
 	if m.groupsActivity() {
 		msgs = chat.GroupToolActivity(msgs)
@@ -612,6 +615,21 @@ func (m *Chat) UpdateNestedToolIDs(_ string) {
 	// Nested tools may have been removed as well as added. Rebuild from the
 	// authoritative item tree so no previous nested IDs remain behind.
 	m.rebuildMessageIndex()
+}
+
+// RegisterNestedTools indexes tools just appended to the nested tools of the
+// container at parentID, leaving the rest of the ID map alone. Live nested
+// tool events only ever append, and rebuilding the whole map for each one
+// costs a walk of the entire transcript.
+func (m *Chat) RegisterNestedTools(parentID string, items ...chat.MessageItem) {
+	idx, ok := m.idInxMap[parentID]
+	if !ok {
+		m.rebuildMessageIndex()
+		return
+	}
+	for _, item := range items {
+		m.registerMessageItemIDs(item, idx)
+	}
 }
 
 // SetAnimationsAllowed controls whether this transcript animates. A

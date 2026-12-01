@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/crush/internal/agent"
 	"github.com/charmbracelet/crush/internal/diff"
 	"github.com/charmbracelet/crush/internal/fsext"
 	"github.com/charmbracelet/crush/internal/history"
@@ -18,6 +19,7 @@ import (
 	"github.com/charmbracelet/crush/internal/ui/common"
 	"github.com/charmbracelet/crush/internal/ui/styles"
 	"github.com/charmbracelet/crush/internal/ui/util"
+	"github.com/charmbracelet/crush/internal/workspace"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -28,6 +30,10 @@ type loadSessionMsg struct {
 	files     []SessionFile
 	readFiles []string
 	messages  []message.Message
+
+	// evidence holds the nested transcripts and dispatch busy answers the
+	// load command read, so Update never probes the workspace.
+	evidence sessionEvidence
 }
 
 // lspFilePaths returns deduplicated file paths from both modified and read
@@ -106,14 +112,63 @@ func (m *UI) loadSession(sessionID string) tea.Cmd {
 			return util.ReportError(err)
 		}
 
+		// Nested subagent transcripts and the dispatch busy probes are
+		// workspace reads too, so they belong here for the same reason.
+		nested := loadNestedTranscripts(m.com.Workspace, messages)
+		busy := loadDispatchBusySessions(m.com.Workspace, messages, nested)
+
 		return loadSessionMsg{
 			session:   &session,
 			files:     sessionFiles,
 			readFiles: readFiles,
 			messages:  messages,
+			evidence: sessionEvidence{
+				nested:       nested,
+				dispatchBusy: busy,
+			},
 		}
 	}
 	return tea.Batch(load, m.refreshSkillOverrides(), m.reportCurrentSession(sessionID))
+}
+
+// loadDispatchBusySessions probes [workspace.Workspace.AgentIsSessionBusy] for
+// every dispatch that is still the latest under its label and open, so
+// [replayDispatchReports] can settle dispatch items without blocking the
+// Update goroutine on the probe.
+func loadDispatchBusySessions(ws workspace.Workspace, root []message.Message, nested map[string][]message.Message) map[string]bool {
+	transcripts := make([][]message.Message, 0, len(nested)+1)
+	transcripts = append(transcripts, root)
+	for _, msgs := range nested {
+		transcripts = append(transcripts, msgs)
+	}
+
+	open := make(map[string]struct{})
+	for _, msgs := range transcripts {
+		ptrs := make([]*message.Message, len(msgs))
+		for i := range msgs {
+			ptrs[i] = &msgs[i]
+		}
+		for _, state := range agent.LatestDispatches(ptrs) {
+			if state.Open {
+				open[state.CallID] = struct{}{}
+			}
+		}
+	}
+
+	busy := make(map[string]bool, len(open))
+	for _, msgs := range transcripts {
+		for i := range msgs {
+			for _, call := range msgs[i].ToolCalls() {
+				if _, ok := open[call.ID]; !ok {
+					continue
+				}
+				sessionID := ws.CreateAgentToolSessionID(msgs[i].ID, call.ID)
+				busy[sessionID] = ws.AgentIsSessionBusy(sessionID)
+				delete(open, call.ID)
+			}
+		}
+	}
+	return busy
 }
 
 // reportCurrentSession returns a fire-and-forget tea.Cmd that

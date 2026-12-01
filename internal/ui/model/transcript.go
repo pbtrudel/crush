@@ -84,27 +84,20 @@ func recordProjectionItems(dst map[string][]string, messageID string, items []ch
 	dst[messageID] = ids
 }
 
-// loadNestedToolCalls recursively loads nested tool calls for
-// agent/agentic_fetch tools. It performs blocking workspace reads, so callers
-// run it from a command rather than from Update or Draw.
-func loadNestedToolCalls(com *common.Common, items []chat.MessageItem) {
-	for _, item := range items {
-		container, containerOK := item.(chat.NestedToolContainer)
-		tool, toolOK := item.(chat.ToolMessageItem)
-		if !containerOK || !toolOK {
-			continue
-		}
-		sessionID := com.Workspace.CreateAgentToolSessionID(tool.MessageID(), tool.ToolCall().ID)
-		ctx, cancel := common.WorkspaceOpContext()
-		msgs, err := com.Workspace.ListMessages(ctx, sessionID)
-		cancel()
-		if err != nil || len(msgs) == 0 {
-			continue
-		}
-		tools, nestedItems := projectNestedToolItems(com, msgs)
-		loadNestedToolCalls(com, nestedItems)
-		container.SetNestedTools(tools)
-	}
+// sessionEvidence is the workspace data a session load gathers off the Update
+// goroutine: the raw nested subagent transcripts, and the busy answer for
+// every dispatch that may still be running. Both are workspace reads (HTTP
+// round-trips in client/server mode), so Update only installs what the
+// loadSession command handed it.
+type sessionEvidence struct {
+	nested       map[string][]message.Message
+	dispatchBusy map[string]bool
+}
+
+// dispatchBusyFor answers whether a dispatch is still running, from the
+// preloaded evidence rather than from a workspace probe.
+func (e sessionEvidence) dispatchBusyFor(com *common.Common, messageID, toolCallID string) bool {
+	return e.dispatchBusy[com.Workspace.CreateAgentToolSessionID(messageID, toolCallID)]
 }
 
 // attachNestedTranscripts recursively attaches raw nested transcripts already
