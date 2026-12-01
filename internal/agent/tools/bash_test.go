@@ -904,3 +904,39 @@ func TestCancelledKillWaitsOnlyInATaskWorktree(t *testing.T) {
 	require.True(t, bounded, "a task worktree call waits, bounded, for its job")
 	require.WithinDuration(t, time.Now().Add(cancelledJobWait), deadline, 5*time.Second)
 }
+
+// A safe command run in a directory outside the workspace is not safe: the
+// paths it reads are the ones in that directory, which the safety check
+// never saw. The working_dir parameter moves the process, so the answer has
+// to depend on where it lands.
+func TestBashTool_WorkingDirOutsideWorkspaceIsNotSafeReadOnly(t *testing.T) {
+	t.Parallel()
+
+	workingDir := t.TempDir()
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "f.go"), []byte("package x\n"), 0o644))
+	tool, perms := newBashToolWithRecordingPerms(workingDir, true)
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+
+	resp := runBashTool(t, tool, ctx, BashParams{Command: "ls", WorkingDir: outside})
+	require.False(t, resp.IsError, resp.Content)
+	require.Equal(t, 1, perms.requestCount,
+		"a safe command moved outside the workspace must be prompted for")
+}
+
+// The mirror case: a subdirectory of the workspace is still inside it, so a
+// safe command run there needs no prompt.
+func TestBashTool_WorkingDirInsideWorkspaceStaysSafeReadOnly(t *testing.T) {
+	t.Parallel()
+
+	workingDir := t.TempDir()
+	sub := filepath.Join(workingDir, "sub")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+	tool, perms := newBashToolWithRecordingPerms(workingDir, true)
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+
+	resp := runBashTool(t, tool, ctx, BashParams{Command: "ls", WorkingDir: sub})
+	require.False(t, resp.IsError, resp.Content)
+	require.Zero(t, perms.requestCount,
+		"a safe command in a workspace subdirectory must not prompt")
+}

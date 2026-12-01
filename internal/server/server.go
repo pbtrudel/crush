@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -111,6 +112,49 @@ func DefaultHost() string {
 		path = filepath.Join("/tmp", sock)
 	}
 	return "unix://" + path
+}
+
+// lookupIP resolves a host name for [CheckListenAddress]. Overridable in
+// tests, which must not depend on the machine's hosts file.
+var lookupIP = net.LookupIP
+
+// CheckListenAddress refuses a TCP listen address that is not loopback.
+// The API has no authentication, so binding it to a routable interface
+// hands shell execution to anyone who can reach the machine. Unix sockets
+// and named pipes have no interface to expose and pass through.
+//
+// Every tcp network counts, including tcp4 and tcp6, which reach the same
+// sockets. localhost is resolved and every address it names must be
+// loopback, so a hosts entry cannot smuggle the listener onto a routable
+// interface.
+func CheckListenAddress(network, address string) error {
+	if !strings.HasPrefix(network, "tcp") {
+		return nil
+	}
+	name := (&url.URL{Host: address}).Hostname()
+	if addr, err := netip.ParseAddr(name); err == nil {
+		if addr.IsLoopback() {
+			return nil
+		}
+		return refuseListen(address, name+" is not a loopback address")
+	}
+	if strings.EqualFold(name, "localhost") {
+		ips, err := lookupIP("localhost")
+		if err != nil {
+			return refuseListen(address, fmt.Sprintf("localhost cannot be resolved to confirm it is loopback: %v", err))
+		}
+		for _, ip := range ips {
+			if !ip.IsLoopback() {
+				return refuseListen(address, "localhost resolves to "+ip.String()+", which is not loopback")
+			}
+		}
+		return nil
+	}
+	return refuseListen(address, name+" is not a loopback address")
+}
+
+func refuseListen(address, reason string) error {
+	return fmt.Errorf("refusing to listen on %q: %s; the server API is unauthenticated and may only be served on loopback (localhost, 127.0.0.1, ::1)", address, reason)
 }
 
 // Server represents a Crush server bound to a specific address.
@@ -231,6 +275,9 @@ func (s *Server) installHandler() {
 		Protocols:   &p,
 		Handler:     s.recoverHandler(s.loggingHandler(s.crossOriginHandler(mux))),
 		BaseContext: func(net.Listener) context.Context { return baseCtx },
+		// A client that opens a connection and never finishes its headers
+		// would otherwise hold the connection for good.
+		ReadHeaderTimeout: 10 * time.Second,
 	}
 }
 
@@ -257,6 +304,9 @@ func (s *Server) Serve(ln net.Listener) error {
 func (s *Server) ListenAndServe() error {
 	if s.ln != nil {
 		return fmt.Errorf("server already started")
+	}
+	if err := CheckListenAddress(s.network, s.Addr); err != nil {
+		return err
 	}
 	ln, removedStale, err := listen(s.network, s.Addr)
 	if err != nil {

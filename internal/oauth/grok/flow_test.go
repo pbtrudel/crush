@@ -82,21 +82,68 @@ func TestBrowserFlow_CallbackPreflight(t *testing.T) {
 }
 
 func TestBrowserFlow_StateMismatch(t *testing.T) {
-	flow := newTestFlow(t, tokenResponse{AccessToken: "x", ExpiresIn: 60})
+	flow := newTestFlow(t, tokenResponse{AccessToken: "at-flow", ExpiresIn: 300})
 
+	// Any page can load the callback URL. A request that does not carry
+	// this sign-in's state must not settle it, or a stray tab would cancel
+	// the authorization the user is still completing.
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/callback?code=abc&state=evil", nil)
 	flow.handleCallback(rec, req)
 
-	_, err := flow.Wait(context.Background())
-	require.ErrorContains(t, err, "state mismatch")
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "Authorization failed")
+	select {
+	case got := <-flow.result:
+		t.Fatalf("foreign callback settled the flow: %v", got.URL)
+	default:
+	}
+
+	// The real redirect still completes the flow.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/callback?code=abc&state=test-state", nil)
+	flow.handleCallback(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	token, err := flow.Wait(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "at-flow", token.AccessToken)
+}
+
+func TestBrowserFlow_RejectsForeignHost(t *testing.T) {
+	flow := &BrowserFlow{
+		pkce:        PKCE{Verifier: "test-verifier", Challenge: "test-challenge"},
+		state:       "test-state",
+		nonce:       "test-nonce",
+		redirectURI: "http://127.0.0.1:45131/callback",
+		authURL:     "https://auth.x.ai/oauth2/authorize?client_id=x",
+		result:      make(chan *http.Request, 1),
+	}
+
+	handler := flow.handler()
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/start", nil)
+	req.Host = "attacker.example.com:45131"
+	handler.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusForbidden, rec.Code)
+	require.NotContains(t, rec.Body.String(), "auth.x.ai")
+
+	// A request naming the loopback listener is served as before.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/callback?code=abc&state=test-state", nil)
+	req.Host = "127.0.0.1:45131"
+	handler.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
 }
 
 func TestBrowserFlow_ProviderError(t *testing.T) {
 	flow := newTestFlow(t, tokenResponse{AccessToken: "x", ExpiresIn: 60})
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/callback?error=access_denied&error_description=nope", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/callback?error=access_denied&error_description=nope&state=test-state", nil)
 	flow.handleCallback(rec, req)
 
 	// The failure page keeps a 400 so the browser reflects the outcome.

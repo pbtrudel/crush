@@ -395,6 +395,14 @@ func (g *gateway) dispatch(p gatewayPayload) {
 		if err := json.Unmarshal(p.D, &d); err != nil {
 			return
 		}
+		// The bot seeds ✅/🔁/❌ on its own permission cards, so its own
+		// reactions would otherwise count as approvals.
+		g.stateMu.Lock()
+		own := d.UserID == g.userID
+		g.stateMu.Unlock()
+		if own {
+			return
+		}
 		g.onReaction(d)
 	case "INTERACTION_CREATE":
 		if g.onInteraction == nil {

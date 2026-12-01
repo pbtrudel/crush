@@ -384,6 +384,30 @@ func TestFileCRUD(t *testing.T) {
 	assert.Empty(t, empty)
 }
 
+// TestListLatestSessionFilesScopesToSession pins that the latest version
+// of a path is picked within the session: a path another session edits
+// later must still be listed here, with this session's version.
+func TestListLatestSessionFilesScopesToSession(t *testing.T) {
+	t.Parallel()
+	q, _ := newTestQueries(t)
+	ctx := t.Context()
+
+	for _, id := range []string{"s1", "s2"} {
+		_, err := q.CreateSession(ctx, CreateSessionParams{ID: id, Title: "t"})
+		require.NoError(t, err)
+	}
+
+	_, err := q.CreateFile(ctx, CreateFileParams{ID: "f1", SessionID: "s1", Path: "/tmp/a.go", Content: "one", Version: 0})
+	require.NoError(t, err)
+	_, err = q.CreateFile(ctx, CreateFileParams{ID: "f2", SessionID: "s2", Path: "/tmp/a.go", Content: "two", Version: 1})
+	require.NoError(t, err)
+
+	latest, err := q.ListLatestSessionFiles(ctx, "s1")
+	require.NoError(t, err)
+	require.Len(t, latest, 1, "a later version in another session must not hide this session's file")
+	assert.Equal(t, "one", latest[0].Content)
+}
+
 func TestReadFiles(t *testing.T) {
 	t.Parallel()
 	q, _ := newTestQueries(t)

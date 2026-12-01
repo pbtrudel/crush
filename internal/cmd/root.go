@@ -26,6 +26,7 @@ import (
 	"charm.land/tone"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/crush/internal/app"
+	"github.com/charmbracelet/crush/internal/claudeagent"
 	"github.com/charmbracelet/crush/internal/client"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/db"
@@ -325,6 +326,10 @@ func Execute() {
 	)
 	signalCode := signalExitCode(ctx)
 	stop()
+	// The Claude Agent manager is process-wide: one server process hosts a
+	// workspace per client, so it is closed once here, where the process
+	// actually exits, instead of by each workspace's shutdown.
+	claudeagent.DefaultManager(filepath.Dir(config.GlobalConfigData())).Close()
 	if code := exitCode(err, signalCode); code != 0 {
 		os.Exit(code)
 	}

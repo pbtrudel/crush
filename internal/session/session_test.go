@@ -1,6 +1,8 @@
 package session
 
 import (
+	"database/sql"
+	"fmt"
 	"testing"
 	"time"
 
@@ -685,4 +687,57 @@ func TestSaveDoesNotClobberChannelBinding(t *testing.T) {
 	fetched, err := sessions.Get(t.Context(), created.ID)
 	require.NoError(t, err)
 	require.Equal(t, "signal", fetched.Channel)
+}
+
+// TestDeleteRemovesSessionTree pins that deleting a session also deletes
+// the sessions it spawned, at any depth, together with their messages:
+// parent_session_id has no foreign key, so nothing else collects them and
+// they would otherwise survive forever and keep counting in stats.
+func TestDeleteRemovesSessionTree(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	t.Cleanup(func() {
+		require.NoError(t, db.Release(dataDir))
+	})
+
+	conn, err := db.Connect(t.Context(), dataDir)
+	require.NoError(t, err)
+	q := db.New(conn)
+	sessions := NewService(q, conn)
+	ctx := t.Context()
+
+	parent, err := sessions.Create(ctx, "parent")
+	require.NoError(t, err)
+	child, err := sessions.CreateTaskSession(ctx, "tool-call-1", parent.ID, "child")
+	require.NoError(t, err)
+	grandchild, err := sessions.CreateTaskSession(ctx, "tool-call-2", child.ID, "grandchild")
+	require.NoError(t, err)
+	unrelated, err := sessions.Create(ctx, "unrelated")
+	require.NoError(t, err)
+
+	for i, id := range []string{parent.ID, child.ID, grandchild.ID, unrelated.ID} {
+		_, err := q.CreateMessage(ctx, db.CreateMessageParams{
+			ID:        fmt.Sprintf("m-%d", i),
+			SessionID: id,
+			Role:      "user",
+			Parts:     "[]",
+		})
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, sessions.Delete(ctx, parent.ID))
+
+	for _, id := range []string{parent.ID, child.ID, grandchild.ID} {
+		_, err := sessions.Get(ctx, id)
+		require.ErrorIs(t, err, sql.ErrNoRows, "session %s must be deleted with its tree", id)
+		messages, err := q.ListMessagesBySession(ctx, id)
+		require.NoError(t, err)
+		require.Empty(t, messages, "session %s messages must be deleted with it", id)
+	}
+
+	_, err = sessions.Get(ctx, unrelated.ID)
+	require.NoError(t, err, "a session outside the tree must survive")
+	messages, err := q.ListMessagesBySession(ctx, unrelated.ID)
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
 }

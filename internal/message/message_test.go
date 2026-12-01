@@ -714,9 +714,9 @@ func TestUpdate_StructuralFlushUsesMustDeliver(t *testing.T) {
 }
 
 // TestPendingStateDoesNotRetainPayload guards the fix for the
-// unbounded heap growth reported in #3162: pending entries live for the
-// life of the service, so once a message is fully flushed they must
-// hold bookkeeping only, never the message parts.
+// unbounded heap growth reported in #3162: a finished message has no
+// further updates, so its pending entry — parts and seal cache alike —
+// must be gone once the final write lands.
 func TestPendingStateDoesNotRetainPayload(t *testing.T) {
 	t.Parallel()
 
@@ -737,12 +737,9 @@ func TestPendingStateDoesNotRetainPayload(t *testing.T) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p := s.pending[msg.ID]
-	require.NotNil(t, p)
-	require.False(t, p.dirty)
-	require.Empty(t, p.latest.Parts, "flushed pending state still pins the message parts")
-	require.True(t, p.hasFlushed)
-	require.Equal(t, []bool{true}, p.baseline.toolCallsFinished)
+	p, ok := s.pending[msg.ID]
+	require.False(t, ok, "a finished message must not leave pending state holding its parts")
+	require.Nil(t, p)
 }
 
 // TestShouldFlushNow_AgainstCompactBaseline pins terminal detection to the

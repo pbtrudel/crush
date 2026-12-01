@@ -52,9 +52,13 @@ type safeCommand struct {
 // --textconv sits here for the same reason as --ext-diff: both run a
 // program named by the repository's own config, so a repository the user
 // cloned but does not control chooses what executes.
+//
+// --contents is the same problem for blame: it prints a named file's
+// contents instead of a committed object's.
 var gitCodeExecFlags = []string{
 	"--ext-diff",
 	"--textconv",
+	"--contents",
 	"--open-files-in-pager",
 	"-O",
 	"--output",
@@ -63,6 +67,18 @@ var gitCodeExecFlags = []string{
 	"--receive-pack",
 	"--exec",
 }
+
+// gitDiffDenyFlags adds the flag that makes `git diff` read two arbitrary
+// paths instead of the repository's own objects: --no-index turns
+// `git diff --no-index /dev/null ~/.ssh/id_rsa` into a print of the key,
+// with no prompt to say the file is outside the workspace.
+var gitDiffDenyFlags = append(slices.Clone(gitCodeExecFlags), "--no-index")
+
+// gitBlameDenyFlags adds blame's own file readers to the shared set. -S names
+// a file of revisions to ignore and --ignore-revs-file names a file of
+// commits, so either one prints lines of a file the workspace does not own.
+// -S is blame's alone: in git log it is the harmless pickaxe.
+var gitBlameDenyFlags = append(slices.Clone(gitCodeExecFlags), "-S", "--ignore-revs-file")
 
 // safeCommands are the command forms that skip the permission prompt.
 //
@@ -88,8 +104,9 @@ var safeCommands = []safeCommand{
 	// Bash builtins and core utils. Every flag these accept is read-only,
 	// so they carry no flag restrictions.
 	{argv: []string{"cal"}, allowOperands: true},
-	// `date -s` sets the system clock.
-	{argv: []string{"date"}, denyFlags: []string{"-s", "--set"}, allowOperands: true},
+	// `date -s` sets the system clock; -f/--file reads the dates to print
+	// from a file, which is a read outside the workspace with no prompt.
+	{argv: []string{"date"}, denyFlags: []string{"-s", "--set", "-f", "--file"}, allowOperands: true},
 	{argv: []string{"df"}, allowOperands: true},
 	{argv: []string{"du"}, allowOperands: true},
 	// echo is safe only because redirections are rejected outright; with
@@ -129,10 +146,17 @@ var safeCommands = []safeCommand{
 	{argv: []string{"whoami"}, allowOperands: false},
 
 	// Git — read-only porcelain.
-	{argv: []string{"git", "blame"}, denyFlags: gitCodeExecFlags, allowOperands: true},
+	{argv: []string{"git", "blame"}, denyFlags: gitBlameDenyFlags, allowOperands: true},
 	{argv: []string{"git", "describe"}, denyFlags: gitCodeExecFlags, allowOperands: true},
-	{argv: []string{"git", "diff"}, denyFlags: gitCodeExecFlags, allowOperands: true},
-	{argv: []string{"git", "grep"}, denyFlags: gitCodeExecFlags, allowOperands: true},
+	// `git diff` takes no operands here: git switches to no-index mode by
+	// itself when a path lies outside the repository, so
+	// `git diff /dev/null ~/.ssh/id_rsa` prints the key. Telling a
+	// revision from a path would mean resolving pathspecs against the
+	// repository, and a prompt on `git diff HEAD~1` is the cheaper answer.
+	{argv: []string{"git", "diff"}, denyFlags: gitDiffDenyFlags, allowOperands: false},
+	// git grep --no-index searches files the repository does not own, so it
+	// takes the diff deny list rather than the shared one.
+	{argv: []string{"git", "grep"}, denyFlags: gitDiffDenyFlags, allowOperands: true},
 	{argv: []string{"git", "log"}, denyFlags: gitCodeExecFlags, allowOperands: true},
 	{argv: []string{"git", "ls-files"}, denyFlags: gitCodeExecFlags, allowOperands: true},
 	{argv: []string{"git", "rev-parse"}, denyFlags: gitCodeExecFlags, allowOperands: true},
@@ -420,16 +444,25 @@ func flagName(tok string) string {
 // flagDenied reports whether tok is a denied flag, or carries one.
 //
 // A long flag matches by name, so `--output=x` is caught by an entry of
-// "--output". A short flag needs more than that: getopt accepts its value
-// attached (`date -s2020-01-01`) and accepts clusters (`date -us`), so
-// neither spelling is equal to "-s". Every character of a single-dash
-// token is therefore checked against the deny set.
+// "--output". It also matches by prefix: getopt_long accepts any
+// unambiguous abbreviation, so `--fi` reaches --file and `--se=` reaches
+// --set. A name that abbreviates a denied flag is therefore denied too,
+// even when it would also abbreviate an accepted one: an extra prompt
+// costs a keystroke, a missed deny costs the file.
+//
+// A short flag needs more than that: getopt accepts its value attached
+// (`date -s2020-01-01`) and accepts clusters (`date -us`), so neither
+// spelling is equal to "-s". Every character of a single-dash token is
+// therefore checked against the deny set.
 func flagDenied(tok string, deny []string) bool {
-	if slices.Contains(deny, flagName(tok)) {
+	name := flagName(tok)
+	if slices.Contains(deny, name) {
 		return true
 	}
 	if strings.HasPrefix(tok, "--") {
-		return false
+		return slices.ContainsFunc(deny, func(d string) bool {
+			return strings.HasPrefix(d, "--") && strings.HasPrefix(d, name)
+		})
 	}
 	for _, r := range tok[1:] {
 		if slices.Contains(deny, "-"+string(r)) {

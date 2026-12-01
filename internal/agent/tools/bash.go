@@ -333,7 +333,13 @@ func NewBashTool(permissions permission.Service, workingDir, spillDir string, at
 			// as given.
 			execWorkingDir := filepathext.SmartJoin(workingDir, cmp.Or(params.WorkingDir, workingDir))
 
-			safeReadOnly := isSafeReadOnly(params.Command, userSafe)
+			// A safe command is only safe where it runs: `ls` in a directory
+			// outside the workspace lists paths the safety check never saw,
+			// and `git grep --no-index -e . id` there reads any file.
+			// Moving the process out of the workspace gives up the
+			// auto-approval, not the answer.
+			safeReadOnly := isSafeReadOnly(params.Command, userSafe) &&
+				withinWorkingDir(workingDir, execWorkingDir)
 
 			sessionID := GetSessionFromContext(ctx)
 			if sessionID == "" {
@@ -524,6 +530,22 @@ var adminValueFlags = map[string][]string{
 		"-p", "--prompt", "-R", "--chroot", "-r", "--role", "-T", "--command-timeout",
 		"-t", "--type", "-U", "--other-user", "-u", "--user",
 	},
+}
+
+// withinWorkingDir reports whether execWorkingDir is the workspace or a
+// directory inside it, comparing the paths the two name so a link out of the
+// workspace is not mistaken for one inside it.
+func withinWorkingDir(workingDir, execWorkingDir string) bool {
+	root, err := filepath.Abs(workingDir)
+	if err != nil {
+		return false
+	}
+	dir, err := filepath.Abs(execWorkingDir)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(resolveSymlinks(root), resolveSymlinks(dir))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // adminInner returns the command an admin command runs, and false when args

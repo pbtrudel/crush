@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/crush/internal/agent/tools"
 	"github.com/charmbracelet/crush/internal/csync"
 	"github.com/charmbracelet/crush/internal/message"
+	"github.com/charmbracelet/crush/internal/session"
 	"github.com/stretchr/testify/require"
 )
 
@@ -341,4 +342,31 @@ func TestReopenRestoresPrunedEntry(t *testing.T) {
 	entry.stop("test done")
 	close(release)
 	require.True(t, entry.awaitSettled(5*time.Second))
+}
+
+// A subagent's spend reaches its parent once. Every step usage write already
+// rolls up to the parent session, so a finished dispatch that adds the
+// child's cost again would bill the parent twice.
+func TestDispatchedSubAgentCostIsBilledOnce(t *testing.T) {
+	t.Parallel()
+	c, env := newOverrideTestCoordinator(t)
+	parent, err := env.sessions.Create(t.Context(), "parent")
+	require.NoError(t, err)
+	child, err := env.sessions.CreateTaskSession(t.Context(), "call-1", parent.ID, "Subagent")
+	require.NoError(t, err)
+
+	entry := newDispatchedAgent("betty-cost", accessRead, "", child.ID, parent.ID, nil)
+	ctx, gen, ok := entry.claim()
+	require.True(t, ok)
+	// Stopped rather than finished, so no report turn starts on the parent.
+	entry.stop(stopForShutdown)
+	c.runDispatched(ctx, entry, gen, func(context.Context) (fantasy.ToolResponse, error) {
+		_, err := env.sessions.AddStepUsage(t.Context(), child.ID, session.StepUsage{Cost: 0.05})
+		return fantasy.NewTextResponse("done"), err
+	})
+	require.True(t, entry.awaitSettled(5*time.Second))
+
+	got, err := env.sessions.Get(t.Context(), parent.ID)
+	require.NoError(t, err)
+	require.InDelta(t, 0.05, got.Cost, 1e-9, "the parent pays for its subagent once")
 }

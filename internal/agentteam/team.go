@@ -208,6 +208,9 @@ type Member struct {
 	Status        Status      `json:"status,omitempty"`
 	Failed        bool        `json:"failed,omitempty"`
 	Diagnostics   []string    `json:"diagnostics,omitempty"`
+	// LastActiveAt is when the member last stopped working. It is the
+	// clock the save path prunes an idle member by.
+	LastActiveAt *time.Time `json:"last_active_at,omitempty"`
 	// ContextSummary is the summary message id of the teammate session when
 	// its fork prefix was last sent. A different id at the next start means
 	// the session was compacted since, and the prefix is sent again.
@@ -270,6 +273,10 @@ type Task struct {
 	// and failed verification; a merge or a delete removes the worktree.
 	Worktree string `json:"worktree,omitempty"`
 	Branch   string `json:"branch,omitempty"`
+	// UpdatedAt is when the task last reached a terminal status. A
+	// tombstone is kept as long as it is recent, so an update against a
+	// just-deleted task still reports TEAM_TASK_DELETED.
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
 
 // TaskView is the model-facing task row.
@@ -846,11 +853,13 @@ func (s *Service) hasMemberLocked(name string) bool {
 }
 
 // saveLocked persists the current state and records the stamp of the file it
-// wrote. Callers must hold s.mu.
+// wrote. Settled history is dropped first, so the file does not grow with
+// every turn. Callers must hold s.mu.
 func (s *Service) saveLocked() {
 	if s.path == "" {
 		return
 	}
+	s.pruneLocked()
 	stamp, err := saveState(s.path, s.state)
 	if err != nil {
 		// Persistence is best effort: a failed write must not fail the tool
@@ -1322,6 +1331,7 @@ func (s *Service) watch(name string, run Run) {
 		for i := range s.state.Members {
 			if s.state.Members[i].Name == name {
 				s.state.Members[i].Status = StatusInactive
+				s.touchMemberLocked(&s.state.Members[i])
 			}
 		}
 		member = s.stateMemberLocked(name)
@@ -1798,11 +1808,19 @@ func (s *Service) failMemberLocked(name string, err error) {
 		}
 		s.state.Members[i].Failed = true
 		s.state.Members[i].Status = StatusFailed
+		s.touchMemberLocked(&s.state.Members[i])
 		s.state.Members[i].Diagnostics = append(
 			s.state.Members[i].Diagnostics,
 			err.Error(),
 		)
 	}
+}
+
+// touchMemberLocked records now as a member's last activity, the clock the
+// save path prunes an idle member by. Callers must hold s.mu.
+func (s *Service) touchMemberLocked(member *Member) {
+	now := s.now()
+	member.LastActiveAt = &now
 }
 
 func (s *Service) viewFor(name string) MemberView {
@@ -2261,6 +2279,7 @@ func (s *Service) Shutdown() {
 				changed = true
 			}
 			s.state.Members[i].Status = StatusInactive
+			s.touchMemberLocked(&s.state.Members[i])
 		}
 		s.notifyLocked()
 		return changed, nil

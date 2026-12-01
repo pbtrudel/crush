@@ -596,3 +596,62 @@ func TestMultiEditToolRecordsTheToolCall(t *testing.T) {
 	require.Equal(t, "", metas[0].ToolCallID, "the new file's empty baseline names no call")
 	require.Equal(t, "tc-me", metas[1].ToolCallID)
 }
+
+// TestMultiEditRefusesAWriteTheFileChangedUnder pins the stale batch write:
+// the file gets an edit of its own while the prompt is open, and the tool
+// must not overwrite it with the result computed from the earlier content.
+func TestMultiEditRefusesAWriteTheFileChangedUnder(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	filePath := filepath.Join(dir, "f.go")
+	require.NoError(t, os.WriteFile(filePath, []byte("alpha\nbeta\n"), 0o644))
+
+	edit := editContext{
+		ctx:         context.WithValue(t.Context(), SessionIDContextKey, "session"),
+		permissions: &writingPermissionService{path: filePath, content: "alpha\nexternal\n"},
+		files:       &mockHistoryService{},
+		filetracker: &mockEditFileTracker{lastRead: time.Now().Add(time.Second)},
+		workingDir:  dir,
+	}
+	params := MultiEditParams{
+		FilePath: filePath,
+		Edits:    multiEditList{{OldString: "beta", NewString: "EDIT"}},
+	}
+
+	resp, err := processMultiEditExistingFile(edit, params, fantasy.ToolCall{ID: "call"})
+	require.NoError(t, err)
+	require.True(t, resp.IsError)
+	require.Contains(t, resp.Content, "changed while awaiting permission")
+
+	content, err := os.ReadFile(filePath)
+	require.NoError(t, err)
+	require.Equal(t, "alpha\nexternal\n", string(content), "the change made during the prompt must stand")
+}
+
+// TestMultiEditRefusesToCreateAFileCreatedWhileAwaitingPermission pins the
+// creation race for a batch: the file appears while the prompt is open, and
+// the batch must not write over it.
+func TestMultiEditRefusesToCreateAFileCreatedWhileAwaitingPermission(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	filePath := filepath.Join(dir, "new.go")
+	tool := NewMultiEditTool(nil, &writingPermissionService{path: filePath, content: "external\n"}, &mockHistoryService{}, &mockEditFileTracker{lastRead: time.Now().Add(time.Second)}, dir, false)
+
+	input, err := json.Marshal(MultiEditParams{
+		FilePath: filePath,
+		Edits:    multiEditList{{NewString: "mine\n"}},
+	})
+	require.NoError(t, err)
+	ctx := context.WithValue(t.Context(), SessionIDContextKey, "session")
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "call", Name: MultiEditToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.True(t, resp.IsError)
+	require.Contains(t, resp.Content, "changed while awaiting permission")
+	require.Equal(t, ErrorKindChangedSinceRead, MetadataErrorKind(resp.Metadata))
+
+	content, err := os.ReadFile(filePath)
+	require.NoError(t, err)
+	require.Equal(t, "external\n", string(content), "the file created during the prompt must stand")
+}
