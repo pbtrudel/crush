@@ -27,6 +27,24 @@ func TestPeelWrapper(t *testing.T) {
 		{"env with multiple assignments", []string{"env", "A=1", "B=2", "ls", "-l"}, []string{"A=1", "B=2", "ls", "-l"}, true},
 		{"env alone is not wrapping", []string{"env"}, nil, false},
 		{"env with only flags is not wrapping", []string{"env", "-i"}, nil, false},
+		// -S re-splits its value into a command line, so the command that
+		// runs is not the one left in argv. Peeling would hand back the
+		// harmless trailing word and hide what actually executes.
+		{"env split-string is not wrapping", []string{"env", "-S", "touch x", "ls"}, nil, false},
+		{"env split-string attached is not wrapping", []string{"env", "-S'touch x'", "ls"}, nil, false},
+		{"env long split-string is not wrapping", []string{"env", "--split-string=touch x", "ls"}, nil, false},
+		{"env clustered split-string is not wrapping", []string{"env", "-iS'touch x'", "ls"}, nil, false},
+		// Abbreviations reach the same flags through getopt_long, and a
+		// cluster ending in a value flag eats the word after it.
+		{"env abbreviated split-string is not wrapping", []string{"env", "--split=touch x", "ls"}, nil, false},
+		{"env abbreviated empty split-string is not wrapping", []string{"env", "--s=", "ls"}, nil, false},
+		{"env abbreviated bare split-string is not wrapping", []string{"env", "--spl", "ls"}, nil, false},
+		{"env cluster swallowing the command is not wrapping", []string{"env", "-iu", "ls", "touch", "x"}, nil, false},
+		{"env cluster with -0 swallowing the command is not wrapping", []string{"env", "-0u", "ls", "touch", "x"}, nil, false},
+		{"env abbreviated unset is not wrapping", []string{"env", "--uns", "ls", "touch", "x"}, nil, false},
+		{"env flag known by name still peels", []string{"env", "-i", "--null", "ls"}, []string{"ls"}, true},
+		{"env separate unset value still peels", []string{"env", "-u", "FOO", "ls"}, []string{"ls"}, true},
+		{"env split value flag still peels", []string{"env", "--chdir", "/tmp", "ls"}, []string{"ls"}, true},
 		{"double dash", []string{"nohup", "--", "ls"}, []string{"ls"}, true},
 	}
 

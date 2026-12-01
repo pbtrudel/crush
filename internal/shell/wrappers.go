@@ -30,11 +30,24 @@ var commandWrappers = []commandWrapper{
 	// of the same kind as a `FOO=bar cmd` prefix, so it has to fail the
 	// same way. The assignment is left in place as the inner argv's first
 	// token, which matches nothing and so resolves to itself.
-	{name: "env", valueFlags: []string{"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}},
+	//
+	// Unlike the other wrappers, env is peeled only when every flag is
+	// spelled exactly as listed here: -S re-splits its value into a command
+	// line (so `env -S'touch x' ls` runs touch), an abbreviated long flag
+	// reaches -S, and a cluster ending in a value flag eats the word after
+	// it. Guessing wrong means approving the wrong command, so an unknown
+	// spelling is enough to refuse.
+	{name: "env", valueFlags: envValueFlags},
 	{name: "nohup"},
 	{name: "nice", valueFlags: []string{"-n", "--adjustment"}},
 	{name: "timeout", skipOperands: 1, valueFlags: []string{"-s", "--signal", "-k", "--kill-after"}},
 }
+
+// envValueFlags are the flags env accepts that take a value.
+var envValueFlags = []string{"-u", "--unset", "-C", "--chdir"}
+
+// envNoValueFlags are the flags env accepts that take none.
+var envNoValueFlags = []string{"-i", "--ignore-environment", "-0", "--null"}
 
 // maxWrapperDepth bounds how many nested wrappers are unwrapped, so a
 // pathological `nohup nohup nohup …` cannot spin.
@@ -85,6 +98,11 @@ func peelWrapper(argv []string) ([]string, bool) {
 			}
 			return rest, true
 		case isFlag(tok):
+			// A spelling this function does not recognize may mean
+			// something other than a flag, so refuse to guess.
+			if w.name == "env" && !knownEnvFlag(tok) {
+				return nil, false
+			}
 			// A flag that takes a separate value consumes the next token
 			// too, unless it was given as --flag=value.
 			consumesValue := slices.Contains(w.valueFlags, flagName(tok)) &&
@@ -118,4 +136,16 @@ func isFlag(tok string) bool {
 func flagName(tok string) string {
 	name, _, _ := strings.Cut(tok, "=")
 	return name
+}
+
+// knownEnvFlag reports whether tok is one of env's flags exactly as written,
+// with no cluster and no attached value. Only these spellings are peeled;
+// anything else (-S'cmd', --split=…, -iu, --uns) is refused.
+func knownEnvFlag(tok string) bool {
+	// A token with "=" carries its value attached, which is not one of the
+	// forms the value-flag handling below models.
+	if strings.Contains(tok, "=") {
+		return false
+	}
+	return slices.Contains(envValueFlags, tok) || slices.Contains(envNoValueFlags, tok)
 }
