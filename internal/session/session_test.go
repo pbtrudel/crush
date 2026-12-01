@@ -741,3 +741,81 @@ func TestDeleteRemovesSessionTree(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
 }
+
+// pinUpdatedAt forces a session's updated_at to a fixed past second so
+// a test can tell whether a later write moved it.
+func pinUpdatedAt(t *testing.T, conn *sql.DB, id string, unix int64) {
+	t.Helper()
+	_, err := conn.ExecContext(t.Context(), `UPDATE sessions SET updated_at = ? WHERE id = ?`, unix, id)
+	require.NoError(t, err)
+}
+
+// TestRenameKeepsUpdatedAt guards that renaming a session does not move
+// it to the top of the "last session" list.
+func TestRenameKeepsUpdatedAt(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	t.Cleanup(func() {
+		// Release closes this test's pooled connection. Do not call
+		// db.ResetPool here: these tests run in parallel against a shared
+		// global pool, and a global reset closes other tests' live
+		// connections ("sql: database is closed").
+		require.NoError(t, db.Release(dataDir))
+	})
+
+	conn, err := db.Connect(t.Context(), dataDir)
+	require.NoError(t, err)
+	sessions := NewService(db.New(conn), conn)
+
+	created, err := sessions.Create(t.Context(), "rename")
+	require.NoError(t, err)
+	pinUpdatedAt(t, conn, created.ID, 1700000000)
+
+	require.NoError(t, sessions.Rename(t.Context(), created.ID, "renamed"))
+
+	fetched, err := sessions.Get(t.Context(), created.ID)
+	require.NoError(t, err)
+	require.Equal(t, "renamed", fetched.Title)
+	require.Equal(t, int64(1700000000), fetched.UpdatedAt, "rename must not touch updated_at")
+}
+
+// TestUsageAndSaveBumpUpdatedAt guards that the writes representing real
+// session activity still move the session's updated_at.
+func TestUsageAndSaveBumpUpdatedAt(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	t.Cleanup(func() {
+		// Release closes this test's pooled connection. Do not call
+		// db.ResetPool here: these tests run in parallel against a shared
+		// global pool, and a global reset closes other tests' live
+		// connections ("sql: database is closed").
+		require.NoError(t, db.Release(dataDir))
+	})
+
+	conn, err := db.Connect(t.Context(), dataDir)
+	require.NoError(t, err)
+	sessions := NewService(db.New(conn), conn)
+
+	usage, err := sessions.Create(t.Context(), "usage")
+	require.NoError(t, err)
+	pinUpdatedAt(t, conn, usage.ID, 1700000000)
+	_, err = sessions.AddStepUsage(t.Context(), usage.ID, StepUsage{
+		PromptTokens:     10,
+		CompletionTokens: 20,
+		Cost:             0.5,
+	})
+	require.NoError(t, err)
+	fetched, err := sessions.Get(t.Context(), usage.ID)
+	require.NoError(t, err)
+	require.Greater(t, fetched.UpdatedAt, int64(1700000000), "a usage update must bump updated_at")
+
+	saved, err := sessions.Create(t.Context(), "save")
+	require.NoError(t, err)
+	pinUpdatedAt(t, conn, saved.ID, 1700000000)
+	saved.Title = "saved"
+	_, err = sessions.Save(t.Context(), saved)
+	require.NoError(t, err)
+	fetched, err = sessions.Get(t.Context(), saved.ID)
+	require.NoError(t, err)
+	require.Greater(t, fetched.UpdatedAt, int64(1700000000), "Save must bump updated_at")
+}

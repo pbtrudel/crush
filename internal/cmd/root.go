@@ -1401,6 +1401,21 @@ func MaybePrependStdin(prompt string) (string, error) {
 	return string(bts) + "\n\n" + prompt, nil
 }
 
+// matchSessionsByHashPrefix returns the sessions whose ID hash equals
+// id or starts with it, the lookup a session ID taken from
+// `crush session list` resolves through. An empty result means nothing
+// matched; more than one means the prefix is ambiguous.
+func matchSessionsByHashPrefix[T any](id string, items []T, sessionID func(T) string) []T {
+	var matches []T
+	for _, item := range items {
+		hash := session.HashID(sessionID(item))
+		if hash == id || strings.HasPrefix(hash, id) {
+			matches = append(matches, item)
+		}
+	}
+	return matches
+}
+
 // resolveWorkspaceSessionID resolves a session ID that may be a full
 // UUID, full hash, or hash prefix. Works against the Workspace
 // interface so both local and client/server paths get hash prefix
@@ -1415,13 +1430,7 @@ func resolveWorkspaceSessionID(ctx context.Context, ws workspace.Workspace, id s
 		return session.Session{}, err
 	}
 
-	var matches []session.Session
-	for _, s := range sessions {
-		hash := session.HashID(s.ID)
-		if hash == id || strings.HasPrefix(hash, id) {
-			matches = append(matches, s)
-		}
-	}
+	matches := matchSessionsByHashPrefix(id, sessions, func(s session.Session) string { return s.ID })
 
 	switch len(matches) {
 	case 0:

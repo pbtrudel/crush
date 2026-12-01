@@ -26,6 +26,65 @@ func setSessionCreatedAt(t *testing.T, conn *sql.DB, id string, unix int64) {
 	require.NoError(t, err)
 }
 
+// setSessionUpdatedAt pins a session's updated_at so ordering tests are
+// deterministic.
+func setSessionUpdatedAt(t *testing.T, conn *sql.DB, id string, unix int64) {
+	t.Helper()
+	_, err := conn.ExecContext(t.Context(),
+		`UPDATE sessions SET updated_at = ? WHERE id = ?`, unix, id)
+	require.NoError(t, err)
+}
+
+// TestNewMessageBumpsSessionUpdatedAt guards that a message counts as
+// session activity now that renames and archives no longer do.
+func TestNewMessageBumpsSessionUpdatedAt(t *testing.T) {
+	t.Parallel()
+	q, conn := newTestQueries(t)
+	ctx := t.Context()
+
+	_, err := q.CreateSession(ctx, CreateSessionParams{ID: "s1", Title: "s1"})
+	require.NoError(t, err)
+	setSessionUpdatedAt(t, conn, "s1", 1)
+
+	_, err = q.CreateMessage(ctx, CreateMessageParams{ID: "m1", SessionID: "s1", Role: "user", Parts: `[]`})
+	require.NoError(t, err)
+
+	got, err := q.GetSessionByID(ctx, "s1")
+	require.NoError(t, err)
+	require.Greater(t, got.UpdatedAt, int64(1))
+	require.EqualValues(t, 1, got.MessageCount)
+}
+
+// TestGetLastSessionSkipsChildrenAndArchived guards that continuing the
+// last session cannot resume a subagent's child session or one the user
+// archived.
+func TestGetLastSessionSkipsChildrenAndArchived(t *testing.T) {
+	t.Parallel()
+	q, conn := newTestQueries(t)
+	ctx := t.Context()
+
+	root, err := q.CreateSession(ctx, CreateSessionParams{ID: "root", Title: "root"})
+	require.NoError(t, err)
+	_, err = q.CreateSession(ctx, CreateSessionParams{
+		ID:              "child",
+		ParentSessionID: sql.NullString{String: "root", Valid: true},
+		Title:           "child",
+	})
+	require.NoError(t, err)
+	_, err = q.CreateSession(ctx, CreateSessionParams{ID: "archived", Title: "archived"})
+	require.NoError(t, err)
+	_, err = q.SetSessionArchived(ctx, SetSessionArchivedParams{ID: "archived", Archived: 1})
+	require.NoError(t, err)
+
+	setSessionUpdatedAt(t, conn, root.ID, 1700000000)
+	setSessionUpdatedAt(t, conn, "child", 1700000100)
+	setSessionUpdatedAt(t, conn, "archived", 1700000200)
+
+	last, err := q.GetLastSession(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "root", last.ID, "last session must be a root, unarchived session")
+}
+
 func TestSessionCRUD(t *testing.T) {
 	t.Parallel()
 	q, conn := newTestQueries(t)
@@ -64,15 +123,13 @@ func TestSessionCRUD(t *testing.T) {
 
 	last, err := q.GetLastSession(ctx)
 	require.NoError(t, err)
-	// The update_sessions_updated_at trigger forces updated_at to "now" on
-	// every update, so both sessions end up in the same second and the
-	// ordering between them is undefined; only membership can be asserted.
-	assert.Contains(t, []string{"s1", "s2"}, last.ID)
+	assert.Equal(t, "s2", last.ID, "the most recently updated session is the last one")
 
 	require.NoError(t, q.RenameSession(ctx, RenameSessionParams{ID: "s1", Title: "renamed"}))
 	renamed, err := q.GetSessionByID(ctx, "s1")
 	require.NoError(t, err)
 	assert.Equal(t, "renamed", renamed.Title)
+	assert.Equal(t, int64(1700000000), renamed.UpdatedAt, "rename must not bump updated_at")
 
 	channel, err := q.SetSessionChannel(ctx, SetSessionChannelParams{ID: "s1", Channel: sql.NullString{String: "chan", Valid: true}})
 	require.NoError(t, err)

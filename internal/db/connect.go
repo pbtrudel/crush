@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/crush/internal/dirid"
+	filelock "github.com/charmbracelet/crush/internal/lock"
 	"github.com/pressly/goose/v3"
 )
 
@@ -168,7 +169,24 @@ func Connect(ctx context.Context, dataDir string, opts ...ConnectOption) (*sql.D
 		return nil, fmt.Errorf("failed to initialize goose: %w", err)
 	}
 
-	if err := goose.Up(conn, "migrations"); err != nil {
+	// Hold a cross-process lock while migrating. Two crushes starting
+	// at the same moment would otherwise each run the same ALTER TABLE
+	// and one of them would fail. The lock covers only the migration
+	// run itself. Allow missing is required because this fork's
+	// migrations are interleaved with upstream's: an upstream
+	// migration numbered above an already-applied local one makes
+	// goose refuse to start without it, which would brick every
+	// existing database on the next merge.
+	unlockMigrations, err := filelock.File(ctx, filepath.Join(dataDir, migrateLockFile))
+	if err != nil {
+		conn.Close()
+		releaseLock()
+		slog.Error("Failed to acquire migration lock", "error", err)
+		return nil, fmt.Errorf("failed to acquire migration lock: %w", err)
+	}
+	err = goose.Up(conn, "migrations", goose.WithAllowMissing())
+	unlockMigrations()
+	if err != nil {
 		conn.Close()
 		releaseLock()
 		slog.Error("Failed to apply migrations", "error", err)

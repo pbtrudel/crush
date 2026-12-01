@@ -22,6 +22,10 @@ var ErrDataDirLocked = errors.New("data directory already in use by another crus
 // directory. It lives next to crush.db so users can `ls` and find it.
 const dataDirLockFile = "crush.lock"
 
+// migrateLockFile is the name of the lock file that serializes schema
+// migrations between processes sharing a data directory.
+const migrateLockFile = "migrate.lock"
+
 // dataDirOwnerInfo is the JSON payload written into the lock file by
 // the process that currently owns it. It is purely informational; the
 // authoritative state of ownership is the operating system flock on
