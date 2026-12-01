@@ -26,7 +26,7 @@ func TestGlobReadsTheContextWorkingDir(t *testing.T) {
 	t.Parallel()
 	base, other := t.TempDir(), t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(other, "found.txt"), []byte("x"), 0o644))
-	tool := NewGlobTool(base, config.ToolGlob{})
+	tool := NewGlobTool(&mockPermissionService{}, base, config.ToolGlob{})
 	ctx := WithWorkingDir(t.Context(), other)
 
 	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "g1", Name: GlobToolName, Input: `{"pattern":"*.txt"}`})

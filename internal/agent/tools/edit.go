@@ -449,7 +449,10 @@ func loadExistingFile(edit editContext, filePath, sessionError string, oldString
 
 	var guard readGuard
 	lastRead := edit.filetracker.LastReadTime(edit.ctx, sessionID, filePath)
-	modTime := fileInfo.ModTime().Truncate(time.Second)
+	// The tracked read has millisecond resolution, so the modification time
+	// is compared at the same resolution: a file this call's own write
+	// touched a fraction of a millisecond after the read is not a change.
+	modTime := fileInfo.ModTime().Truncate(time.Millisecond)
 	switch {
 	case lastRead.IsZero():
 		guard = readGuard{kind: ErrorKindNotRead, text: "you must read the file before editing it. Use the View tool first"}

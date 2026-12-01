@@ -25,6 +25,7 @@ import (
 	"github.com/charmbracelet/crush/internal/filepathext"
 	"github.com/charmbracelet/crush/internal/fsext"
 	"github.com/charmbracelet/crush/internal/home"
+	"github.com/charmbracelet/crush/internal/permission"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -123,7 +124,7 @@ func escapeRegexPattern(pattern string) string {
 	return escaped
 }
 
-func NewGrepTool(workingDir string, config config.ToolGrep) fantasy.AgentTool {
+func NewGrepTool(permissions permission.Service, workingDir string, config config.ToolGrep) fantasy.AgentTool {
 	return fantasy.NewAgentTool(
 		GrepToolName,
 		grepDescription(),
@@ -139,6 +140,31 @@ func NewGrepTool(workingDir string, config config.ToolGrep) fantasy.AgentTool {
 			}
 
 			searchPath := filepathext.SmartJoin(workingDir, home.Long(cmp.Or(params.Path, workingDir)))
+
+			// Searching outside the workspace needs the prompt view and ls
+			// already ask for: a grant on the workspace says nothing about
+			// the rest of the disk.
+			if outsideWorkingDir(workingDir, searchPath) {
+				sessionID := GetSessionFromContext(ctx)
+				if sessionID == "" {
+					return fantasy.ToolResponse{}, fmt.Errorf("session ID is required for searching outside working directory")
+				}
+				granted, err := permissions.Request(ctx, permission.CreatePermissionRequest{
+					SessionID:   sessionID,
+					Path:        searchPath,
+					ToolCallID:  call.ID,
+					ToolName:    GrepToolName,
+					Action:      "search",
+					Description: fmt.Sprintf("Search outside working directory: %s", searchPath),
+					Params:      params,
+				})
+				if err != nil {
+					return fantasy.ToolResponse{}, err
+				}
+				if !granted {
+					return NewPermissionDeniedResponse(), nil
+				}
+			}
 
 			searchCtx, cancel := context.WithTimeout(ctx, config.GetTimeout())
 			defer cancel()

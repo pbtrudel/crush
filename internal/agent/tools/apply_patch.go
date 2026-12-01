@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -100,24 +101,37 @@ func applyPatch(edit editContext, sessionID, patch string, call fantasy.ToolCall
 	}
 
 	for _, plan := range plans {
-		granted, err := edit.permissions.Request(edit.ctx, permission.CreatePermissionRequest{
-			SessionID:   sessionID,
-			Path:        fsext.PathOrPrefix(plan.path, edit.workingDir),
-			ToolCallID:  call.ID,
-			ToolName:    ApplyPatchToolName,
-			Action:      "write",
-			Description: plan.description(),
-			Params: EditPermissionsParams{
-				FilePath:   plan.path,
-				OldContent: plan.oldContent,
-				NewContent: plan.newContent,
-			},
-		})
-		if err != nil {
-			return fantasy.ToolResponse{}, nil, err
+		// A move writes two paths, and the destination can lie outside the
+		// workspace the source was granted in, so it is asked about too.
+		// The outside test resolves links: a destination reached through a
+		// directory linked out of the workspace is outside even when its
+		// path text stays inside. A move that stays inside needs the one
+		// prompt, not two.
+		paths := []string{plan.path}
+		if plan.moveTo != "" && (outsideWorkingDir(edit.workingDir, plan.moveTo) ||
+			fsext.PathOrPrefix(plan.moveTo, edit.workingDir) != fsext.PathOrPrefix(plan.path, edit.workingDir)) {
+			paths = append(paths, plan.moveTo)
 		}
-		if !granted {
-			return permissionDeniedWithMetadata(ApplyPatchResponseMetadata{Files: planPaths(plans)}), nil, nil
+		for _, path := range paths {
+			granted, err := edit.permissions.Request(edit.ctx, permission.CreatePermissionRequest{
+				SessionID:   sessionID,
+				Path:        fsext.PathOrPrefix(path, edit.workingDir),
+				ToolCallID:  call.ID,
+				ToolName:    ApplyPatchToolName,
+				Action:      "write",
+				Description: plan.description(),
+				Params: EditPermissionsParams{
+					FilePath:   path,
+					OldContent: plan.oldContent,
+					NewContent: plan.newContent,
+				},
+			})
+			if err != nil {
+				return fantasy.ToolResponse{}, nil, err
+			}
+			if !granted {
+				return permissionDeniedWithMetadata(ApplyPatchResponseMetadata{Files: planPaths(plans)}), nil, nil
+			}
 		}
 	}
 
@@ -210,8 +224,23 @@ func patchSummary(plans []patchPlan) []string {
 // so is one that changed on disk since the read.
 func planPatch(edit editContext, sessionID string, ops []patchOp) ([]patchPlan, error) {
 	plans := make([]patchPlan, 0, len(ops))
+	// Two sections naming one file both plan from what is on disk, so the
+	// second write would silently drop the first one's change.
+	seen := make(map[string]struct{}, len(ops))
+	claim := func(path string) error {
+		key := filepath.Clean(path)
+		if _, ok := seen[key]; ok {
+			return fmt.Errorf("patch names %s more than once", path)
+		}
+		seen[key] = struct{}{}
+		return nil
+	}
+
 	for _, op := range ops {
 		path := filepathext.SmartJoin(edit.workingDir, home.Long(op.path))
+		if err := claim(path); err != nil {
+			return nil, err
+		}
 		plan := patchPlan{op: op, path: path}
 
 		switch op.kind {
@@ -243,6 +272,9 @@ func planPatch(edit editContext, sessionID string, ops []patchOp) ([]patchPlan, 
 
 			if op.moveTo != "" {
 				plan.moveTo = filepathext.SmartJoin(edit.workingDir, home.Long(op.moveTo))
+				if err := claim(plan.moveTo); err != nil {
+					return nil, err
+				}
 				if _, err := os.Stat(plan.moveTo); err == nil {
 					return nil, fmt.Errorf("cannot move %s to %s: the destination already exists", path, plan.moveTo)
 				} else if !os.IsNotExist(err) {

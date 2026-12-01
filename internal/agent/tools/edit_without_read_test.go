@@ -230,7 +230,7 @@ func TestReadGuardOptionOffRefusalShowsTheFile(t *testing.T) {
 		info, err := os.Stat(filePath)
 		require.NoError(t, err)
 		want := fmt.Sprintf("file %s has been modified since it was last read (mod time: %s, last read: %s)",
-			filePath, info.ModTime().Truncate(time.Second).Format(time.RFC3339), lastRead.Format(time.RFC3339))
+			filePath, info.ModTime().Format(time.RFC3339), lastRead.Format(time.RFC3339))
 		require.Contains(t, resp.Content, want)
 		require.Contains(t, resp.Content, "    2|beta")
 		require.Equal(t, string(ErrorKindChangedSinceRead), gjson.Get(resp.Metadata, "error_kind").String())

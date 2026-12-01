@@ -1,4 +1,6 @@
 -- name: RecordFileRead :exec
+-- Milliseconds since the epoch: a read and a write in the same second have
+-- to stay apart.
 INSERT INTO read_files (
     session_id,
     path,
@@ -6,7 +8,7 @@ INSERT INTO read_files (
 ) VALUES (
     ?,
     ?,
-    strftime('%s', 'now')
+    CAST(unixepoch('subsec') * 1000 AS INTEGER)
 ) ON CONFLICT(path, session_id) DO UPDATE SET
     read_at = excluded.read_at;
 

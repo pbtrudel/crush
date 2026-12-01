@@ -235,8 +235,8 @@ func searchModePrompt(prompt string, blocked bool) (string, bool) {
 func fetchSubAgentTools(c *coordinator, tmpDir string, client *http.Client, searchBlocked bool) []fantasy.AgentTool {
 	fetchTools := []fantasy.AgentTool{
 		tools.NewWebFetchTool(tmpDir, client),
-		tools.NewGlobTool(tmpDir, c.cfg.Config().Tools.Glob),
-		tools.NewGrepTool(tmpDir, c.cfg.Config().Tools.Grep),
+		tools.NewGlobTool(c.permissions, tmpDir, c.cfg.Config().Tools.Glob),
+		tools.NewGrepTool(c.permissions, tmpDir, c.cfg.Config().Tools.Grep),
 		tools.NewSourcegraphTool(client),
 		tools.NewViewTool(c.lspManager, c.permissions, c.filetracker, nil, tmpDir),
 		tools.NewReadTool(c.lspManager, c.permissions, c.filetracker, nil, tmpDir),

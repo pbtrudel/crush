@@ -736,54 +736,57 @@ func executeBashCommand(ctx context.Context, params BashParams, execWorkingDir, 
 			Interrupted:      true,
 		}), ctx.Err()
 	}
-	if !bgShell.IsDone() {
-		// It outlived the foreground window, so it is a background job now
-		// and its completion should reach the model as a notice.
-		bgShell.SetSessionID(sessionID)
-	}
 	stdout, stderr, done, execErr := bgShell.GetOutput()
 
-	if done {
-		// Command completed within threshold - return synchronously
-		// Remove from background manager since we're returning directly
-		// Don't call Kill() as it cancels the context and corrupts the exit code
-		bgManager.Remove(bgShell.ID)
-
-		interrupted := shell.IsInterrupt(execErr)
-		exitCode := shell.ExitCode(execErr)
-		if exitCode == 0 && !interrupted && execErr != nil {
-			return fantasy.NewTextErrorResponse("Error executing command: " + execErr.Error()), nil
+	if !done {
+		// Still running: attach the session so its completion can earn a
+		// notice. The job may finish before the attach lands, and then it
+		// has already decided whether to announce its completion; its
+		// output is answered inline instead of with a background ID whose
+		// notice will never come.
+		if bgShell.AttachSession(sessionID) {
+			metadata := BashResponseMetadata{
+				StartTime:        startTime.UnixMilli(),
+				EndTime:          time.Now().UnixMilli(),
+				Description:      params.Description,
+				WorkingDirectory: bgShell.WorkingDir,
+				Background:       true,
+				ShellID:          bgShell.ID,
+			}
+			response := fmt.Sprintf("Command is taking longer than expected and has been moved to background.\n\nBackground shell ID: %s\n\nUse job_output tool to view output or job_kill to terminate.", bgShell.ID)
+			return fantasy.WithResponseMetadata(fantasy.NewTextResponse(response), metadata), nil
 		}
-
-		stdout = formatOutput(stdout, stderr, execErr, spillDir)
-
-		metadata := BashResponseMetadata{
-			StartTime:        startTime.UnixMilli(),
-			EndTime:          time.Now().UnixMilli(),
-			Output:           stdout,
-			Description:      params.Description,
-			Background:       params.RunInBackground,
-			WorkingDirectory: bgShell.WorkingDir,
-		}
-		metadata.ExitCode, metadata.Interrupted = commandOutcome(execErr)
-		if stdout == "" {
-			return fantasy.WithResponseMetadata(fantasy.NewTextResponse(BashNoOutput), metadata), nil
-		}
-		stdout += fmt.Sprintf("\n\n<cwd>%s</cwd>", normalizeWorkingDir(bgShell.WorkingDir))
-		return fantasy.WithResponseMetadata(fantasy.NewTextResponse(stdout), metadata), nil
+		<-bgShell.Done()
+		stdout, stderr, _, execErr = bgShell.GetOutput()
 	}
 
-	// Still running - keep as background job
+	// Command completed within threshold - return synchronously
+	// Remove from background manager since we're returning directly
+	// Don't call Kill() as it cancels the context and corrupts the exit code
+	bgManager.Remove(bgShell.ID)
+
+	interrupted := shell.IsInterrupt(execErr)
+	exitCode := shell.ExitCode(execErr)
+	if exitCode == 0 && !interrupted && execErr != nil {
+		return fantasy.NewTextErrorResponse("Error executing command: " + execErr.Error()), nil
+	}
+
+	stdout = formatOutput(stdout, stderr, execErr, spillDir)
+
 	metadata := BashResponseMetadata{
 		StartTime:        startTime.UnixMilli(),
 		EndTime:          time.Now().UnixMilli(),
+		Output:           stdout,
 		Description:      params.Description,
+		Background:       params.RunInBackground,
 		WorkingDirectory: bgShell.WorkingDir,
-		Background:       true,
-		ShellID:          bgShell.ID,
 	}
-	response := fmt.Sprintf("Command is taking longer than expected and has been moved to background.\n\nBackground shell ID: %s\n\nUse job_output tool to view output or job_kill to terminate.", bgShell.ID)
-	return fantasy.WithResponseMetadata(fantasy.NewTextResponse(response), metadata), nil
+	metadata.ExitCode, metadata.Interrupted = commandOutcome(execErr)
+	if stdout == "" {
+		return fantasy.WithResponseMetadata(fantasy.NewTextResponse(BashNoOutput), metadata), nil
+	}
+	stdout += fmt.Sprintf("\n\n<cwd>%s</cwd>", normalizeWorkingDir(bgShell.WorkingDir))
+	return fantasy.WithResponseMetadata(fantasy.NewTextResponse(stdout), metadata), nil
 }
 
 // formatOutput formats the output of a completed command with error handling

@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"charm.land/fantasy"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/home"
+	"github.com/charmbracelet/crush/internal/permission"
+	"github.com/charmbracelet/crush/internal/pubsub"
 	"github.com/stretchr/testify/require"
 )
 
@@ -92,11 +95,14 @@ func TestGlobToolExpandsHomeDirectory(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(filepath.Join(home.Dir(), "tilde-glob.txt"), []byte("x"), 0o644))
 
-	tool := NewGlobTool(t.TempDir(), config.ToolGlob{})
+	tool := NewGlobTool(&mockPermissionService{}, t.TempDir(), config.ToolGlob{})
 	input, err := json.Marshal(GlobParams{Pattern: "tilde-glob.txt", Path: "~"})
 	require.NoError(t, err)
 
-	resp, err := tool.Run(context.Background(), fantasy.ToolCall{
+	// A home directory search is outside the workspace, so it needs a
+	// session to ask about.
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+	resp, err := tool.Run(ctx, fantasy.ToolCall{
 		ID:    "test-call",
 		Name:  GlobToolName,
 		Input: string(input),
@@ -112,11 +118,12 @@ func TestGlobMissingRootIsNoFiles(t *testing.T) {
 	t.Parallel()
 
 	missing := filepath.Join(t.TempDir(), "nope")
-	tool := NewGlobTool(t.TempDir(), config.ToolGlob{})
+	tool := NewGlobTool(&mockPermissionService{}, t.TempDir(), config.ToolGlob{})
 	input, err := json.Marshal(GlobParams{Pattern: "*.go", Path: missing})
 	require.NoError(t, err)
 
-	resp, err := tool.Run(context.Background(), fantasy.ToolCall{
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+	resp, err := tool.Run(ctx, fantasy.ToolCall{
 		ID:    "test-call",
 		Name:  GlobToolName,
 		Input: string(input),
@@ -125,4 +132,89 @@ func TestGlobMissingRootIsNoFiles(t *testing.T) {
 	require.False(t, resp.IsError)
 	require.Contains(t, resp.Content, "No files found")
 	require.Contains(t, resp.Content, "does not exist")
+}
+
+// glob listed any directory without the prompt view and ls ask for, so a
+// grant on the workspace also covered the rest of the disk.
+func TestGlobToolPromptsForAPathOutsideTheWorkspace(t *testing.T) {
+	t.Parallel()
+
+	workingDir := t.TempDir()
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "notes.txt"), []byte("x"), 0o644))
+
+	permissions := &countingPermissionService{
+		mockViewPermissionService: mockViewPermissionService{
+			Broker: pubsub.NewBroker[permission.PermissionRequest](),
+		},
+	}
+	tool := NewGlobTool(permissions, workingDir, config.ToolGlob{})
+	input, err := json.Marshal(GlobParams{Pattern: "*.txt", Path: outside})
+	require.NoError(t, err)
+
+	ctx := context.WithValue(t.Context(), SessionIDContextKey, "test-session")
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "glob-outside", Name: GlobToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.False(t, resp.IsError, resp.Content)
+	require.Len(t, permissions.requests, 1, "a search outside the workspace must be asked about")
+	require.Equal(t, outside, permissions.requests[0].Path)
+	require.Equal(t, "search", permissions.requests[0].Action)
+	require.Contains(t, resp.Content, "notes.txt")
+}
+
+// The walk starts at the pattern's literal prefix, not at the search path,
+// so a "../" pattern escapes the workspace without the path argument ever
+// naming a directory outside it.
+func TestGlobToolPromptsForAPatternWalkingOutsideTheWorkspace(t *testing.T) {
+	t.Parallel()
+
+	workingDir := t.TempDir()
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "escape.txt"), []byte("x"), 0o644))
+
+	rel, err := filepath.Rel(workingDir, outside)
+	require.NoError(t, err)
+	pattern := filepath.ToSlash(rel) + "/*.txt"
+	require.True(t, strings.HasPrefix(pattern, "../"), "the pattern must climb out of the workspace")
+
+	permissions := &countingPermissionService{
+		mockViewPermissionService: mockViewPermissionService{
+			Broker: pubsub.NewBroker[permission.PermissionRequest](),
+		},
+	}
+	tool := NewGlobTool(permissions, workingDir, config.ToolGlob{})
+	input, err := json.Marshal(GlobParams{Pattern: pattern})
+	require.NoError(t, err)
+
+	ctx := context.WithValue(t.Context(), SessionIDContextKey, "test-session")
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "glob-climb", Name: GlobToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.False(t, resp.IsError, resp.Content)
+	require.Len(t, permissions.requests, 1, "a pattern that walks outside the workspace must be asked about")
+	require.Equal(t, outside, permissions.requests[0].Path)
+	require.Equal(t, "search", permissions.requests[0].Action)
+	require.Contains(t, resp.Content, "escape.txt")
+}
+
+// The same search inside the workspace asks nothing.
+func TestGlobToolDoesNotPromptForTheWorkspace(t *testing.T) {
+	t.Parallel()
+
+	workingDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workingDir, "notes.txt"), []byte("x"), 0o644))
+
+	permissions := &countingPermissionService{
+		mockViewPermissionService: mockViewPermissionService{
+			Broker: pubsub.NewBroker[permission.PermissionRequest](),
+		},
+	}
+	tool := NewGlobTool(permissions, workingDir, config.ToolGlob{})
+	input, err := json.Marshal(GlobParams{Pattern: "*.txt", Path: workingDir})
+	require.NoError(t, err)
+
+	ctx := context.WithValue(t.Context(), SessionIDContextKey, "test-session")
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "glob-inside", Name: GlobToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.False(t, resp.IsError, resp.Content)
+	require.Empty(t, permissions.requests, "a search inside the workspace must not prompt")
 }

@@ -2,6 +2,7 @@ package filetracker
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"testing/synctest"
@@ -13,6 +14,7 @@ import (
 
 type testEnv struct {
 	ctx        context.Context
+	conn       *sql.DB
 	q          *db.Queries
 	svc        Service
 	workingDir string
@@ -29,6 +31,7 @@ func setupTest(t *testing.T) *testEnv {
 	workingDir := t.TempDir()
 	return &testEnv{
 		ctx:        t.Context(),
+		conn:       conn,
 		q:          q,
 		svc:        NewService(q, workingDir),
 		workingDir: workingDir,
@@ -56,6 +59,46 @@ func TestService_RecordRead(t *testing.T) {
 	lastRead := env.svc.LastReadTime(env.ctx, sessionID, path)
 	require.False(t, lastRead.IsZero(), "expected non-zero time after recording read")
 	require.WithinDuration(t, time.Now(), lastRead, 2*time.Second)
+}
+
+// The read time is what the write guards compare a file's modification time
+// against, so it has to keep milliseconds: whole seconds let a write in the
+// same second as the read pass for no change.
+func TestService_LastReadTimeKeepsMilliseconds(t *testing.T) {
+	env := setupTest(t)
+
+	sessionID := "test-session-ms"
+	path := "/path/to/file.go"
+	env.createSession(t, sessionID)
+
+	env.svc.RecordRead(env.ctx, sessionID, path)
+
+	lastRead := env.svc.LastReadTime(env.ctx, sessionID, path)
+	require.False(t, lastRead.IsZero())
+	require.WithinDuration(t, time.Now(), lastRead, 50*time.Millisecond,
+		"a read recorded now must not be rounded down to the whole second")
+}
+
+// read_at used to hold whole seconds, meaning the whole second the read
+// happened in. Those rows keep that coarser bound, so a file touched later
+// in the same second is still not mistaken for an unchanged one.
+func TestService_LastReadTimeReadsLegacySeconds(t *testing.T) {
+	env := setupTest(t)
+
+	sessionID := "test-session-legacy"
+	path := "/path/to/file.go"
+	env.createSession(t, sessionID)
+
+	env.svc.RecordRead(env.ctx, sessionID, path)
+
+	seconds := time.Date(2024, time.March, 1, 10, 30, 0, 0, time.UTC).Unix()
+	_, err := env.conn.ExecContext(env.ctx,
+		`UPDATE read_files SET read_at = ? WHERE session_id = ?`, seconds, sessionID)
+	require.NoError(t, err)
+
+	lastRead := env.svc.LastReadTime(env.ctx, sessionID, path)
+	require.Equal(t, time.Unix(seconds, 0).Add(time.Second-time.Millisecond), lastRead,
+		"a seconds row must read back as the end of its second")
 }
 
 func TestService_LastReadTime_NotFound(t *testing.T) {

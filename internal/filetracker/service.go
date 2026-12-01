@@ -60,8 +60,18 @@ func (s *service) LastReadTime(ctx context.Context, sessionID, path string) time
 		return time.Time{}
 	}
 
-	return time.Unix(readFile.ReadAt, 0)
+	// read_at holds milliseconds since the epoch. Rows written before it
+	// did hold whole seconds, which covered the whole second they fell in,
+	// so they keep that coarser bound.
+	if readFile.ReadAt < millisecondCutoff {
+		return time.Unix(readFile.ReadAt, 0).Add(time.Second - time.Millisecond)
+	}
+	return time.UnixMilli(readFile.ReadAt)
 }
+
+// millisecondCutoff tells a millisecond timestamp from a seconds one: a
+// seconds value stays below it for the next thousand years.
+const millisecondCutoff = 1e11
 
 func (s *service) relpath(path string) string {
 	path = filepath.Clean(path)

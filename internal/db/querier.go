@@ -106,6 +106,8 @@ type Querier interface {
 	ListUserMessagesBySession(ctx context.Context, sessionID string) ([]Message, error)
 	// The newest version number a path has, or -1 when it has none.
 	MaxFileVersion(ctx context.Context, path string) (int64, error)
+	// Milliseconds since the epoch: a read and a write in the same second have
+	// to stay apart.
 	RecordFileRead(ctx context.Context, arg RecordFileReadParams) error
 	RenameSession(ctx context.Context, arg RenameSessionParams) error
 	SetSessionArchived(ctx context.Context, arg SetSessionArchivedParams) (Session, error)

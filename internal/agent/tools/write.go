@@ -73,7 +73,9 @@ func NewWriteTool(
 					return fantasy.NewTextErrorResponse(fmt.Sprintf("Path is a directory, not a file: %s", filePath)), nil
 				}
 
-				modTime := fileInfo.ModTime().Truncate(time.Second)
+				// The tracked read has millisecond resolution, so the
+				// modification time is compared at the same resolution.
+				modTime := fileInfo.ModTime().Truncate(time.Millisecond)
 				lastRead := filetracker.LastReadTime(ctx, sessionID, filePath)
 				guardCtx := editContext{ctx: ctx, filetracker: filetracker, workingDir: workingDir}
 				if modTime.After(lastRead) {
@@ -171,7 +173,7 @@ func NewWriteTool(
 
 			filetracker.RecordRead(ctx, sessionID, filePath)
 
-			notifyLSPs(ctx, lspManager, params.FilePath)
+			notifyLSPs(ctx, lspManager, filePath)
 
 			result := fmt.Sprintf("File successfully written: %s", filePath)
 			result = fmt.Sprintf("<result>\n%s\n</result>", result)

@@ -22,6 +22,7 @@ import (
 	"github.com/charmbracelet/crush/internal/filepathext"
 	"github.com/charmbracelet/crush/internal/fsext"
 	"github.com/charmbracelet/crush/internal/home"
+	"github.com/charmbracelet/crush/internal/permission"
 )
 
 const GlobToolName = "glob"
@@ -54,7 +55,7 @@ type GlobResponseMetadata struct {
 	Truncated     bool `json:"truncated"`
 }
 
-func NewGlobTool(workingDir string, cfg config.ToolGlob) fantasy.AgentTool {
+func NewGlobTool(permissions permission.Service, workingDir string, cfg config.ToolGlob) fantasy.AgentTool {
 	return fantasy.NewAgentTool(
 		GlobToolName,
 		globDescription(),
@@ -65,6 +66,36 @@ func NewGlobTool(workingDir string, cfg config.ToolGlob) fantasy.AgentTool {
 			}
 
 			searchPath := filepathext.SmartJoin(workingDir, home.Long(cmp.Or(params.Path, workingDir)))
+			// The walk starts at the pattern's literal prefix, not at
+			// searchPath: "../../../etc/*" has an innocent search path but
+			// walks outside the workspace, so the check is on the root the
+			// walk really uses.
+			walkRoot, _ := globWalkRoot(params.Pattern, searchPath)
+
+			// Searching outside the workspace needs the prompt view and ls
+			// already ask for: a grant on the workspace says nothing about
+			// the rest of the disk.
+			if outsideWorkingDir(workingDir, walkRoot) {
+				sessionID := GetSessionFromContext(ctx)
+				if sessionID == "" {
+					return fantasy.ToolResponse{}, fmt.Errorf("session ID is required for searching outside working directory")
+				}
+				granted, err := permissions.Request(ctx, permission.CreatePermissionRequest{
+					SessionID:   sessionID,
+					Path:        walkRoot,
+					ToolCallID:  call.ID,
+					ToolName:    GlobToolName,
+					Action:      "search",
+					Description: fmt.Sprintf("Search outside working directory: %s", walkRoot),
+					Params:      params,
+				})
+				if err != nil {
+					return fantasy.ToolResponse{}, err
+				}
+				if !granted {
+					return NewPermissionDeniedResponse(), nil
+				}
+			}
 
 			// A root that does not exist is not a failure: nothing can match
 			// under it, so the answer is that no files were found.
@@ -106,18 +137,7 @@ func NewGlobTool(workingDir string, cfg config.ToolGlob) fantasy.AgentTool {
 }
 
 func globFiles(ctx context.Context, pattern, searchPath string, limit int) ([]string, bool, error) {
-	// Scope the walk to the pattern's literal directory prefix. A pattern
-	// like "internal/agent/*.go" only needs to walk "internal/agent", so we
-	// start there instead of enumerating the entire tree and filtering.
-	// Patterns that begin with a wildcard (e.g. "**/foo.go") have no prefix
-	// and still walk from searchPath.
-	prefix, rest := filepathext.SplitGlobPrefix(pattern)
-	walkRoot := searchPath
-	walkPattern := pattern
-	if prefix != "" {
-		walkRoot = filepath.Join(searchPath, prefix)
-		walkPattern = rest
-	}
+	walkRoot, walkPattern := globWalkRoot(pattern, searchPath)
 
 	cmdRg := getRgCmd(ctx, walkPattern)
 	if cmdRg != nil {
@@ -130,6 +150,21 @@ func globFiles(ctx context.Context, pattern, searchPath string, limit int) ([]st
 	}
 
 	return fsext.GlobGitignoreAwareCtx(ctx, walkPattern, walkRoot, limit)
+}
+
+// globWalkRoot returns the directory a glob walks and the pattern it matches
+// there. The walk is scoped to the pattern's literal directory prefix, so a
+// pattern like "internal/agent/*.go" only walks "internal/agent" instead of
+// enumerating the whole tree. Patterns that begin with a wildcard (e.g.
+// "**/foo.go") have no prefix and walk from searchPath. The root is what a
+// caller must check against the workspace, because a prefix like
+// "../../../etc" leaves it even when searchPath does not.
+func globWalkRoot(pattern, searchPath string) (root, walkPattern string) {
+	prefix, rest := filepathext.SplitGlobPrefix(pattern)
+	if prefix == "" {
+		return searchPath, pattern
+	}
+	return filepath.Join(searchPath, prefix), rest
 }
 
 func runRipgrep(cmd *exec.Cmd, searchRoot string, limit int) ([]string, error) {
