@@ -262,6 +262,10 @@ func processMultiEditWithCreation(edit editContext, params MultiEditParams, call
 		}), nil
 	}
 
+	if fileChangedSinceLoad(params.FilePath, "", false) {
+		return staleWriteError(params.FilePath), nil
+	}
+
 	if err = writeFileWithParents(params.FilePath, []byte(currentContent)); err != nil {
 		return fantasy.NewTextErrorResponse(fmt.Sprintf("Failed to write file: %s", err)), nil
 	}
@@ -392,6 +396,10 @@ func processMultiEditExistingFile(edit editContext, params MultiEditParams, call
 			EditsApplied: editsApplied,
 			EditsFailed:  failedEdits,
 		}), nil
+	}
+
+	if fileChangedSinceLoad(params.FilePath, file.raw, true) {
+		return staleWriteError(params.FilePath), nil
 	}
 
 	writeContent := currentContent

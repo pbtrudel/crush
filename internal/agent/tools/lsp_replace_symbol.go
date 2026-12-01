@@ -141,7 +141,9 @@ func NewReplaceSymbolTool(
 				granted, err := permissions.Request(ctx, permission.CreatePermissionRequest{
 					SessionID:   sessionID,
 					Path:        params.FilePath,
+					ToolCallID:  call.ID,
 					ToolName:    ReplaceSymbolToolName,
+					Action:      action,
 					Description: fmt.Sprintf("%s symbol '%s' in %s", action, params.Symbol, params.FilePath),
 					Params: ReplaceSymbolPermissionsParams{
 						FilePath:   params.FilePath,

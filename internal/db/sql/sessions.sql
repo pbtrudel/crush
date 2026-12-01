@@ -121,3 +121,15 @@ SELECT *
 FROM sessions
 WHERE parent_session_id = ?
 ORDER BY created_at ASC;
+
+-- name: ListSessionTree :many
+-- A session and every session started from it, at any depth. parent_session_id
+-- carries no foreign key, so children outlive a parent unless they are
+-- collected explicitly. UNION skips a session already listed, so a parent
+-- cycle cannot loop.
+WITH RECURSIVE tree(id) AS (
+    SELECT CAST(sqlc.arg(id) AS TEXT) AS id
+    UNION
+    SELECT sessions.id FROM sessions JOIN tree ON sessions.parent_session_id = tree.id
+)
+SELECT id FROM tree;

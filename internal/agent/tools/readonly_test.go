@@ -81,6 +81,11 @@ func TestIsReadOnlyCommand_Denied(t *testing.T) {
 		"find . -fprint f",
 		`find . -ok rm {} \;`,
 		"rg --pre=cmd x",
+		// A git diff is read-only, but these flags make it run a program
+		// or write a file, so it is not a read either.
+		"git diff HEAD --output=/tmp/x",
+		"git diff --ext-diff HEAD",
+		"git diff --no-index /dev/null /tmp/x",
 		// A chain is only as read-only as its writer, however it is joined.
 		"cat go.mod | tee out.txt",
 		"ls && go build ./...",

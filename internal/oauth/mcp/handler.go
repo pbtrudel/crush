@@ -90,6 +90,12 @@ type Handler struct {
 	serverURL      string
 	onTokenRefresh func(*oauth.Token)
 
+	// loginMu guards loginDone, the channel closed once the browser login
+	// currently in flight has finished. Requests that join a login already
+	// running wait on it instead of running their own token exchange.
+	loginMu   sync.Mutex
+	loginDone chan struct{}
+
 	// suppressBrowser, when true, prevents openURL from being invoked
 	// (the authorization URL is still recorded and logged). Used when
 	// the flow is driven remotely, e.g. by a connected client that opens
@@ -321,7 +327,17 @@ func (h *Handler) Authorize(ctx context.Context, req *http.Request, resp *http.R
 	if !h.interactive {
 		return ErrInteractiveAuthRequired
 	}
-	if err := h.inner.Authorize(ctx, req, resp); err != nil {
+	err := h.inner.Authorize(ctx, req, resp)
+	if errors.Is(err, errJoinedAuthorization) {
+		// This request joined a login already in flight. Its redirect
+		// carried that login's state and PKCE verifier, so the SDK's state
+		// check rejects it as a mismatch; the login itself succeeded or
+		// failed on its owner's account, so wait for that outcome and
+		// reuse its token instead of failing a request that is authorized.
+		return h.waitForLogin(ctx)
+	}
+	h.loginFinished()
+	if err != nil {
 		// The SDK reports this when the server supports none of the
 		// registration methods offered and no client was pre-registered.
 		// Point the user at the config field that fixes it.
@@ -345,6 +361,55 @@ func (h *Handler) Authorize(ctx context.Context, req *http.Request, resp *http.R
 		return err
 	}
 	slog.Info("MCP OAuth token captured")
+	return nil
+}
+
+// errJoinedAuthorization reports that the caller joined a browser login
+// another request already had in flight. The redirect belongs to that
+// login, so its result carries the owner's state and PKCE verifier and the
+// SDK rejects it; Authorize turns this into a wait for the owner's token.
+var errJoinedAuthorization = errors.New("joined an in-flight MCP OAuth authorization")
+
+// loginStarted arms the channel that joiners of the browser login now in
+// flight wait on.
+func (h *Handler) loginStarted() {
+	h.loginMu.Lock()
+	defer h.loginMu.Unlock()
+	h.loginDone = make(chan struct{})
+}
+
+// loginFinished wakes the joiners of the login that just finished.
+func (h *Handler) loginFinished() {
+	h.loginMu.Lock()
+	defer h.loginMu.Unlock()
+	if h.loginDone == nil {
+		return
+	}
+	select {
+	case <-h.loginDone:
+	default:
+		close(h.loginDone)
+	}
+}
+
+// waitForLogin blocks until the login in flight finishes and reports
+// whether it produced a token. A joiner cannot run its own token exchange:
+// the redirect it receives carries the owner's state and PKCE verifier.
+func (h *Handler) waitForLogin(ctx context.Context) error {
+	h.loginMu.Lock()
+	done := h.loginDone
+	h.loginMu.Unlock()
+	if done == nil {
+		return errors.New("joined an authorization that is not running")
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if h.Token() == nil {
+		return errors.New("the authorization this request joined did not produce a token")
+	}
 	return nil
 }
 
@@ -430,6 +495,12 @@ type authFlight struct {
 
 	// joined counts callers waiting on this flight instead of opening a tab.
 	joined atomic.Int32
+
+	// state is the state the authorization URL carried, recorded just
+	// before the browser opens. A redirect must echo it to settle the
+	// flight, so a page that merely reaches the loopback callback cannot
+	// end a sign-in it does not own.
+	state string
 }
 
 // settle records the outcome of the flight and wakes everyone waiting on
@@ -447,7 +518,12 @@ func (f *authFlight) settle(result *auth.AuthorizationResult, err error) {
 // is over, for clearing it so a later authorization can start fresh. The
 // first (creating) caller also binds the callback listener; joiners wait
 // on the flight that is already serving.
-func (r *callbackReceiver) begin() (*authFlight, bool, error) {
+//
+// authURL is the authorization URL about to be opened. The flight records
+// the state it carries before it becomes visible, so a redirect arriving
+// the moment the browser opens is already checked against the right state
+// instead of slipping through an unset one.
+func (r *callbackReceiver) begin(authURL string) (*authFlight, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.flight != nil {
@@ -457,8 +533,23 @@ func (r *callbackReceiver) begin() (*authFlight, bool, error) {
 	if err := r.bindLocked(); err != nil {
 		return nil, false, err
 	}
-	r.flight = &authFlight{done: make(chan struct{})}
+	r.flight = &authFlight{done: make(chan struct{}), state: authState(authURL)}
+	if r.handler != nil {
+		// Joiners wait on this login's outcome rather than running an
+		// exchange the redirect does not authorize.
+		r.handler.loginStarted()
+	}
 	return r.flight, true, nil
+}
+
+// authState returns the state the authorization URL carries, or an empty
+// string when it has none.
+func authState(authURL string) string {
+	u, err := url.Parse(authURL)
+	if err != nil {
+		return ""
+	}
+	return u.Query().Get("state")
 }
 
 // end retires the flight if it is still the current one, so the next
@@ -478,6 +569,17 @@ func (r *callbackReceiver) current() *authFlight {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.flight
+}
+
+// currentWithState returns the in-progress flight and the state it expects,
+// or nil and an empty state when no authorization is waiting on a redirect.
+func (r *callbackReceiver) currentWithState() (*authFlight, string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.flight == nil {
+		return nil, ""
+	}
+	return r.flight, r.flight.state
 }
 
 // bind starts the listener if one is not already running. The port was
@@ -502,7 +604,7 @@ func (r *callbackReceiver) bindLocked() error {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", r.handleCallback)
-	server := &http.Server{Handler: mux}
+	server := &http.Server{Handler: callback.LoopbackOnly(mux)}
 
 	lc := &net.ListenConfig{}
 	listener, err := lc.Listen(context.Background(), "tcp", fmt.Sprintf("localhost:%d", r.fixedPort))
@@ -564,6 +666,22 @@ func (r *callbackReceiver) handleCallback(w http.ResponseWriter, req *http.Reque
 		ErrorDescription: query.Get("error_description"),
 	}
 
+	flight, wantState := r.currentWithState()
+	// The authorization server echoes the state this sign-in asked for.
+	// Any other value came from a page that is not this redirect, so its
+	// outcome is not ours to report and settling on it would end the
+	// login the user is still completing. A flight with no expected state
+	// has nothing to match against, so it never settles: the gate fails
+	// closed rather than open.
+	foreign := flight != nil && (wantState == "" || query.Get("state") != wantState)
+	if foreign {
+		result = callback.Result{
+			Subject:          r.serverName,
+			ErrorCode:        "invalid_state",
+			ErrorDescription: "This authorization response does not belong to a sign-in Crush is waiting for.",
+		}
+	}
+
 	// Render the page BEFORE settling the flight. settle unblocks await,
 	// which releases the listener; settling first would close the connection
 	// out from under this write and show the user a browser error instead
@@ -575,37 +693,43 @@ func (r *callbackReceiver) handleCallback(w http.ResponseWriter, req *http.Reque
 	// A redirect with no flight waiting means the tab was reloaded or
 	// revisited after the flow finished. The page above already described
 	// the outcome accurately, so do not disturb any later authorization.
-	if flight := r.current(); flight != nil {
-		if result.Failed() {
-			flight.settle(nil, fmt.Errorf("OAuth error: %s: %s", result.ErrorCode, result.ErrorDescription))
-		} else {
-			flight.settle(&auth.AuthorizationResult{
-				Code:  query.Get("code"),
-				State: query.Get("state"),
-				// Required by servers that implement RFC 9207.
-				Iss: query.Get("iss"),
-			}, nil)
-		}
+	if flight == nil || foreign {
+		return
+	}
+	if result.Failed() {
+		flight.settle(nil, fmt.Errorf("OAuth error: %s: %s", result.ErrorCode, result.ErrorDescription))
+	} else {
+		flight.settle(&auth.AuthorizationResult{
+			Code:  query.Get("code"),
+			State: query.Get("state"),
+			// Required by servers that implement RFC 9207.
+			Iss: query.Get("iss"),
+		}, nil)
 	}
 }
 
 func (r *callbackReceiver) fetchAuthorizationCode(ctx context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
-	flight, owned, err := r.begin()
+	// Some authorization servers reject the "resource" query parameter in
+	// the authorization URL (RFC 8707) but accept it during token exchange.
+	// Strip it from the browser URL to avoid server_error responses.
+	authURL := stripResourceParam(args.URL)
+	flight, owned, err := r.begin(authURL)
 	if err != nil {
 		return nil, err
 	}
 	if !owned {
 		// Another request already opened the browser for this server. Wait
-		// for that redirect instead of opening a second tab.
+		// for that redirect instead of opening a second tab, then report
+		// the join: its result carries the owner's state and PKCE verifier,
+		// so this caller cannot use it for a token exchange of its own.
 		slog.Debug("Joining in-progress MCP OAuth authorization", "name", r.serverName, "waiting", flight.joined.Load())
-		return r.await(ctx, flight, false)
+		if _, err := r.await(ctx, flight, false); err != nil {
+			return nil, err
+		}
+		return nil, errJoinedAuthorization
 	}
 	defer r.end(flight)
 
-	// Some authorization servers reject the "resource" query parameter in
-	// the authorization URL (RFC 8707) but accept it during token exchange.
-	// Strip it from the browser URL to avoid server_error responses.
-	authURL := stripResourceParam(args.URL)
 	slog.Info("Opening browser for MCP OAuth authorization")
 
 	r.handler.mu.Lock()

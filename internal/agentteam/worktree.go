@@ -551,6 +551,7 @@ func (s *Service) idleProvisionedLocked(name string) bool {
 	for i := range s.state.Members {
 		if s.state.Members[i].Name == name && s.state.Members[i].Status == StatusProvisioning {
 			s.state.Members[i].Status = StatusInactive
+			s.touchMemberLocked(&s.state.Members[i])
 			return true
 		}
 	}

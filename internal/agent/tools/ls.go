@@ -95,7 +95,11 @@ func NewLsTool(permissions permission.Service, workingDir string, lsConfig confi
 				return fantasy.NewTextErrorResponse(fmt.Sprintf("error resolving search path: %v", err)), nil
 			}
 
-			relPath, err := filepath.Rel(absWorkingDir, absSearchPath)
+			// Compare the directories the two paths name, not their text:
+			// a link inside the workspace that points out of it lists
+			// outside it, and a workspace reached through a link must not
+			// make every directory in it look like an escape.
+			relPath, err := filepath.Rel(resolveSymlinks(absWorkingDir), resolveSymlinks(absSearchPath))
 			if err != nil || strings.HasPrefix(relPath, "..") {
 				// Directory is outside working directory, request permission
 				sessionID := GetSessionFromContext(ctx)

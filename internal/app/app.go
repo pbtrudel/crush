@@ -10,7 +10,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,7 +19,6 @@ import (
 	"github.com/charmbracelet/crush/internal/agent"
 	"github.com/charmbracelet/crush/internal/agent/notify"
 	"github.com/charmbracelet/crush/internal/agent/tools/mcp"
-	"github.com/charmbracelet/crush/internal/claudeagent"
 	"github.com/charmbracelet/crush/internal/clipboard"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/db"
@@ -1251,10 +1249,9 @@ func (app *App) Shutdown() {
 		app.LSPManager.KillAll(shutdownCtx)
 	})
 
-	// Stop the Claude Agent provider's processes so they do not outlive Crush.
-	wg.Go(func() {
-		claudeagent.DefaultManager(filepath.Dir(config.GlobalConfigData())).Close()
-	})
+	// The Claude Agent provider's processes are closed at process exit, not
+	// here: their manager is process-wide and one server process hosts every
+	// workspace, so closing it with this workspace would kill the others'.
 
 	// Call all cleanup functions.
 	for _, cleanup := range app.cleanupFuncs {

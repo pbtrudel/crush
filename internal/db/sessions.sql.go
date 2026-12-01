@@ -276,6 +276,42 @@ func (q *Queries) ListChildSessions(ctx context.Context, parentSessionID sql.Nul
 	return items, nil
 }
 
+const listSessionTree = `-- name: ListSessionTree :many
+WITH RECURSIVE tree(id) AS (
+    SELECT CAST(?1 AS TEXT) AS id
+    UNION
+    SELECT sessions.id FROM sessions JOIN tree ON sessions.parent_session_id = tree.id
+)
+SELECT id FROM tree
+`
+
+// A session and every session started from it, at any depth. parent_session_id
+// carries no foreign key, so children outlive a parent unless they are
+// collected explicitly. UNION skips a session already listed, so a parent
+// cycle cannot loop.
+func (q *Queries) ListSessionTree(ctx context.Context, id string) ([]string, error) {
+	rows, err := q.query(ctx, q.listSessionTreeStmt, listSessionTree, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSessions = `-- name: ListSessions :many
 SELECT id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, channel, total_cache_read_tokens, total_context_tokens, summary_cut_message_id, archived
 FROM sessions

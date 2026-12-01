@@ -16,6 +16,7 @@ import (
 	"github.com/charmbracelet/crush/internal/filetracker"
 	"github.com/charmbracelet/crush/internal/history"
 	"github.com/charmbracelet/crush/internal/home"
+	"github.com/charmbracelet/crush/internal/permission"
 	"github.com/charmbracelet/crush/internal/session"
 	"github.com/stretchr/testify/require"
 )
@@ -398,4 +399,121 @@ func TestEditToolRecordsTheToolCall(t *testing.T) {
 	// records because the zero history value differs from the file. Both
 	// are baselines and name no call.
 	require.Equal(t, []string{"", "", "tc-1"}, ids, "only the version holding the edit's output names the call")
+}
+
+// TestReplaceContentKeepsAMixedLineEndingFileCRLF pins the case a CRLF file
+// and a new_string carrying "\r\n" together produce: the edit must leave the
+// whole file on CRLF instead of only the lines new_string brought along.
+func TestReplaceContentKeepsAMixedLineEndingFileCRLF(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	filePath := filepath.Join(dir, "crlf.txt")
+	require.NoError(t, os.WriteFile(filePath, []byte("a\r\nb\r\nc\r\n"), 0o644))
+
+	edit := editContext{
+		ctx:         context.WithValue(t.Context(), SessionIDContextKey, "session"),
+		permissions: &mockPermissionService{},
+		files:       &mockHistoryService{},
+		filetracker: &mockEditFileTracker{lastRead: time.Now().Add(time.Second)},
+		workingDir:  dir,
+	}
+
+	resp, err := replaceContent(edit, filePath, "b", "x\r\ny", false, fantasy.ToolCall{ID: "call"})
+	require.NoError(t, err)
+	require.False(t, resp.IsError, resp.Content)
+
+	content, err := os.ReadFile(filePath)
+	require.NoError(t, err)
+	require.Equal(t, "a\r\nx\r\ny\r\nc\r\n", string(content))
+}
+
+// writingPermissionService grants a request after writing content to path,
+// which is what a change landing while the permission prompt is open looks
+// like from the tool's side.
+type writingPermissionService struct {
+	*mockPermissionService
+	path    string
+	content string
+}
+
+func (s *writingPermissionService) Request(context.Context, permission.CreatePermissionRequest) (bool, error) {
+	return true, os.WriteFile(s.path, []byte(s.content), 0o644)
+}
+
+// TestEditRefusesAWriteTheFileChangedUnder pins the stale write: the file
+// gets an edit of its own while the prompt is open, and the tool must not
+// overwrite it with the result computed from the content it read before.
+func TestEditRefusesAWriteTheFileChangedUnder(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	filePath := filepath.Join(dir, "f.go")
+	require.NoError(t, os.WriteFile(filePath, []byte("alpha\nbeta\n"), 0o644))
+
+	edit := editContext{
+		ctx:         context.WithValue(t.Context(), SessionIDContextKey, "session"),
+		permissions: &writingPermissionService{path: filePath, content: "alpha\nexternal\n"},
+		files:       &mockHistoryService{},
+		filetracker: &mockEditFileTracker{lastRead: time.Now().Add(time.Second)},
+		workingDir:  dir,
+	}
+
+	resp, err := replaceContent(edit, filePath, "beta", "EDIT", false, fantasy.ToolCall{ID: "call"})
+	require.NoError(t, err)
+	require.True(t, resp.IsError)
+	require.Contains(t, resp.Content, "changed while awaiting permission")
+
+	content, err := os.ReadFile(filePath)
+	require.NoError(t, err)
+	require.Equal(t, "alpha\nexternal\n", string(content), "the change made during the prompt must stand")
+}
+
+func TestDeleteContentRefusesAWriteTheFileChangedUnder(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	filePath := filepath.Join(dir, "f.go")
+	require.NoError(t, os.WriteFile(filePath, []byte("alpha\nbeta\n"), 0o644))
+
+	edit := editContext{
+		ctx:         context.WithValue(t.Context(), SessionIDContextKey, "session"),
+		permissions: &writingPermissionService{path: filePath, content: "alpha\nexternal\n"},
+		files:       &mockHistoryService{},
+		filetracker: &mockEditFileTracker{lastRead: time.Now().Add(time.Second)},
+		workingDir:  dir,
+	}
+
+	resp, err := deleteContent(edit, filePath, "beta", false, fantasy.ToolCall{ID: "call"})
+	require.NoError(t, err)
+	require.True(t, resp.IsError)
+	require.Contains(t, resp.Content, "changed while awaiting permission")
+
+	content, err := os.ReadFile(filePath)
+	require.NoError(t, err)
+	require.Equal(t, "alpha\nexternal\n", string(content), "the change made during the prompt must stand")
+}
+
+// TestEditRefusesToCreateAFileCreatedWhileAwaitingPermission pins the same
+// race on a creation: the tool checked the path was free, the prompt opened,
+// and something created the file before the write.
+func TestEditRefusesToCreateAFileCreatedWhileAwaitingPermission(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	filePath := filepath.Join(dir, "new.go")
+	tool := NewEditTool(nil, &writingPermissionService{path: filePath, content: "external\n"}, &mockHistoryService{}, &mockEditFileTracker{lastRead: time.Now().Add(time.Second)}, dir, false)
+
+	input, err := json.Marshal(EditParams{FilePath: filePath, NewString: "mine\n"})
+	require.NoError(t, err)
+	ctx := context.WithValue(t.Context(), SessionIDContextKey, "session")
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "call", Name: EditToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.True(t, resp.IsError)
+	require.Contains(t, resp.Content, "changed while awaiting permission")
+	require.Equal(t, ErrorKindChangedSinceRead, MetadataErrorKind(resp.Metadata))
+
+	content, err := os.ReadFile(filePath)
+	require.NoError(t, err)
+	require.Equal(t, "external\n", string(content), "the file created during the prompt must stand")
 }

@@ -78,7 +78,7 @@ func TestLoadRacingTheStoredPromptShowsItOnce(t *testing.T) {
 		m := newPendingUI(t)
 		m.sendMessage("hello")
 
-		m.setSessionMessages([]message.Message{stored})
+		m.setSessionMessages([]message.Message{stored}, sessionEvidence{})
 		require.Equal(t, []string{"u1", chat.PendingAssistantID}, transcriptIDs(m))
 
 		m.appendSessionMessage(stored)
@@ -90,7 +90,7 @@ func TestLoadRacingTheStoredPromptShowsItOnce(t *testing.T) {
 		m.sendMessage("hello")
 
 		m.appendSessionMessage(stored)
-		m.setSessionMessages([]message.Message{stored})
+		m.setSessionMessages([]message.Message{stored}, sessionEvidence{})
 		require.Equal(t, []string{"u1", chat.PendingAssistantID}, transcriptIDs(m))
 	})
 }
@@ -100,10 +100,10 @@ func TestLoadRacingTheStoredPromptShowsItOnce(t *testing.T) {
 func TestLoadOfOlderHistoryKeepsTheEcho(t *testing.T) {
 	m := newPendingUI(t)
 	older := []message.Message{userMessage("u0", "s1", "earlier")}
-	m.setSessionMessages(older)
+	m.setSessionMessages(older, sessionEvidence{})
 	m.sendMessage("hello")
 
-	m.setSessionMessages(older)
+	m.setSessionMessages(older, sessionEvidence{})
 
 	require.Equal(t, []string{"u0", chat.PendingUserID, chat.PendingAssistantID}, transcriptIDs(m))
 }
@@ -356,7 +356,7 @@ func TestGhostSpinnerDoesNotSwallowTheTurn(t *testing.T) {
 			ID: "a1", Role: message.Assistant, SessionID: "s1",
 			Parts: []message.ContentPart{message.ReasoningContent{Thinking: "hmm"}},
 		},
-	})
+	}, sessionEvidence{})
 
 	m.sendMessage("hello")
 
@@ -372,12 +372,12 @@ func TestSessionLoadRestoresPendingSpinner(t *testing.T) {
 	m.sendMessage("hello")
 	require.True(t, hasPending(m))
 
-	m.setSessionMessages(nil)
+	m.setSessionMessages(nil, sessionEvidence{})
 
 	require.True(t, hasPending(m), "same session: spinner comes back")
 
 	m.session = &session.Session{ID: "other"}
-	m.setSessionMessages(nil)
+	m.setSessionMessages(nil, sessionEvidence{})
 
 	require.False(t, hasPending(m), "a different session has no pending turn")
 }
@@ -391,7 +391,7 @@ func TestGhostSpinnerInAnEarlierTurnDoesNotQueueThePrompt(t *testing.T) {
 		userMessage("u0", "s1", "earlier"),
 		{ID: "a0", Role: message.Assistant, SessionID: "s1"},
 		userMessage("u1", "s1", "later"),
-	})
+	}, sessionEvidence{})
 	m.animClock.frozen = false
 
 	m.sendMessage("hello")

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/crush/internal/agent/tools"
+	"github.com/charmbracelet/crush/internal/db"
 	"github.com/charmbracelet/crush/internal/message"
 	"github.com/charmbracelet/crush/internal/version"
 	"github.com/tidwall/gjson"
@@ -268,32 +269,11 @@ func opensRun(m message.Message) bool {
 // tag the log report knows, and the row that reopens the prompt's run.
 const gateOpenTag = "<turn_end_gate>"
 
-// treeSessionsQuery lists a session and every session started from it.
-// UNION skips a session already listed, so a parent cycle cannot loop.
-const treeSessionsQuery = `WITH RECURSIVE tree(id) AS (
-	SELECT ?
-	UNION
-	SELECT sessions.id FROM sessions JOIN tree ON sessions.parent_session_id = tree.id
-)
-SELECT id FROM tree`
-
 // treeRows lists every row in the tree of sessionID, each session's rows
 // in log order.
 func treeRows(ctx context.Context, conn *sql.DB, messages message.Service, sessionID string) ([]message.Message, error) {
-	rows, err := conn.QueryContext(ctx, treeSessionsQuery, sessionID)
+	ids, err := db.New(conn).ListSessionTree(ctx, sessionID)
 	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	var all []message.Message

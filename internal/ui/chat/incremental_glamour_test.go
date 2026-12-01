@@ -1020,8 +1020,9 @@ func TestStreamingMarkdown_GrowthSeedsLazily(t *testing.T) {
 	require.NotEmpty(t, sm.stablePrefix, "growing content seeds the prefix cache")
 }
 
-// A finished message rendered cold renders its content and thinking once,
-// without seeding a stable prefix it would never reuse.
+// A finished message rendered cold renders its content and thinking once, and
+// keeps nothing: it would never reuse a prefix, and the streaming caches
+// duplicate the render of a document that only grows.
 func TestAssistantMessageItem_FinishedRendersOnce(t *testing.T) {
 	t.Parallel()
 
@@ -1041,8 +1042,8 @@ func TestAssistantMessageItem_FinishedRendersOnce(t *testing.T) {
 
 	require.Empty(t, item.streamingContent.stablePrefix)
 	require.Empty(t, item.streamingThinking.stablePrefix)
-	require.NotEmpty(t, item.streamingContent.lastRender)
-	require.NotEmpty(t, item.streamingThinking.lastRender)
+	require.Empty(t, item.streamingContent.lastRender)
+	require.Empty(t, item.streamingThinking.lastRender)
 }
 
 // TestMarkdownSentinel_RendersToNothing pins the assumption renderPiece

@@ -261,16 +261,19 @@ const listLatestSessionFiles = `-- name: ListLatestSessionFiles :many
 SELECT f.id, f.session_id, f.path, f.content, f.version, f.created_at, f.updated_at, f.tool_call_id
 FROM files f
 INNER JOIN (
-    SELECT path, MAX(version) as max_version, MAX(created_at) as max_created_at
-    FROM files
-    GROUP BY path
+    SELECT f2.path, MAX(f2.version) as max_version, MAX(f2.created_at) as max_created_at
+    FROM files f2
+    WHERE f2.session_id = ?1
+    GROUP BY f2.path
 ) latest ON f.path = latest.path AND f.version = latest.max_version AND f.created_at = latest.max_created_at
-WHERE f.session_id = ?
+WHERE f.session_id = ?1
 ORDER BY f.path
 `
 
-func (q *Queries) ListLatestSessionFiles(ctx context.Context, sessionID string) ([]File, error) {
-	rows, err := q.query(ctx, q.listLatestSessionFilesStmt, listLatestSessionFiles, sessionID)
+// The latest version of a path is picked within the session, so a version
+// another session writes later does not hide this session's file.
+func (q *Queries) ListLatestSessionFiles(ctx context.Context, session string) ([]File, error) {
+	rows, err := q.query(ctx, q.listLatestSessionFilesStmt, listLatestSessionFiles, session)
 	if err != nil {
 		return nil, err
 	}
@@ -301,41 +304,16 @@ func (q *Queries) ListLatestSessionFiles(ctx context.Context, sessionID string) 
 	return items, nil
 }
 
-const listNewFiles = `-- name: ListNewFiles :many
-SELECT id, session_id, path, content, version, created_at, updated_at, tool_call_id
+const maxFileVersion = `-- name: MaxFileVersion :one
+SELECT CAST(COALESCE(MAX(version), -1) AS INTEGER) AS version
 FROM files
-WHERE is_new = 1
-ORDER BY version DESC, created_at DESC
+WHERE path = ?
 `
 
-func (q *Queries) ListNewFiles(ctx context.Context) ([]File, error) {
-	rows, err := q.query(ctx, q.listNewFilesStmt, listNewFiles)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []File{}
-	for rows.Next() {
-		var i File
-		if err := rows.Scan(
-			&i.ID,
-			&i.SessionID,
-			&i.Path,
-			&i.Content,
-			&i.Version,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.ToolCallID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+// The newest version number a path has, or -1 when it has none.
+func (q *Queries) MaxFileVersion(ctx context.Context, path string) (int64, error) {
+	row := q.queryRow(ctx, q.maxFileVersionStmt, maxFileVersion, path)
+	var version int64
+	err := row.Scan(&version)
+	return version, err
 }

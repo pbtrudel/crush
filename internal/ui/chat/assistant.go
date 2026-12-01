@@ -606,6 +606,12 @@ func (a *AssistantMessageItem) cachedThinking(width int) string {
 	}
 	out := a.renderThinking(a.message.ReasoningContent().Thinking, width)
 	a.thinkingSec.store(width, srcHash, extra, out, a.thinkingBoxHeight)
+	// Final thinking never streams again, and the prefix cache holds a second
+	// full copy of the render, which is most of the memory a long reasoning
+	// trace costs per message left open in a session.
+	if !a.message.IsThinking() {
+		a.streamingThinking.Reset()
+	}
 	return out
 }
 
@@ -635,6 +641,12 @@ func (a *AssistantMessageItem) cachedContent(width int) string {
 		out = a.renderMarkdown(common.StripPlanMarkers(text), width)
 	}
 	a.contentSec.store(width, srcHash, extra, out, 0)
+	// A finished turn streams no further body or plan, so drop the prefix
+	// caches that duplicated the render.
+	if a.message.IsFinished() {
+		a.streamingContent.Reset()
+		a.streamingPlan.Reset()
+	}
 	return out
 }
 

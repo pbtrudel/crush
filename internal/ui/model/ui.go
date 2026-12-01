@@ -233,6 +233,10 @@ type (
 	// selection originated, even if the visible chat changes before the delay.
 	copyChatHighlightMsg struct{ chat *Chat }
 
+	// chatClearMouseMsg clears a chat's mouse selection on the Update
+	// goroutine: the copy runs in a command, which must not touch the model.
+	chatClearMouseMsg struct{ chat *Chat }
+
 	// sessionFilesUpdatesMsg is sent when the files for this session have been updated
 	sessionFilesUpdatesMsg struct {
 		sessionFiles []SessionFile
@@ -1400,7 +1404,7 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, m.startLSPs(msg.lspFilePaths()))
 		msgs := msg.messages
 		m.resetSessionTPS(msgs)
-		if cmd := m.setSessionMessages(msgs); cmd != nil {
+		if cmd := m.setSessionMessages(msgs, msg.evidence); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
 		if cmd := m.restoreModelFromSession(msgs); cmd != nil {
@@ -1694,6 +1698,8 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case copyChatHighlightMsg:
 		cmds = append(cmds, m.copyChatHighlight(msg.chat))
+	case chatClearMouseMsg:
+		msg.chat.ClearMouse()
 	case DelayedClickMsg:
 		// Handle delayed single-click action (e.g., expansion).
 		m.activeChat().HandleDelayedClick(msg)
@@ -1791,6 +1797,12 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		if m.agentViewer != nil {
 			x, y := m.agentViewerMousePosition(msg.X, msg.Y)
+			// Edge-scroll only while dragging a selection: plain hovers
+			// arrive too when an inline form enables all-motion reporting,
+			// and they must not scroll the transcript out of follow mode.
+			if !m.agentViewer.chat.mouseDown {
+				break
+			}
 			if y <= 0 {
 				m.agentViewer.chat.ScrollBy(-1)
 				if !m.agentViewer.chat.SelectedItemInView() {
@@ -2348,8 +2360,10 @@ func (m *UI) handleAnimTick(msg animTickMsg) {
 	}
 }
 
-// setSessionMessages sets the messages for the current session in the chat
-func (m *UI) setSessionMessages(msgs []message.Message) tea.Cmd {
+// setSessionMessages sets the messages for the current session in the chat.
+// ev carries the workspace reads the loadSession command already performed;
+// installing them costs no I/O.
+func (m *UI) setSessionMessages(msgs []message.Message, ev sessionEvidence) tea.Cmd {
 	var cmds []tea.Cmd
 	// Build tool result map to link tool calls with their results
 	msgPtrs := make([]*message.Message, len(msgs))
@@ -2364,11 +2378,11 @@ func (m *UI) setSessionMessages(msgs []message.Message) tea.Cmd {
 	}
 	items := projection.items
 
-	// Load nested tool calls for agent/agentic_fetch tools.
-	loadNestedToolCalls(m.com, items)
+	// Attach the nested transcripts of agent/agentic_fetch tools.
+	attachNestedTranscripts(m.com, items, ev.nested)
 	m.setMessagePlanFlags(items)
 	replayDispatchReports(items, msgPtrs, func(messageID, toolCallID string) bool {
-		return m.com.Workspace.AgentIsSessionBusy(m.com.Workspace.CreateAgentToolSessionID(messageID, toolCallID))
+		return ev.dispatchBusyFor(m.com, messageID, toolCallID)
 	})
 
 	// If the user switches between sessions while the agent is working we
@@ -2742,6 +2756,7 @@ func (m *UI) handleChildSessionMessage(event pubsub.Event[message.Message]) tea.
 	nestedTools := agentItem.NestedTools()
 
 	// Update or create nested tool calls.
+	var added []chat.MessageItem
 	for _, tc := range event.Payload.ToolCalls() {
 		found := false
 		for _, existingTool := range nestedTools {
@@ -2758,6 +2773,7 @@ func (m *UI) handleChildSessionMessage(event pubsub.Event[message.Message]) tea.
 				simplifiable.SetCompact(true)
 			}
 			nestedTools = append(nestedTools, nestedItem)
+			added = append(added, nestedItem)
 		}
 	}
 
@@ -2774,8 +2790,9 @@ func (m *UI) handleChildSessionMessage(event pubsub.Event[message.Message]) tea.
 	// Update the agent item with the new nested tools.
 	agentItem.SetNestedTools(nestedTools)
 
-	// Update the chat so it updates the index map for animations to work as expected
-	m.chat.UpdateNestedToolIDs(toolCallID)
+	// Index the appended tools so animations and lookups find them. This
+	// handler never removes one, so the rest of the ID map stays valid.
+	m.chat.RegisterNestedTools(toolCallID, added...)
 
 	if m.chat.Follow() {
 		m.chat.ScrollToBottom()
@@ -4871,6 +4888,20 @@ func (m *UI) ShortHelp() []key.Binding {
 	var binds []key.Binding
 	k := &m.keyMap
 
+	// The agent viewer covers the editor, so it shows the transcript
+	// navigation help of a focused main chat.
+	if m.agentViewer != nil {
+		return []key.Binding{
+			k.Chat.UpDown,
+			k.Chat.UpDownOneItem,
+			k.Chat.PageUp,
+			k.Chat.PageDown,
+			k.Chat.Copy,
+			k.Quit,
+			k.Help,
+		}
+	}
+
 	// When an inline editor is active, show its help.
 	if m.activeInline != nil {
 		if m.focus == uiFocusEditor {
@@ -4974,6 +5005,19 @@ func (m *UI) ShortHelp() []key.Binding {
 
 // FullHelp implements [help.KeyMap].
 func (m *UI) FullHelp() [][]key.Binding {
+	if m.agentViewer != nil {
+		k := &m.keyMap
+		help := k.Help
+		help.SetHelp("ctrl+g", "less")
+		return [][]key.Binding{
+			{k.Commands, k.Models, k.Sessions},
+			{k.Chat.UpDown, k.Chat.UpDownOneItem, k.Chat.PageUp, k.Chat.PageDown},
+			{k.Chat.HalfPageUp, k.Chat.HalfPageDown, k.Chat.Home, k.Chat.End, k.Chat.EndFollow},
+			{k.Chat.Expand, k.Chat.Copy},
+			{help, k.Quit},
+		}
+	}
+
 	// When an inline editor is active, show its help.
 	if m.activeInline != nil {
 		if m.focus == uiFocusEditor {
@@ -8147,13 +8191,12 @@ func (m *UI) copyChatHighlight(chat *Chat) tea.Cmd {
 		chat = m.activeChat()
 	}
 	text := chat.HighlightContent()
+	// The callback runs in the copy command, off the Update goroutine: it
+	// must return a message rather than clear the selection itself.
 	return copyChatHighlightToClipboard(
 		text,
 		"Selected text copied to clipboard",
-		func() tea.Msg {
-			chat.ClearMouse()
-			return nil
-		},
+		func() tea.Msg { return chatClearMouseMsg{chat: chat} },
 	)
 }
 

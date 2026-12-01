@@ -509,13 +509,14 @@ type countingPermissionService struct {
 
 	mu       sync.Mutex
 	requests []permission.CreatePermissionRequest
+	deny     bool
 }
 
 func (c *countingPermissionService) Request(ctx context.Context, req permission.CreatePermissionRequest) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.requests = append(c.requests, req)
-	return true, nil
+	return !c.deny, nil
 }
 
 // recordingFileTracker records the paths a test marked as read.
@@ -765,4 +766,100 @@ func TestViewNotFoundListsNothingAboveWorkingDir(t *testing.T) {
 
 	require.True(t, resp.IsError)
 	require.NotContains(t, resp.Content, "private.txt")
+}
+
+// A symlink inside the workspace that points outside it is a read outside
+// the workspace: the containment check has to look at the file the link
+// names, not at the text of the path.
+func TestViewToolPromptsForSymlinkEscapingTheWorkspace(t *testing.T) {
+	t.Parallel()
+
+	workingDir := t.TempDir()
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "credentials")
+	require.NoError(t, os.WriteFile(secret, []byte("aws_secret_access_key = hunter2"), 0o644))
+
+	require.NoError(t, os.MkdirAll(filepath.Join(workingDir, "docs"), 0o755))
+	link := filepath.Join(workingDir, "docs", "x")
+	require.NoError(t, os.Symlink(secret, link))
+
+	permissions := &countingPermissionService{
+		mockViewPermissionService: mockViewPermissionService{
+			Broker: pubsub.NewBroker[permission.PermissionRequest](),
+		},
+	}
+	tool := NewViewTool(nil, permissions, &recordingFileTracker{}, nil, workingDir)
+
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+	resp := runViewTool(t, tool, ctx, ViewParams{FilePath: "docs/x"})
+
+	require.False(t, resp.IsError)
+	require.Len(t, permissions.requests, 1,
+		"a symlink pointing out of the workspace must be permission-checked")
+	require.Equal(t, link, permissions.requests[0].Path)
+	require.Contains(t, resp.Content, "hunter2", "an approved read still returns the file")
+
+	// The same file reached by its real path stays inside the check's
+	// answer: a path that is outside prompts, whether or not a link
+	// inside the workspace leads to it.
+	permissions.requests = nil
+	require.NoError(t, os.WriteFile(filepath.Join(workingDir, "inside.txt"), []byte("local"), 0o644))
+	resp = runViewTool(t, tool, ctx, ViewParams{FilePath: "inside.txt"})
+	require.False(t, resp.IsError)
+	require.Empty(t, permissions.requests, "a file inside the workspace must not prompt")
+}
+
+// A workspace reached through a symlink is still the workspace: a file that
+// does not exist yet must not prompt just because the tail cannot be
+// resolved.
+func TestViewToolDoesNotPromptForMissingFileInLinkedWorkspace(t *testing.T) {
+	t.Parallel()
+
+	realWorkspace := t.TempDir()
+	linkedWorkspace := filepath.Join(t.TempDir(), "ws")
+	require.NoError(t, os.Symlink(realWorkspace, linkedWorkspace))
+
+	permissions := &countingPermissionService{
+		mockViewPermissionService: mockViewPermissionService{
+			Broker: pubsub.NewBroker[permission.PermissionRequest](),
+		},
+	}
+	tool := NewViewTool(nil, permissions, &recordingFileTracker{}, nil, linkedWorkspace)
+
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+	resp := runViewTool(t, tool, ctx, ViewParams{FilePath: "missing.txt"})
+
+	require.True(t, resp.IsError)
+	require.Contains(t, resp.Content, "File not found")
+	require.Empty(t, permissions.requests,
+		"a missing file inside a workspace reached through a symlink must not prompt")
+}
+
+// A link inside the workspace that points at a directory outside it is a
+// read outside the workspace even when the file behind it does not exist,
+// and a refused read must not describe what that directory holds.
+func TestViewToolPromptsForMissingFileBehindEscapingLink(t *testing.T) {
+	t.Parallel()
+
+	workingDir := t.TempDir()
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "private.txt"), nil, 0o644))
+	require.NoError(t, os.Symlink(outside, filepath.Join(workingDir, "escape")))
+
+	permissions := &countingPermissionService{
+		mockViewPermissionService: mockViewPermissionService{
+			Broker: pubsub.NewBroker[permission.PermissionRequest](),
+		},
+		deny: true,
+	}
+	tool := NewViewTool(nil, permissions, &recordingFileTracker{}, nil, workingDir)
+
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+	resp := runViewTool(t, tool, ctx, ViewParams{FilePath: "escape/missing.txt"})
+
+	require.Len(t, permissions.requests, 1,
+		"a missing file behind a link out of the workspace must be permission-checked")
+	require.True(t, resp.IsError)
+	require.NotContains(t, resp.Content, "private.txt",
+		"a refused read must not list the directory it could not reach")
 }

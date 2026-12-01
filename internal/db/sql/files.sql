@@ -46,21 +46,24 @@ DELETE FROM files
 WHERE session_id = ?;
 
 -- name: ListLatestSessionFiles :many
+-- The latest version of a path is picked within the session, so a version
+-- another session writes later does not hide this session's file.
 SELECT f.*
 FROM files f
 INNER JOIN (
-    SELECT path, MAX(version) as max_version, MAX(created_at) as max_created_at
-    FROM files
-    GROUP BY path
+    SELECT f2.path, MAX(f2.version) as max_version, MAX(f2.created_at) as max_created_at
+    FROM files f2
+    WHERE f2.session_id = sqlc.arg(session)
+    GROUP BY f2.path
 ) latest ON f.path = latest.path AND f.version = latest.max_version AND f.created_at = latest.max_created_at
-WHERE f.session_id = ?
+WHERE f.session_id = sqlc.arg(session)
 ORDER BY f.path;
 
--- name: ListNewFiles :many
-SELECT *
+-- name: MaxFileVersion :one
+-- The newest version number a path has, or -1 when it has none.
+SELECT CAST(COALESCE(MAX(version), -1) AS INTEGER) AS version
 FROM files
-WHERE is_new = 1
-ORDER BY version DESC, created_at DESC;
+WHERE path = ?;
 
 -- name: ListFileVersionsBySession :many
 SELECT id, session_id, path, version, created_at, updated_at, tool_call_id,

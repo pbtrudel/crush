@@ -193,7 +193,11 @@ func (v viewReader) checkReadAccess(ctx context.Context, params ViewParams, call
 		return "", false, fantasy.ToolResponse{}, fmt.Errorf("error resolving file path: %w", err)
 	}
 
-	relPath, err := filepath.Rel(absWorkingDir, absFilePath)
+	// Compare the files the two paths name, not their text: a symlink
+	// inside the workspace that points out of it is still a read outside
+	// the workspace, and a workspace reached through a symlink must not
+	// make every file in it look like an escape.
+	relPath, err := filepath.Rel(resolveSymlinks(absWorkingDir), resolveSymlinks(absFilePath))
 	isOutsideWorkDir := err != nil || strings.HasPrefix(relPath, "..")
 	isSkillFile := isInSkillsPath(absFilePath, v.skillsPaths)
 
@@ -686,6 +690,29 @@ func sniffImageMimeType(data []byte, fallback string) string {
 		return sniffed
 	}
 	return fallback
+}
+
+// resolveSymlinks returns the file path names, following any link on the way.
+//
+// The tail that does not exist yet is kept as written, but the longest
+// existing ancestor is still resolved: a file that is not there has no links
+// of its own, while the directories above it may, and those decide whether
+// the read leaves the workspace. Resolving only the whole path would answer
+// "not a link" for `ws/link/missing`, which is how a missing name behind
+// `ws/link -> ~/.ssh` read as a path inside the workspace.
+func resolveSymlinks(path string) string {
+	resolved, tail := path, ""
+	for {
+		if real, err := filepath.EvalSymlinks(resolved); err == nil {
+			return filepath.Join(real, tail)
+		}
+		parent := filepath.Dir(resolved)
+		if parent == resolved {
+			return path
+		}
+		tail = filepath.Join(filepath.Base(resolved), tail)
+		resolved = parent
+	}
 }
 
 // isInSkillsPath checks if filePath is within any of the configured skills

@@ -32,6 +32,11 @@ type Manager struct {
 	callback    func(name string, client *Client)
 	now         func() time.Time
 	lookPath    func(string) (string, error)
+
+	// startLocks serializes client creation per server name so concurrent
+	// starts of one server spawn a single process. Its zero value is ready
+	// to use, which keeps hand-built managers in tests working.
+	startLocks sync.Map
 }
 
 // NewManager creates a new LSP manager service.
@@ -191,39 +196,27 @@ func (s *Manager) startServer(name, filepath string, server *powernapconfig.Serv
 		}
 	}
 
-	client, err := New(
-		name,
-		cfg,
-		s.cfg.Resolver(),
-		s.cfg.WorkingDir(),
-		s.cfg.Config().Options.DebugLSP,
-	)
+	client, reserved, err := s.reserveClient(name, func() (*Client, error) {
+		return New(
+			name,
+			cfg,
+			s.cfg.Resolver(),
+			s.cfg.WorkingDir(),
+			s.cfg.Config().Options.DebugLSP,
+		)
+	})
 	if err != nil {
 		slog.Error("Failed to create LSP client", "name", name, "error", err)
 		return
 	}
-	// Only store non-nil clients. If another goroutine raced us,
-	// prefer the already-stored client.
-	if existing, ok := s.clients.Get(name); ok {
-		switch existing.GetServerState() {
-		case StateReady, StateStarting, StateDisabled:
-			client.Shutdown()
-			s.callback(name, existing)
-			return
-		}
-	}
-	s.clients.Set(name, client)
 	defer func() {
 		s.callback(name, client)
 	}()
-
-	switch client.GetServerState() {
-	case StateReady, StateStarting, StateDisabled:
-		// already done, return
+	if reserved {
+		// Another start owns this client, so this one must not initialize
+		// it a second time.
 		return
 	}
-
-	client.serverState.Store(StateStarting)
 
 	// Use an independent context for initialization so that the LSP server
 	// startup is not tied to the caller's request context. The caller's
@@ -248,6 +241,36 @@ func (s *Manager) startServer(name, filepath string, server *powernapconfig.Serv
 	}
 
 	slog.Debug("LSP client started", "name", name)
+}
+
+// reserveClient returns the client already running for name, or creates one
+// with create and stores it before returning. Creation happens under a
+// per-name lock, which is what stops concurrent starts from each spawning a
+// process: the loser sees the reserved client instead of overwriting it and
+// leaking the process it started. The bool reports that the caller only
+// shares the client and must not initialize it.
+func (s *Manager) reserveClient(name string, create func() (*Client, error)) (*Client, bool, error) {
+	mu, _ := s.startLocks.LoadOrStore(name, &sync.Mutex{})
+	lock := mu.(*sync.Mutex)
+	lock.Lock()
+	defer lock.Unlock()
+
+	if existing, ok := s.clients.Get(name); ok {
+		switch existing.GetServerState() {
+		case StateReady, StateStarting, StateDisabled:
+			return existing, true, nil
+		}
+	}
+
+	client, err := create()
+	if err != nil {
+		return nil, false, err
+	}
+	// Mark the client starting before storing it so the next start off the
+	// lock sees a reserved slot rather than a stopped client.
+	client.SetServerState(StateStarting)
+	s.clients.Set(name, client)
+	return client, false, nil
 }
 
 func (s *Manager) canAutoStart(

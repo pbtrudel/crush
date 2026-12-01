@@ -59,7 +59,9 @@ type Querier interface {
 	// newest rows; the caller reverses the page. created_at has one-second
 	// resolution, so rowid breaks ties exactly as ListMessagesBySession does.
 	ListLatestMessagesPage(ctx context.Context, arg ListLatestMessagesPageParams) ([]Message, error)
-	ListLatestSessionFiles(ctx context.Context, sessionID string) ([]File, error)
+	// The latest version of a path is picked within the session, so a version
+	// another session writes later does not hide this session's file.
+	ListLatestSessionFiles(ctx context.Context, session string) ([]File, error)
 	ListMCPDisabledServers(ctx context.Context) ([]string, error)
 	ListMCPEnabledServers(ctx context.Context) ([]string, error)
 	ListMessagesBySession(ctx context.Context, sessionID string) ([]Message, error)
@@ -78,8 +80,12 @@ type Querier interface {
 	// order as reading the whole transcript. The caller asks for one row more
 	// than the page to learn whether older messages remain.
 	ListMessagesPageBefore(ctx context.Context, arg ListMessagesPageBeforeParams) ([]Message, error)
-	ListNewFiles(ctx context.Context) ([]File, error)
 	ListSessionReadFiles(ctx context.Context, sessionID string) ([]ReadFile, error)
+	// A session and every session started from it, at any depth. parent_session_id
+	// carries no foreign key, so children outlive a parent unless they are
+	// collected explicitly. UNION skips a session already listed, so a parent
+	// cycle cannot loop.
+	ListSessionTree(ctx context.Context, id string) ([]string, error)
 	ListSessions(ctx context.Context) ([]Session, error)
 	ListSkillsDisabled(ctx context.Context) ([]string, error)
 	ListSkillsEnabled(ctx context.Context) ([]string, error)
@@ -95,6 +101,8 @@ type Querier interface {
 	ListUnfinishedAssistants(ctx context.Context, sessionID string) ([]Message, error)
 	// Backs prompt history, which steps back one entry at a time.
 	ListUserMessagesBySession(ctx context.Context, sessionID string) ([]Message, error)
+	// The newest version number a path has, or -1 when it has none.
+	MaxFileVersion(ctx context.Context, path string) (int64, error)
 	RecordFileRead(ctx context.Context, arg RecordFileReadParams) error
 	RenameSession(ctx context.Context, arg RenameSessionParams) error
 	SetSessionArchived(ctx context.Context, arg SetSessionArchivedParams) (Session, error)
