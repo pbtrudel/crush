@@ -357,3 +357,39 @@ func workCalls(stub *stubSummaryModel) int {
 	}
 	return count
 }
+
+// A deleted session leaves nothing behind in the agent: the state it kept
+// per session is dropped with it, except the dispatch mutex a run may still
+// hold.
+func TestCancelBackgroundCompactionForgetsTheSession(t *testing.T) {
+	t.Parallel()
+
+	env := testEnv(t)
+	agent := newCompactionAgent(env, &stubSummaryModel{summaryText: "summary"}, nil, true)
+	agent.stepTools.Set("gone", []fantasy.AgentTool{&recordingTool{name: "alpha"}})
+	agent.promptHashes.Set("gone", []string{"a"})
+	agent.toolsHashes.Set("gone", []string{"b"})
+	agent.adoptedTools.Set("gone", []string{"c"})
+	agent.mcpInstructions.Set("gone", "instructions")
+	agent.fusionCompactionModels.Set("gone", fusionCompactionModel{})
+	mu := agent.sessionMu("gone")
+	agent.promptHashes.Set("kept", []string{"d"})
+
+	agent.CancelBackgroundCompaction("gone")
+
+	_, ok := agent.stepTools.Get("gone")
+	require.False(t, ok, "step tools are dropped")
+	_, ok = agent.promptHashes.Get("gone")
+	require.False(t, ok, "prompt hashes are dropped")
+	_, ok = agent.toolsHashes.Get("gone")
+	require.False(t, ok, "tool hashes are dropped")
+	_, ok = agent.adoptedTools.Get("gone")
+	require.False(t, ok, "the adopted tool order is dropped")
+	_, ok = agent.mcpInstructions.Get("gone")
+	require.False(t, ok, "the MCP instructions are dropped")
+	_, ok = agent.fusionCompactionModels.Get("gone")
+	require.False(t, ok, "the fusion compaction marker is dropped")
+	require.Same(t, mu, agent.sessionMu("gone"), "a run may still hold the dispatch mutex")
+	_, ok = agent.promptHashes.Get("kept")
+	require.True(t, ok, "another session's state is untouched")
+}

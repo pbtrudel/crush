@@ -282,9 +282,10 @@ func TestFakeCLIUtilityRequest(t *testing.T) {
 	manager.Close()
 
 	args := fakeArgs(t, readFakeLog(t, logPath))
-	require.Contains(t, args, "--system-prompt")
 	require.NotContains(t, args, "--append-system-prompt")
-	require.Equal(t, "You write short titles.", fakeFlagValue(t, args, "--system-prompt"))
+	require.NotContains(t, args, "--system-prompt", "the prompt goes through a file")
+	promptFile := fakeFlagValue(t, args, "--system-prompt-file")
+	require.NoFileExists(t, promptFile, "the prompt file is removed with the process")
 	require.Contains(t, args, "--no-session-persistence")
 	require.NotContains(t, args, "--mcp-config")
 

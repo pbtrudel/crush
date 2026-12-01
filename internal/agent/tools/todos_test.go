@@ -148,6 +148,10 @@ func (m *mockSessionService) AddStepUsage(context.Context, string, session.StepU
 	return session.Session{}, nil
 }
 
+func (m *mockSessionService) ApplyCompaction(context.Context, string, string, string, int64, bool) (session.Session, error) {
+	return session.Session{}, nil
+}
+
 func (m *mockSessionService) SetTitleIfUnchanged(context.Context, string, string, string) error {
 	return nil
 }

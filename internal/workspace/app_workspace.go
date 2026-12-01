@@ -73,6 +73,14 @@ func (w *AppWorkspace) SessionRename(ctx context.Context, sessionID, title strin
 }
 
 func (w *AppWorkspace) DeleteSession(ctx context.Context, sessionID string) error {
+	// A summary being written ahead of the compaction limit has nothing
+	// left to compact into once the session is gone, and the rest of the
+	// state the agent kept for it has to go with it.
+	if coord := w.app.Agent(); coord != nil {
+		if c, ok := coord.(interface{ CancelBackgroundCompaction(string) }); ok {
+			c.CancelBackgroundCompaction(sessionID)
+		}
+	}
 	return w.app.Sessions.Delete(ctx, sessionID)
 }
 

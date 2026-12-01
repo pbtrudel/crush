@@ -204,19 +204,10 @@ func (a *sessionAgent) snapshotStillPrefix(ctx context.Context, sessionID string
 // spliceBackgroundSummary adopts the pending summary: the session reads from
 // it, with everything stored after the snapshot kept verbatim behind it.
 func (a *sessionAgent) spliceBackgroundSummary(ctx context.Context, sessionID string, out *compactionOutcome) bool {
-	// The row is read again here so the absolute totals written back are
-	// the freshest ones. The summary's own usage was recorded when it was
-	// written, with an incrementing write this cannot lose.
-	sess, err := a.sessions.Get(ctx, sessionID)
-	if err != nil {
-		return false
-	}
-	sess.SummaryMessageID = out.summaryID
-	sess.SummaryCutMessageID = out.cutID
-	sess.CompletionTokens = out.summaryTokens
-	sess.PromptTokens = 0
-	sess.EstimatedUsage = out.estimated
-	if _, err := a.sessions.Save(ctx, sess); err != nil {
+	// Only the fields a compaction owns are written. The summary's own usage
+	// was recorded when it was written, with an incrementing write, and a
+	// fetch-modify-save here could carry totals read before a rollup landed.
+	if _, err := a.sessions.ApplyCompaction(ctx, sessionID, out.summaryID, out.cutID, out.summaryTokens, out.estimated); err != nil {
 		slog.Warn("Failed to adopt the background compaction summary", "session_id", sessionID, "error", err)
 		return false
 	}
@@ -263,9 +254,11 @@ func (a *sessionAgent) cancelBackgroundCompaction(sessionID string) {
 
 // CancelBackgroundCompaction stops the summary a session wrote ahead of the
 // auto-compaction limit. It is called when the session is deleted, since a
-// summary has nothing left to compact into.
+// summary has nothing left to compact into, and drops the rest of the state
+// this agent kept for the session with it.
 func (a *sessionAgent) CancelBackgroundCompaction(sessionID string) {
 	a.cancelBackgroundCompaction(sessionID)
+	a.forgetSession(sessionID)
 }
 
 // markBackgroundSummaryUnused stamps a summary that will never be adopted, so

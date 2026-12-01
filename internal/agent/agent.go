@@ -699,6 +699,20 @@ func (a *sessionAgent) sessionMu(sessionID string) *sync.Mutex {
 	return mu
 }
 
+// forgetSession drops the per-session state this agent keeps for a session
+// that no longer exists. Without it a long-lived process accumulates one
+// entry per chat it ever touched. The dispatch mutex stays: a run of the
+// session being deleted may still hold or be waiting on it, and a second
+// mutex for the same session would let two runs into the handoff at once.
+func (a *sessionAgent) forgetSession(sessionID string) {
+	a.stepTools.Del(sessionID)
+	a.promptHashes.Del(sessionID)
+	a.toolsHashes.Del(sessionID)
+	a.adoptedTools.Del(sessionID)
+	a.mcpInstructions.Del(sessionID)
+	a.fusionCompactionModels.Del(sessionID)
+}
+
 // enqueueCall appends call to the session's message queue. The
 // OnComplete hook is stripped: the caller that supplied it (typically
 // coordinator.Run) has its own retry/coalesce scope that ends when it
@@ -2227,6 +2241,11 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 	// model a summary in place of the work it is asked to check. Its own
 	// ending runs the threshold check.
 	continued := false
+	// compactionErr is a compaction that failed without a cancel. The turn
+	// still ends here, but it has to reach the hand-off below: a prompt
+	// typed while the session was busy is queued behind it and would
+	// otherwise sit there with the session idle.
+	var compactionErr error
 	autoCompacting := a.shouldAutoCompact(largeModel, currentSession)
 	if gateNext == nil && !shouldSummarize && !autoCompacting {
 		// The turn stopped short of the limit but inside the margin the
@@ -2235,16 +2254,22 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 		a.startBackgroundCompaction(genCtx, call, largeModel, currentSession)
 	}
 	if gateNext == nil && (shouldSummarize || autoCompacting) {
-		a.activeRequests.Del(call.SessionID)
+		// The run keeps its activeRequests entry for the whole compaction:
+		// the session is still busy, so a prompt typed now queues behind
+		// this run instead of starting a second one on the same session,
+		// and a cancel reaches the compaction through the run's context.
 		summarizeCtx := genCtx
 		if overflowRecovery {
 			// The run context's cancellation state after a failed
 			// stream is unreliable, so derive a fresh context the
 			// recovery summary can complete on; the timeout bounds how
-			// long a stalled provider can pin the run.
+			// long a stalled provider can pin the run. The run's cancel
+			// is relayed, so Esc still stops the recovery.
 			var cancelSummarize context.CancelFunc
 			summarizeCtx, cancelSummarize = context.WithTimeout(context.WithoutCancel(ctx), overflowRecoveryTimeout)
 			defer cancelSummarize()
+			stopRelay := context.AfterFunc(genCtx, cancelSummarize)
+			defer stopRelay()
 		}
 		var summarizeErr error
 		if shouldSummarize || !a.adoptBackgroundCompaction(summarizeCtx, call.SessionID) {
@@ -2286,48 +2311,57 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 				// A failed recovery must not mask why the turn failed.
 				return nil, origOverflowErr
 			}
-			return nil, summarizeErr
-		}
-		// A limit that refuses the continuation ends the work here, so it is
-		// what the turn reads as its ending. The local flag keeps the rest of
-		// Run's reading of shouldSummarize and overflowRecovery unchanged.
-		limitStopped := false
-		if call.limits.reached() && (turnEnd == message.TurnEndContextGuard || turnEnd == message.TurnEndContextOverflow) {
-			turnEnd = message.TurnEndStepLimit
-			if call.limits.deadlinePassed() {
-				turnEnd = message.TurnEndTimeLimit
+			if ctx.Err() != nil || errors.Is(summarizeErr, context.Canceled) {
+				// A cancelled compaction took the queue with it, so there
+				// is nothing to hand off.
+				return nil, summarizeErr
 			}
-			recordTurnEnd()
-			limitStopped = true
+			compactionErr = summarizeErr
 		}
-		// If the agent wasn't done, no compaction was blocked and no limit
-		// refuses the continuation, resume the prompt.
-		resumable := shouldSummarize && (overflowRecovery || (currentAssistant != nil && len(currentAssistant.ToolCalls()) > 0))
-		if !compactionBlocked && !limitStopped && resumable {
-			existing, ok := a.messageQueue.Get(call.SessionID)
-			if !ok {
-				existing = []SessionAgentCall{}
+		if compactionErr == nil {
+			// A limit that refuses the continuation ends the work here, so
+			// it is what the turn reads as its ending. The local flag keeps
+			// the rest of Run's reading of shouldSummarize and
+			// overflowRecovery unchanged.
+			limitStopped := false
+			if call.limits.reached() && (turnEnd == message.TurnEndContextGuard || turnEnd == message.TurnEndContextOverflow) {
+				turnEnd = message.TurnEndStepLimit
+				if call.limits.deadlinePassed() {
+					turnEnd = message.TurnEndTimeLimit
+				}
+				recordTurnEnd()
+				limitStopped = true
 			}
-			call.Prompt = fmt.Sprintf("The previous session was interrupted because it got too long, the initial user request was: `%s`", call.Prompt)
-			// The rewritten prompt is a new message, not the report.
-			call.Report = nil
-			a.messageQueue.Set(call.SessionID, append(existing, call))
-			continued = true
-		}
-		// A blocked compaction ends a run that would have resumed, so the
-		// work stopped with no reply to send: a channel peer gets the same
-		// failure notice a failed turn sends instead of waiting forever.
-		if compactionBlocked && resumable {
-			if channelErrorReplyWanted(call.Channel, ErrCompactionBlocked) {
-				a.sendChannelReply(ctx, call,
-					"Something went wrong while handling your message. Please try again.",
-					completedToolCalls.Copy())
+			// If the agent wasn't done, no compaction was blocked and no
+			// limit refuses the continuation, resume the prompt.
+			resumable := shouldSummarize && (overflowRecovery || (currentAssistant != nil && len(currentAssistant.ToolCalls()) > 0))
+			if !compactionBlocked && !limitStopped && resumable {
+				existing, ok := a.messageQueue.Get(call.SessionID)
+				if !ok {
+					existing = []SessionAgentCall{}
+				}
+				call.Prompt = fmt.Sprintf("The previous session was interrupted because it got too long, the initial user request was: `%s`", call.Prompt)
+				// The rewritten prompt is a new message, not the report.
+				call.Report = nil
+				a.messageQueue.Set(call.SessionID, append(existing, call))
+				continued = true
+			}
+			// A blocked compaction ends a run that would have resumed, so
+			// the work stopped with no reply to send: a channel peer gets
+			// the same failure notice a failed turn sends instead of
+			// waiting forever.
+			if compactionBlocked && resumable {
+				if channelErrorReplyWanted(call.Channel, ErrCompactionBlocked) {
+					a.sendChannelReply(ctx, call,
+						"Something went wrong while handling your message. Please try again.",
+						completedToolCalls.Copy())
+				}
 			}
 		}
 	} else {
 		recordTurnEnd()
 	}
-	finished := currentAssistant != nil && !continued && gateNext == nil
+	finished := currentAssistant != nil && !continued && gateNext == nil && compactionErr == nil
 
 	// What the turn still owes the user. A continued turn owes it from its
 	// continuation, and a continuation the hand-off drops owes it then.
@@ -2343,7 +2377,7 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 		completed:   completedToolCalls.Copy(),
 		title:       currentSession.Title,
 	}
-	if gateNext == nil {
+	if gateNext == nil && compactionErr == nil {
 		a.finishWithoutGate(ctx, call, finish)
 	}
 	// A continuation the hand-off drops leaves a turn that ended here
@@ -2363,6 +2397,14 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 		a.beforeHandoff()
 	}
 
+	if compactionErr != nil {
+		// The failed turn still holds the session. Release it before the
+		// hand-off starts the queued prompt in this goroutine: that run
+		// would otherwise see the session busy and queue behind a turn
+		// that is already returning.
+		a.activeRequests.Del(call.SessionID)
+		cancel()
+	}
 	// Hand off to the next queued prompt (if any) under dispatchMu so
 	// the transition from this finished run to the queued run is atomic
 	// against a concurrent Cancel. activeRequests for this session was
@@ -2446,6 +2488,9 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 		if gateDropped {
 			dropContinuation()
 		}
+		if compactionErr != nil {
+			return nil, compactionErr
+		}
 		return result, err
 	}
 	// There is work to run next, so restart the loop. Suppress the outer
@@ -2501,12 +2546,23 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 			complete.MessageID = currentAssistant.ID
 			complete.Text = currentAssistant.Content().String()
 		}
+		if compactionErr != nil {
+			// The turn ended in a failed compaction; its completion carries
+			// that failure, since the recursive run below publishes its own.
+			complete.Error = compactionErr.Error()
+		}
 		if ctx.Err() != nil {
 			complete.Cancelled = true
 		}
 		a.publishRunComplete(ctx, call, complete)
 	}
-	return a.Run(ctx, firstQueuedMessage)
+	runResult, runErr := a.Run(ctx, firstQueuedMessage)
+	if compactionErr != nil {
+		// The queued prompt has run; this turn still reports the failure
+		// that ended it.
+		return nil, compactionErr
+	}
+	return runResult, runErr
 }
 
 // Summarize compacts the session on the user's request. It returns
@@ -2876,11 +2932,6 @@ func (a *sessionAgent) summarize(ctx context.Context, req compactionRequest) (*c
 		ReloadSkills:  listedSkills,
 	})
 
-	for _, step := range resp.Steps {
-		summaryMessage.PrismModelID, summaryMessage.PrismModelName = extractPrismModel(step.ProviderMetadata)
-		summaryMessage.PrismHypercreditSavings, summaryMessage.PrismDollarSavings = extractPrismSavings(step.ProviderMetadata)
-	}
-
 	var overrideCost *float64
 	for _, step := range resp.Steps {
 		summaryMessage.PrismModelID, summaryMessage.PrismModelName = extractPrismModel(step.ProviderMetadata)
@@ -2926,16 +2977,18 @@ func (a *sessionAgent) summarize(ctx context.Context, req compactionRequest) (*c
 		return nil, err
 	}
 
+	// The request's own usage is recorded as an increment, like any other
+	// step, so it cannot lose a step or a sub-agent rollup that lands
+	// beside it.
+	step := a.stepUsageFor(largeModel, currentSession, resp.TotalUsage, overrideCost, false)
+	if usageErr := a.sessions.AddSessionUsage(genCtx, sessionID, step.CacheReadTokens, step.ContextTokens, step.Cost); usageErr != nil {
+		slog.Warn("Failed to record the compaction usage", "session_id", sessionID, "error", usageErr)
+	}
+
 	// A deferred run leaves the session alone: the caller adopts the
 	// summary when the limit is reached, and a summary that is never
-	// adopted must not have reset the context of a live session. Its cost
-	// is still recorded, with an incrementing write that cannot lose a
-	// concurrent step or rollup, so the tokens it spent stay visible.
+	// adopted must not have reset the context of a live session.
 	if req.deferred {
-		step := a.stepUsageFor(largeModel, currentSession, resp.TotalUsage, overrideCost, false)
-		if usageErr := a.sessions.AddSessionUsage(genCtx, sessionID, step.CacheReadTokens, step.ContextTokens, step.Cost); usageErr != nil {
-			slog.Warn("Failed to record the background compaction usage", "session_id", sessionID, "error", usageErr)
-		}
 		return &compactionOutcome{
 			summaryID:     summaryMessage.ID,
 			cutID:         cutID,
@@ -2950,14 +3003,11 @@ func (a *sessionAgent) summarize(ctx context.Context, req compactionRequest) (*c
 		}, nil
 	}
 
-	a.updateSessionUsage(largeModel, &currentSession, resp.TotalUsage, overrideCost, false)
-
-	currentSession.SummaryMessageID = summaryMessage.ID
-	currentSession.SummaryCutMessageID = cutID
-	currentSession.CompletionTokens = summaryTokens
-	currentSession.PromptTokens = 0
-	currentSession.EstimatedUsage = usageIsZero(resp.TotalUsage)
-	_, err = a.sessions.Save(genCtx, currentSession)
+	// The adoption writes only what a compaction owns. The totals were just
+	// incremented above, and a fetch-modify-save here would write back the
+	// ones read before this request ran, erasing a rollup that landed
+	// meanwhile.
+	_, err = a.sessions.ApplyCompaction(genCtx, sessionID, summaryMessage.ID, cutID, summaryTokens, usageIsZero(resp.TotalUsage))
 	if err != nil {
 		return nil, err
 	}
@@ -2982,20 +3032,25 @@ func (a *sessionAgent) summarize(ctx context.Context, req compactionRequest) (*c
 		"kept_messages", keptMessages,
 	)
 
-	// Release the active request before processing queued messages so that
-	// Run() does not see the session as busy.
-	a.activeRequests.Del(sessionID)
-	cancel()
+	if !active {
+		// Nothing else owns the session's registration, so this compaction
+		// releases it before processing the messages queued behind it.
+		a.activeRequests.Del(sessionID)
+		cancel()
 
-	// Process any messages that were queued while summarizing.
-	queuedMessages, ok := a.messageQueue.Get(sessionID)
-	if !ok || len(queuedMessages) == 0 {
-		return nil, nil
+		queuedMessages, ok := a.messageQueue.Get(sessionID)
+		if !ok || len(queuedMessages) == 0 {
+			return nil, nil
+		}
+		firstQueuedMessage := queuedMessages[0]
+		a.messageQueue.Set(sessionID, queuedMessages[1:])
+		_, qErr := a.Run(ctx, firstQueuedMessage)
+		return nil, qErr
 	}
-	firstQueuedMessage := queuedMessages[0]
-	a.messageQueue.Set(sessionID, queuedMessages[1:])
-	_, qErr := a.Run(ctx, firstQueuedMessage)
-	return nil, qErr
+	// The caller owns the session: Run hands off to the queued prompts
+	// itself, under the per-session lock and the cancel mark, which is the
+	// handoff a compaction must not bypass.
+	return nil, nil
 }
 
 // compactionConfig returns the auto-compaction threshold (as a fraction of
@@ -4691,15 +4746,9 @@ func (a *sessionAgent) Cancel(sessionID string) {
 	// Cancel regular requests. Don't use Take() here - we need the entry to
 	// remain in activeRequests so IsBusy() returns true until the goroutine
 	// fully completes (including error handling that may access the DB).
-	// The defer in processRequest will clean up the entry.
+	// Run's deferred CompareAndDelete cleans up the entry.
 	if ac, ok := a.activeRequests.Get(sessionID); ok && ac != nil {
 		slog.Debug("Request cancellation initiated", "session_id", sessionID)
-		ac.cancel()
-	}
-
-	// Also check for summarize requests.
-	if ac, ok := a.activeRequests.Get(sessionID + "-summarize"); ok && ac != nil {
-		slog.Debug("Summarize cancellation initiated", "session_id", sessionID)
 		ac.cancel()
 	}
 

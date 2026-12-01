@@ -12,6 +12,11 @@ import (
 type Querier interface {
 	AddSessionUsage(ctx context.Context, arg AddSessionUsageParams) error
 	AddStepUsage(ctx context.Context, arg AddStepUsageParams) (Session, error)
+	// A compaction owns the summary pointers and the context snapshot it resets.
+	// The usage totals are written by the incrementing queries, so this write
+	// cannot erase a step or a sub-agent rollup that landed while the summary
+	// was being written.
+	ApplyCompaction(ctx context.Context, arg ApplyCompactionParams) (Session, error)
 	CreateFile(ctx context.Context, arg CreateFileParams) (File, error)
 	CreateMessage(ctx context.Context, arg CreateMessageParams) (Message, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
