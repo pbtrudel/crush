@@ -3,6 +3,7 @@ package mcpoauth
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -164,6 +165,55 @@ func authorizeWith401(t *testing.T, h *Handler, base, mcpURL string) error {
 	}
 	defer resp.Body.Close()
 	return h.Authorize(t.Context(), req, resp)
+}
+
+// TestHandler_ConcurrentAuthorizeBothSucceed pins that a second request
+// arriving while the browser is open ends up authorized instead of failing.
+// Both callers reach the SDK's authorization-code fetcher; the second joins
+// the first's callback flight, and the redirect it receives carries the
+// first login's state and PKCE verifier, so the SDK's state check rejected
+// it and that request failed even though the login had succeeded.
+func TestHandler_ConcurrentAuthorizeBothSucceed(t *testing.T) {
+	base, mcpURL := newFakeAS(t, fakeASOpts{
+		clientID:     "c",
+		accessToken:  "shared-access",
+		refreshToken: "shared-refresh",
+	})
+	h, err := NewHandler("test", mcpURL, nil, nil, func(*oauth.Token) {}, true, 0)
+	require.NoError(t, err)
+	t.Cleanup(h.Close)
+
+	var opens atomic.Int64
+	redirect := browserRedirect("code123")
+	h.openURL = func(u string) error {
+		opens.Add(1)
+		go func() {
+			// Answer only once the other caller has joined the flight, so
+			// this exercises the join rather than a second login.
+			assert.Eventually(t, func() bool {
+				flight := h.receiver.current()
+				return flight != nil && flight.joined.Load() == 1
+			}, 10*time.Second, time.Millisecond)
+			_ = redirect(u)
+		}()
+		return nil
+	}
+
+	const callers = 2
+	var wg sync.WaitGroup
+	errs := make(chan error, callers)
+	for range callers {
+		wg.Go(func() { errs <- authorizeWith401(t, h, base, mcpURL) })
+	}
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	require.Equal(t, int64(1), opens.Load(), "one login must open exactly one tab")
+	require.NotNil(t, h.Token())
+	require.Equal(t, "shared-access", h.Token().AccessToken)
 }
 
 // TestHandler_FreshAuthorize drives the whole authorization-code flow and
@@ -707,13 +757,25 @@ func TestCallbackReceiver_ConcurrentAuthorizeOpensOneTab(t *testing.T) {
 
 	require.Equal(t, int64(1), opens.Load(), "one login must open exactly one tab")
 
-	// Every caller is served the same authorization code, and none is left
-	// waiting on a redirect it will never see.
+	// One caller owns the redirect and gets the code. The others joined it,
+	// and the redirect carries the owner's state and PKCE verifier, so they
+	// must be told they joined rather than be handed a result they cannot
+	// exchange; none may wait on a redirect it will never see.
+	var owned, joined int
 	for err := range errs {
+		if errors.Is(err, errJoinedAuthorization) {
+			joined++
+			continue
+		}
 		require.NoError(t, err)
+		owned++
 	}
+	require.Equal(t, 1, owned, "exactly one caller owns the login")
+	require.Equal(t, callers-1, joined)
 	for result := range results {
-		require.NotNil(t, result)
+		if result == nil {
+			continue
+		}
 		require.Equal(t, "abc", result.Code)
 	}
 }
