@@ -29,8 +29,12 @@ FROM sessions
 WHERE id = ? LIMIT 1;
 
 -- name: GetLastSession :one
+-- Only a root, unarchived session is a candidate for continuation: a
+-- child session belongs to a subagent, and an archived one was retired
+-- by the user.
 SELECT *
 FROM sessions
+WHERE parent_session_id IS NULL AND archived = 0
 ORDER BY updated_at DESC
 LIMIT 1;
 
@@ -54,7 +58,8 @@ SET
     summary_message_id = ?,
     summary_cut_message_id = ?,
     cost = ?,
-    todos = ?
+    todos = ?,
+    updated_at = strftime('%s', 'now')
 WHERE id = ?
 RETURNING *;
 

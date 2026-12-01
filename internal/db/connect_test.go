@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/crush/internal/lock"
 	"github.com/stretchr/testify/require"
@@ -223,4 +224,67 @@ func TestConnect_ServerPathFailsWhenDataDirLocked(t *testing.T) {
 	_, err = Connect(context.Background(), dataDir, WithDataDirLock(true))
 	require.Error(t, err, "server-path Connect must refuse to open a locked data dir")
 	require.ErrorIs(t, err, ErrDataDirLocked)
+}
+
+// TestConnect_AppliesMissingOutOfOrderMigration guards that a database
+// whose goose_db_version row for one already-applied migration was
+// lost still opens: the fork interleaves its migrations with upstream,
+// so the next upstream merge can make an applied version sit below the
+// newest one, and goose otherwise refuses to start.
+func TestConnect_AppliesMissingOutOfOrderMigration(t *testing.T) {
+	t.Cleanup(ResetPool)
+
+	dataDir := t.TempDir()
+	_, err := Connect(context.Background(), dataDir)
+	require.NoError(t, err)
+	require.NoError(t, Release(dataDir))
+
+	// Delete the row for a migration that is safe to replay: it only
+	// creates an index IF NOT EXISTS and nothing drops it.
+	raw, err := openDB(filepath.Join(dataDir, "crush.db"))
+	require.NoError(t, err)
+	_, err = raw.ExecContext(context.Background(), "DELETE FROM goose_db_version WHERE version_id = ?", int64(20261122000000))
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+
+	conn, err := Connect(context.Background(), dataDir)
+	require.NoError(t, err, "a missing out-of-order migration must not block startup")
+	require.NoError(t, conn.PingContext(context.Background()))
+
+	var applied int
+	require.NoError(t, conn.QueryRowContext(context.Background(), "SELECT count(*) FROM goose_db_version WHERE version_id = ?", int64(20261122000000)).Scan(&applied))
+	require.Equal(t, 1, applied, "the missing migration must be re-applied")
+
+	require.NoError(t, Release(dataDir))
+}
+
+// TestConnect_SerializesMigrations guards that two processes starting
+// against the same data directory cannot run migrations at the same
+// time: the second one waits for the migration lock instead of racing
+// the first on the same ALTER TABLE.
+func TestConnect_SerializesMigrations(t *testing.T) {
+	t.Cleanup(ResetPool)
+
+	dataDir := t.TempDir()
+	release, err := lock.TryFile(filepath.Join(dataDir, migrateLockFile))
+	require.NoError(t, err, "expected to take the migration lock for the first time")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	_, err = Connect(ctx, dataDir)
+	require.Error(t, err, "Connect must not migrate while another process holds the migration lock")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	release()
+
+	_, err = Connect(context.Background(), dataDir)
+	require.NoError(t, err, "Connect should migrate once the contender releases the lock")
+
+	// The migration lock must be dropped again so the next process can
+	// migrate.
+	release, err = lock.TryFile(filepath.Join(dataDir, migrateLockFile))
+	require.NoError(t, err, "migration lock must be released after migrating")
+	release()
+
+	require.NoError(t, Release(dataDir))
 }
