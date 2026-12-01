@@ -5,6 +5,8 @@ import { useTwoPress } from '../panel/twoPress'
 import { useStore } from '../store/store'
 import { fontRanges, type FontSizes } from '../theme/fonts'
 import type { ThemePreference } from '../theme/theme'
+import { expansionChoices, expansionStore, expansionTools, type ExpansionChoice } from '../tools/expansion'
+import { toolView } from '../tools/registry'
 import { SettingRow, SettingsGroup } from './Section'
 import type { SettingsSectionDef, SettingsSectionProps } from './sections'
 import styles from './Settings.module.css'
@@ -21,6 +23,12 @@ const sizes: [keyof FontSizes, string][] = [
   ['terminal', 'Terminal size'],
 ]
 
+const cardLabels: Record<ExpansionChoice, string> = {
+  default: 'Default (collapsed)',
+  expanded: 'Expanded',
+  collapsed: 'Collapsed',
+}
+
 // clearKey is the drafts control's name in the section's one two-press arm.
 const clearKey = 'saved-drafts'
 
@@ -31,6 +39,8 @@ function range([low, high]: [number, number]): number[] {
 function GeneralBody({ services }: SettingsSectionProps) {
   const preference = useSyncExternalStore(services.theme.subscribe, services.theme.get)
   const fonts = useStore(services.fonts, (state) => state)
+  const expansion = expansionStore(services.storage)
+  const cardChoices = useSyncExternalStore(expansion.subscribe, expansion.get)
   const clear = useTwoPress(useMemo(() => new Set([clearKey]), []))
   const cleared = clear.stateOf(clearKey)
   const clearButton = useRef<HTMLButtonElement>(null)
@@ -80,6 +90,27 @@ function GeneralBody({ services }: SettingsSectionProps) {
             Reset sizes
           </button>
         </SettingRow>
+      </SettingsGroup>
+      <SettingsGroup title="Tool cards">
+        {expansionTools.map((name) => {
+          const card = toolView(name).title(name, [])
+          return (
+            <SettingRow key={name} title={name} description={card === name ? undefined : `${card} cards.`}>
+              <select
+                className={styles.select}
+                aria-label={`${name} card`}
+                value={cardChoices[name] ?? 'default'}
+                onChange={(event) => expansion.choose(name, event.target.value as ExpansionChoice)}
+              >
+                {expansionChoices.map((choice) => (
+                  <option key={choice} value={choice}>
+                    {cardLabels[choice]}
+                  </option>
+                ))}
+              </select>
+            </SettingRow>
+          )
+        })}
       </SettingsGroup>
       <SettingsGroup title="This browser">
         <SettingRow

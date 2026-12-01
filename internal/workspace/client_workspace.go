@@ -322,12 +322,26 @@ func (w *ClientWorkspace) AgentRunShellCommand(ctx context.Context, sessionID, c
 	return w.client.RunShellCommand(ctx, w.workspaceID(), sessionID, command, termWidth)
 }
 
+// agentOpTimeout bounds the agent and permission calls whose workspace
+// methods take no context: they answer on the UI's Update goroutine, and the
+// client SDK sets no request timeout of its own, so a stalled server would
+// hang the UI forever. A var, not a const, so tests can shrink it.
+var agentOpTimeout = 30 * time.Second
+
+func agentOpContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), agentOpTimeout)
+}
+
 func (w *ClientWorkspace) AgentCancel(sessionID string) {
-	_ = w.client.CancelAgentSession(context.Background(), w.workspaceID(), sessionID)
+	ctx, cancel := agentOpContext()
+	defer cancel()
+	_ = w.client.CancelAgentSession(ctx, w.workspaceID(), sessionID)
 }
 
 func (w *ClientWorkspace) AgentIsBusy() bool {
-	info, err := w.client.GetAgentInfo(context.Background(), w.workspaceID())
+	ctx, cancel := agentOpContext()
+	defer cancel()
+	info, err := w.client.GetAgentInfo(ctx, w.workspaceID())
 	if err != nil {
 		return false
 	}
@@ -335,7 +349,9 @@ func (w *ClientWorkspace) AgentIsBusy() bool {
 }
 
 func (w *ClientWorkspace) AgentIsSessionBusy(sessionID string) bool {
-	info, err := w.client.GetAgentSessionInfo(context.Background(), w.workspaceID(), sessionID)
+	ctx, cancel := agentOpContext()
+	defer cancel()
+	info, err := w.client.GetAgentSessionInfo(ctx, w.workspaceID(), sessionID)
 	if err != nil {
 		return false
 	}
@@ -343,7 +359,9 @@ func (w *ClientWorkspace) AgentIsSessionBusy(sessionID string) bool {
 }
 
 func (w *ClientWorkspace) AgentModel() AgentModel {
-	info, err := w.client.GetAgentInfo(context.Background(), w.workspaceID())
+	ctx, cancel := agentOpContext()
+	defer cancel()
+	info, err := w.client.GetAgentInfo(ctx, w.workspaceID())
 	if err != nil {
 		return AgentModel{}
 	}
@@ -358,7 +376,9 @@ func (w *ClientWorkspace) AgentIsReady() bool {
 }
 
 func (w *ClientWorkspace) AgentReadyErr() error {
-	info, err := w.client.GetAgentInfo(context.Background(), w.workspaceID())
+	ctx, cancel := agentOpContext()
+	defer cancel()
+	info, err := w.client.GetAgentInfo(ctx, w.workspaceID())
 	if err != nil {
 		if errors.Is(err, client.ErrNotFound) {
 			// The server answered, it just does not know this workspace
@@ -455,9 +475,12 @@ func (w *ClientWorkspace) GetDefaultSmallModel(providerID string) config.Selecte
 // answers, it leaves the params out of the request it sends back: the
 // server resolves a request by its ID and never reads them, and older
 // servers reject an MCP tool's params, which are a JSON string, so
-// sending them would lose the answer.
-func (w *ClientWorkspace) PermissionGrant(perm permission.PermissionRequest) bool {
-	resolved, _ := w.client.GrantPermission(context.Background(), w.workspaceID(), proto.PermissionGrant{
+// sending them would lose the answer. The error reports an answer that
+// never reached the server, which leaves the request pending.
+func (w *ClientWorkspace) PermissionGrant(perm permission.PermissionRequest) (bool, error) {
+	ctx, cancel := agentOpContext()
+	defer cancel()
+	return w.client.GrantPermission(ctx, w.workspaceID(), proto.PermissionGrant{
 		Permission: proto.PermissionRequest{
 			ID:          perm.ID,
 			SessionID:   perm.SessionID,
@@ -469,11 +492,12 @@ func (w *ClientWorkspace) PermissionGrant(perm permission.PermissionRequest) boo
 		},
 		Action: proto.PermissionAllow,
 	})
-	return resolved
 }
 
-func (w *ClientWorkspace) PermissionGrantPersistent(perm permission.PermissionRequest) bool {
-	resolved, _ := w.client.GrantPermission(context.Background(), w.workspaceID(), proto.PermissionGrant{
+func (w *ClientWorkspace) PermissionGrantPersistent(perm permission.PermissionRequest) (bool, error) {
+	ctx, cancel := agentOpContext()
+	defer cancel()
+	return w.client.GrantPermission(ctx, w.workspaceID(), proto.PermissionGrant{
 		Permission: proto.PermissionRequest{
 			ID:          perm.ID,
 			SessionID:   perm.SessionID,
@@ -485,11 +509,12 @@ func (w *ClientWorkspace) PermissionGrantPersistent(perm permission.PermissionRe
 		},
 		Action: proto.PermissionAllowForSession,
 	})
-	return resolved
 }
 
-func (w *ClientWorkspace) PermissionDeny(perm permission.PermissionRequest) bool {
-	resolved, _ := w.client.GrantPermission(context.Background(), w.workspaceID(), proto.PermissionGrant{
+func (w *ClientWorkspace) PermissionDeny(perm permission.PermissionRequest) (bool, error) {
+	ctx, cancel := agentOpContext()
+	defer cancel()
+	return w.client.GrantPermission(ctx, w.workspaceID(), proto.PermissionGrant{
 		Permission: proto.PermissionRequest{
 			ID:          perm.ID,
 			SessionID:   perm.SessionID,
@@ -501,7 +526,6 @@ func (w *ClientWorkspace) PermissionDeny(perm permission.PermissionRequest) bool
 		},
 		Action: proto.PermissionDeny,
 	})
-	return resolved
 }
 
 func (w *ClientWorkspace) PermissionMode() permission.PermissionMode {
@@ -509,7 +533,9 @@ func (w *ClientWorkspace) PermissionMode() permission.PermissionMode {
 }
 
 func (w *ClientWorkspace) PermissionSetMode(mode permission.PermissionMode) {
-	_ = w.client.SetPermissionMode(context.Background(), w.workspaceID(), proto.PermissionModeToProto(mode))
+	ctx, cancel := agentOpContext()
+	defer cancel()
+	_ = w.client.SetPermissionMode(ctx, w.workspaceID(), proto.PermissionModeToProto(mode))
 }
 
 // -- Host context --

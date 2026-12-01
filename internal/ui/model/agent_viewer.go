@@ -210,7 +210,7 @@ func (v *agentViewer) appendMessage(msg message.Message) tea.Cmd {
 		return v.chat.EnsureAnimating()
 	}
 
-	projection := projectTranscriptMessage(v.com, &msg, v.toolResultMap(&msg), v.lastUserMessageTime)
+	projection := projectTranscriptMessage(v.com, &msg, v.toolResultsFor(&msg), v.lastUserMessageTime)
 	v.chat.AppendMessages(projection.items...)
 	v.itemIDsByMessage[msg.ID] = projection.itemIDsByMessage[msg.ID]
 	v.lastUserMessageTime = projection.lastUserMessageTime
@@ -261,7 +261,7 @@ func (v *agentViewer) updateAssistantMessage(msg message.Message) {
 		v.addOwnedID(msg.ID, msg.ID)
 	}
 
-	results := v.toolResultMap(&msg)
+	results := v.toolResultsFor(&msg)
 	for _, tc := range msg.ToolCalls() {
 		var result *message.ToolResult
 		if persisted, ok := results[tc.ID]; ok {
@@ -293,6 +293,17 @@ func (v *agentViewer) updateAssistantMessage(msg message.Message) {
 		v.removeOwnedID(msg.ID, infoID)
 	}
 	v.messagesByID[msg.ID] = msg
+}
+
+// toolResultsFor returns the tool results a message's projection needs. The
+// map is built over the whole transcript, so a message with no tool calls gets
+// nil: an assistant update arrives once per streamed token and almost none of
+// them carry a tool call.
+func (v *agentViewer) toolResultsFor(replacement *message.Message) map[string]message.ToolResult {
+	if replacement != nil && len(replacement.ToolCalls()) == 0 {
+		return nil
+	}
+	return v.toolResultMap(replacement)
 }
 
 func (v *agentViewer) toolResultMap(replacement *message.Message) map[string]message.ToolResult {

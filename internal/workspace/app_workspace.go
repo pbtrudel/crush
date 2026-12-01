@@ -343,16 +343,16 @@ func (w *AppWorkspace) GetDefaultSmallModel(providerID string) config.SelectedMo
 
 // -- Permissions --
 
-func (w *AppWorkspace) PermissionGrant(perm permission.PermissionRequest) bool {
-	return w.app.Permissions.Grant(perm)
+func (w *AppWorkspace) PermissionGrant(perm permission.PermissionRequest) (bool, error) {
+	return w.app.Permissions.Grant(perm), nil
 }
 
-func (w *AppWorkspace) PermissionGrantPersistent(perm permission.PermissionRequest) bool {
-	return w.app.Permissions.GrantPersistent(perm)
+func (w *AppWorkspace) PermissionGrantPersistent(perm permission.PermissionRequest) (bool, error) {
+	return w.app.Permissions.GrantPersistent(perm), nil
 }
 
-func (w *AppWorkspace) PermissionDeny(perm permission.PermissionRequest) bool {
-	return w.app.Permissions.Deny(perm)
+func (w *AppWorkspace) PermissionDeny(perm permission.PermissionRequest) (bool, error) {
+	return w.app.Permissions.Deny(perm), nil
 }
 
 func (w *AppWorkspace) PermissionMode() permission.PermissionMode {

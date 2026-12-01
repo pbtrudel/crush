@@ -237,8 +237,11 @@ type (
 	// goroutine: the copy runs in a command, which must not touch the model.
 	chatClearMouseMsg struct{ chat *Chat }
 
-	// sessionFilesUpdatesMsg is sent when the files for this session have been updated
+	// sessionFilesUpdatesMsg is sent when the files for this session have
+	// been updated. sessionID names the session the files belong to, so a
+	// result landing after a session switch is dropped.
 	sessionFilesUpdatesMsg struct {
+		sessionID    string
 		sessionFiles []SessionFile
 	}
 
@@ -1433,6 +1436,9 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.updateLayoutAndSize()
 
 	case sessionFilesUpdatesMsg:
+		if msg.sessionID != m.currentSessionID() {
+			break
+		}
 		m.sessionFiles = msg.sessionFiles
 		var paths []string
 		for _, f := range msg.sessionFiles {
@@ -1499,9 +1505,15 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case promptHistoryLoadedMsg:
+		if msg.sessionID != m.currentSessionID() {
+			break
+		}
 		m.promptHistory.messages = msg.messages
 		m.promptHistory.index = -1
 		m.promptHistory.draft = ""
+
+	case fileCompletionMsg:
+		cmds = append(cmds, m.handleFileCompletion(msg))
 
 	case closeDialogMsg:
 		m.dialog.CloseFrontDialog()
@@ -3357,15 +3369,17 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 			cmds = append(cmds, cmd)
 		}
 	case dialog.ActionPermissionResponse:
-		m.dialog.CloseDialog(dialog.PermissionsID)
-		switch msg.Action {
-		case dialog.PermissionAllow:
-			m.com.Workspace.PermissionGrant(msg.Permission)
-		case dialog.PermissionAllowForSession:
-			m.com.Workspace.PermissionGrantPersistent(msg.Permission)
-		case dialog.PermissionDeny:
-			m.com.Workspace.PermissionDeny(msg.Permission)
+		// The answer is posted from the Update goroutine, and the client
+		// gives up on it after agentOpTimeout. A failed post leaves the
+		// agent waiting on a prompt the user can no longer see, so keep
+		// the dialog up and say so. A request another client answered
+		// arrives with no error and no resolution, and its notification
+		// closes the dialog.
+		if err := m.answerPermission(msg); err != nil {
+			cmds = append(cmds, util.ReportError(fmt.Errorf("permission answer not delivered: %w", err)))
+			break
 		}
+		m.dialog.CloseDialog(dialog.PermissionsID)
 
 	case dialog.ActionPinentrySubmit:
 		m.dialog.CloseDialog(dialog.PinentryID)
@@ -3381,17 +3395,13 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		m.com.Workspace.SSHCancel(msg.RequestID)
 
 	case dialog.ActionFilePickerSelected:
-		cmds = append(cmds, tea.Sequence(
-			msg.Cmd(),
-			func() tea.Msg {
-				m.dialog.CloseDialog(dialog.FilePickerID)
-				return nil
-			},
-			func() tea.Msg {
-				fimage.ResetCache()
-				return nil
-			},
-		))
+		// Close on the Update goroutine: the overlay is read by View and
+		// mutated by Update, so closing it from a command races both.
+		m.dialog.CloseDialog(dialog.FilePickerID)
+		cmds = append(cmds, msg.Cmd(), func() tea.Msg {
+			fimage.ResetCache()
+			return nil
+		})
 
 	case dialog.ActionRunCustomCommand:
 		if len(msg.Arguments) > 0 && msg.Args == nil {
@@ -4222,7 +4232,7 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 				// No vision guard here: pasteImageFromClipboard reports it
 				// itself, so a model without vision says so instead of the
 				// keystroke doing nothing.
-				cmds = append(cmds, m.pasteImageFromClipboard)
+				cmds = append(cmds, m.pasteImageCmd())
 			case key.Matches(msg, m.keyMap.Editor.PasteText):
 				cmds = append(cmds, m.pasteTextFromClipboard)
 
@@ -6093,6 +6103,14 @@ func (m *UI) insertCompletionText(text string) bool {
 	return true
 }
 
+// fileCompletionMsg carries the attachment for a picked file back to Update.
+// The command that reads the file runs off the Update goroutine, so the
+// attachment is added, and the read recorded, by handleFileCompletion.
+type fileCompletionMsg struct {
+	absPath    string
+	attachment message.Attachment
+}
+
 // insertFileCompletion inserts the selected file path into the textarea,
 // replacing the @query, and adds the file as an attachment.
 func (m *UI) insertFileCompletion(path string) tea.Cmd {
@@ -6102,31 +6120,36 @@ func (m *UI) insertFileCompletion(path string) tea.Cmd {
 	}
 	heightCmd := m.handleTextareaHeightChange(prevHeight)
 
+	// The command reads only what is captured here: it must not touch the
+	// model, which the Update goroutine keeps mutating while it runs.
+	sessionID := m.currentSessionID()
+	supportsImages := m.currentModelSupportsImages()
+	supportsAudio := m.currentModelSupportsAudio()
+	alreadyRead := slices.Clone(m.sessionFileReads)
+	ws := m.com.Workspace
 	fileCmd := func() tea.Msg {
-		if !m.currentModelSupportsImages() && common.IsImagePath(path) {
+		if !supportsImages && common.IsImagePath(path) {
 			return util.NewWarnMsg("The current model does not support image attachments")
 		}
-		if !m.currentModelSupportsAudio() && common.IsAudioPath(path) {
+		if !supportsAudio && common.IsAudioPath(path) {
 			return util.NewWarnMsg("The current model does not support audio attachments")
 		}
 
 		absPath, _ := filepath.Abs(path)
 
-		if m.hasSession() {
+		if sessionID != "" {
 			// Skip attachment if file was already read and hasn't been modified.
 			trackerCtx, cancelTracker := common.WorkspaceOpContext()
-			lastRead := m.com.Workspace.FileTrackerLastReadTime(trackerCtx, m.session.ID, absPath)
+			lastRead := ws.FileTrackerLastReadTime(trackerCtx, sessionID, absPath)
 			cancelTracker()
 			if !lastRead.IsZero() {
 				if info, err := os.Stat(path); err == nil && !info.ModTime().After(lastRead) {
 					return nil
 				}
 			}
-		} else if slices.Contains(m.sessionFileReads, absPath) {
+		} else if slices.Contains(alreadyRead, absPath) {
 			return nil
 		}
-
-		m.sessionFileReads = append(m.sessionFileReads, absPath)
 
 		// Add file as attachment.
 		content, err := os.ReadFile(path)
@@ -6135,14 +6158,29 @@ func (m *UI) insertFileCompletion(path string) tea.Cmd {
 			return nil
 		}
 
-		return message.Attachment{
-			FilePath: path,
-			FileName: filepath.Base(path),
-			MimeType: mimeOf(content),
-			Content:  content,
+		return fileCompletionMsg{
+			absPath: absPath,
+			attachment: message.Attachment{
+				FilePath: path,
+				FileName: filepath.Base(path),
+				MimeType: mimeOf(content),
+				Content:  content,
+			},
 		}
 	}
 	return tea.Batch(heightCmd, fileCmd)
+}
+
+// handleFileCompletion applies a picked file completion: the read is recorded
+// and the attachment is handed back to the attachments list as a message, so
+// both happen on the Update goroutine. The read is recorded with a session
+// open too: sendMessageInternal replays these into the file tracker and starts
+// the LSP when the prompt is sent, and without the entry the same file is
+// attached again on every pick.
+func (m *UI) handleFileCompletion(msg fileCompletionMsg) tea.Cmd {
+	m.sessionFileReads = append(m.sessionFileReads, msg.absPath)
+	attachment := msg.attachment
+	return func() tea.Msg { return attachment }
 }
 
 // insertMCPResourceCompletion inserts the selected resource into the textarea,
@@ -6156,6 +6194,10 @@ func (m *UI) insertMCPResourceCompletion(item completions.ResourceCompletionValu
 	}
 	heightCmd := m.handleTextareaHeightChange(prevHeight)
 
+	// The command reads only what is captured here: it must not touch the
+	// model, which the Update goroutine keeps mutating while it runs.
+	supportsImages := m.currentModelSupportsImages()
+	supportsAudio := m.currentModelSupportsAudio()
 	resourceCmd := func() tea.Msg {
 		ctx, cancel := common.WorkspaceOpContext()
 		defer cancel()
@@ -6191,10 +6233,10 @@ func (m *UI) insertMCPResourceCompletion(item completions.ResourceCompletionValu
 			mimeType = "text/plain"
 		}
 
-		if !m.currentModelSupportsImages() && strings.HasPrefix(mimeType, "image/") {
+		if !supportsImages && strings.HasPrefix(mimeType, "image/") {
 			return util.NewWarnMsg("The current model does not support image attachments")
 		}
-		if !m.currentModelSupportsAudio() && strings.HasPrefix(mimeType, "audio/") {
+		if !supportsAudio && strings.HasPrefix(mimeType, "audio/") {
 			return util.NewWarnMsg("The current model does not support audio attachments")
 		}
 
@@ -6455,7 +6497,9 @@ func (m *UI) ensureSession() (tea.Cmd, error) {
 	if m.hasSession() {
 		return nil, nil
 	}
-	newSession, err := m.com.Workspace.CreateSession(context.Background(), "New Session")
+	ctx, cancel := common.WorkspaceOpContext()
+	defer cancel()
+	newSession, err := m.com.Workspace.CreateSession(ctx, "New Session")
 	if err != nil {
 		return nil, err
 	}
@@ -6626,9 +6670,16 @@ func (m *UI) sendMessageInternal(content string, hidden bool, attachments ...mes
 	}
 
 	ctx := context.Background()
+	// The reads captured here must not be resolved when the command runs:
+	// ctrl+n nils m.session and clears m.sessionFileReads before a queued
+	// command gets its turn.
+	fileReads := slices.Clone(m.sessionFileReads)
 	cmds = append(cmds, func() tea.Msg {
-		for _, path := range m.sessionFileReads {
-			m.com.Workspace.FileTrackerRecordRead(ctx, m.session.ID, path)
+		if sessionID == "" {
+			return nil
+		}
+		for _, path := range fileReads {
+			m.com.Workspace.FileTrackerRecordRead(ctx, sessionID, path)
 			m.com.Workspace.LSPStart(ctx, path)
 		}
 		return nil
@@ -6730,7 +6781,9 @@ func (m *UI) runShellCommand(command string) tea.Cmd {
 func (m *UI) runShellCommandInternal(command string, isFirstMessage bool) tea.Cmd {
 	var cmds []tea.Cmd
 	if !m.hasSession() {
-		newSession, err := m.com.Workspace.CreateSession(context.Background(), "New Session")
+		ctx, cancel := common.WorkspaceOpContext()
+		newSession, err := m.com.Workspace.CreateSession(ctx, "New Session")
+		cancel()
 		if err != nil {
 			return util.ReportError(err)
 		}
@@ -7307,6 +7360,24 @@ func (m *UI) collapsedInlineEditor() (dialog.CollapsibleInlineEditor, bool) {
 	return collapsible, true
 }
 
+// answerPermission posts the user's decision on a permission request and
+// reports the transport error, if any. The bool the workspace returns only
+// tells whether some client resolved the request, which is not what the
+// dialog needs: a request that was answered elsewhere closes through its
+// notification, while an answer that never left must keep the prompt up.
+func (m *UI) answerPermission(msg dialog.ActionPermissionResponse) error {
+	var err error
+	switch msg.Action {
+	case dialog.PermissionAllow:
+		_, err = m.com.Workspace.PermissionGrant(msg.Permission)
+	case dialog.PermissionAllowForSession:
+		_, err = m.com.Workspace.PermissionGrantPersistent(msg.Permission)
+	case dialog.PermissionDeny:
+		_, err = m.com.Workspace.PermissionDeny(msg.Permission)
+	}
+	return err
+}
+
 // handlePermissionNotification updates tool items when permission state changes.
 func (m *UI) handlePermissionNotification(notification permission.PermissionNotification) {
 	if toolItem := m.chat.MessageItem(notification.ToolCallID); toolItem != nil {
@@ -7845,12 +7916,14 @@ func (m *UI) handlePasteMsg(msg tea.PasteMsg) tea.Cmd {
 	}
 
 	if hasPasteExceededThreshold(msg) {
+		// The name is picked here: pasteIdx reads the attachments list,
+		// which the Update goroutine keeps changing while the command runs.
+		name := fmt.Sprintf("paste_%d.txt", m.pasteIdx())
 		return func() tea.Msg {
 			content := []byte(msg.Content)
 			if int64(len(content)) > common.MaxAttachmentSize {
 				return util.ReportWarn("Paste is too big (>5mb)")
 			}
-			name := fmt.Sprintf("paste_%d.txt", m.pasteIdx())
 			mimeBufferSize := min(512, len(content))
 			mimeType := http.DetectContentType(content[:mimeBufferSize])
 			return message.Attachment{
@@ -7960,11 +8033,20 @@ func (m *UI) pasteTextFromClipboard() tea.Msg {
 	return tea.PasteMsg{Content: string(textData)}
 }
 
+// pasteImageCmd returns the clipboard-image command, resolving the model
+// capability and the attachment name here: the command runs off the Update
+// goroutine, where neither can be read.
+func (m *UI) pasteImageCmd() tea.Cmd {
+	supportsImages := m.currentModelSupportsImages()
+	name := fmt.Sprintf("paste_%d.png", m.pasteIdx())
+	return func() tea.Msg { return m.pasteImageFromClipboard(supportsImages, name) }
+}
+
 // pasteImageFromClipboard reads image data from the system clipboard and
 // creates an attachment. If no image data is found, it falls back to
 // interpreting clipboard text as a file path.
-func (m *UI) pasteImageFromClipboard() tea.Msg {
-	if !m.currentModelSupportsImages() {
+func (m *UI) pasteImageFromClipboard(supportsImages bool, name string) tea.Msg {
+	if !supportsImages {
 		return util.NewWarnMsg("The current model does not support image attachments")
 	}
 	imageData, err := clipboard.Read(clipboard.FormatImage)
@@ -7974,7 +8056,6 @@ func (m *UI) pasteImageFromClipboard() tea.Msg {
 			Msg:  "File too large, max 5MB",
 		}
 	}
-	name := fmt.Sprintf("paste_%d.png", m.pasteIdx())
 	if err == nil {
 		return message.Attachment{
 			FilePath: name,

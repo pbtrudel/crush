@@ -351,8 +351,8 @@ function Log({
         if (index < 0) {
           return false
         }
-        if (!environment.expanded.has(callId)) {
-          environment.toggle(callId)
+        if (environment.expanded.get(callId) !== true) {
+          environment.setOpen(callId, true)
         }
         setPinned(false)
         virtualizer.scrollToIndex(index + 1, { align: 'start' })

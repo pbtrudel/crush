@@ -4,6 +4,7 @@ import (
 	"context"
 	"image"
 	"testing"
+	"time"
 
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
@@ -273,6 +274,12 @@ type testWorkspace struct {
 	permMode          permission.PermissionMode
 	runHidden         []bool
 	compactCalls      []bool
+	recordedReads     []string
+	lspStarts         []string
+	mcpResource       []workspace.MCPResourceContents
+	permAnswers       []string
+	permResolved      bool
+	permErr           error
 }
 
 func (w *testWorkspace) Config() *config.Config {
@@ -325,6 +332,37 @@ func (w *testWorkspace) AgentRun(ctx context.Context, _ string, prompt string, _
 func (w *testWorkspace) SetCompactMode(scope config.Scope, compact bool) error {
 	w.compactCalls = append(w.compactCalls, compact)
 	return nil
+}
+
+func (w *testWorkspace) FileTrackerRecordRead(_ context.Context, sessionID, path string) {
+	w.recordedReads = append(w.recordedReads, sessionID+" "+path)
+}
+
+func (w *testWorkspace) FileTrackerLastReadTime(context.Context, string, string) time.Time {
+	return time.Time{}
+}
+
+func (w *testWorkspace) LSPStart(_ context.Context, path string) {
+	w.lspStarts = append(w.lspStarts, path)
+}
+
+func (w *testWorkspace) ReadMCPResource(context.Context, string, string) ([]workspace.MCPResourceContents, error) {
+	return w.mcpResource, nil
+}
+
+func (w *testWorkspace) PermissionGrant(permission.PermissionRequest) (bool, error) {
+	w.permAnswers = append(w.permAnswers, "allow")
+	return w.permResolved, w.permErr
+}
+
+func (w *testWorkspace) PermissionGrantPersistent(permission.PermissionRequest) (bool, error) {
+	w.permAnswers = append(w.permAnswers, "allow_session")
+	return w.permResolved, w.permErr
+}
+
+func (w *testWorkspace) PermissionDeny(permission.PermissionRequest) (bool, error) {
+	w.permAnswers = append(w.permAnswers, "deny")
+	return w.permResolved, w.permErr
 }
 
 func TestDefaultKeyMapHasShiftTab(t *testing.T) {

@@ -25,6 +25,7 @@ import {
 } from '../store/app'
 import { useStore, type Store } from '../store/store'
 import { ToolEnvironmentProvider } from '../tools/environment'
+import { expansionStore, type ExpansionStore } from '../tools/expansion'
 import Conversation from './Conversation'
 import styles from './ConversationContainer.module.css'
 import { createFollowHold } from './followHold'
@@ -152,6 +153,9 @@ export default function ConversationContainer({ client, store, storage }: Conver
   // prompt that failed before the agent wrote it is only known here, so
   // the retry row would have nothing to send otherwise.
   const [lastSent, setLastSent] = useState<Record<string, SentPrompt>>({})
+  // The cards' own defaults are the browser's, read once for every row the
+  // log draws.
+  const [expansion] = useState(() => expansionStore(storage))
   const onSent = useCallback((sentSession: string, text: string, after: string | null) => {
     setLastSent((current) => ({ ...current, [sentSession]: { text, after } }))
   }, [])
@@ -197,6 +201,7 @@ export default function ConversationContainer({ client, store, storage }: Conver
         store={store}
         pending={pending}
         sent={sessionId === null ? null : (lastSent[sessionId] ?? null)}
+        expansion={expansion}
         onDismissError={dismissError}
       />
       <LiveShell sessionId={sessionId} store={store} api={composerApi} onClosed={giveEditorFocus} />
@@ -230,6 +235,7 @@ interface SessionConversationProps {
   store: Store<AppState> & AppStore
   pending: Pending
   sent: SentPrompt | null
+  expansion: ExpansionStore
   onDismissError(): void
 }
 
@@ -240,6 +246,7 @@ function SessionConversation({
   store,
   pending,
   sent,
+  expansion,
   onDismissError,
 }: SessionConversationProps) {
   const data = useStore(store, (state) => (sessionId === null ? undefined : state.sessionData[sessionId]))
@@ -359,6 +366,7 @@ function SessionConversation({
         mcpServers={mcpServers}
         store={store}
         renderTranscript={renderTranscript}
+        expansion={expansion}
         onReaderExpand={followHold.hold}
       >
         <Conversation
