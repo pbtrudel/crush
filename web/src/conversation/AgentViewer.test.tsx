@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -8,6 +8,7 @@ import { ToastContext, createToasts, type Toasts } from '../app/toasts'
 import { renderTranscript } from '../chat/Transcript'
 import type { ParsedFrame } from '../api/wire'
 import { createAppStore, type WireMessage } from '../store/app'
+import { scrollState } from '../test/layout'
 import { ToolEnvironmentProvider } from '../tools/environment'
 import AgentViewer from './AgentViewer'
 import type { AgentViewerRequest } from './agentViewer'
@@ -121,6 +122,14 @@ describe('the agent viewer', () => {
       }),
     )
     await waitFor(() => expect(within(dialog).getByText('Done')).toBeInTheDocument())
+    // A settled agent holds still; a live one spins by its status word.
+    expect(dialog.querySelector('[data-working]')).toBeNull()
+  })
+
+  it('spins beside the status while the agent is running', async () => {
+    const { dialog } = await open()
+    expect(dialog.querySelector('[data-working]'), 'a running agent spins').not.toBeNull()
+    expect(dialog).toHaveTextContent('Running')
   })
 
   it('watches the child on open and drops the watch on close', async () => {
@@ -262,5 +271,69 @@ describe('the agent viewer', () => {
   it('offers no call jump for a teammate without one', async () => {
     await open({ sessionId: 'team-m6-alice', name: 'alice', status: 'Running' })
     expect(screen.queryByRole('button', { name: 'Show the call in the chat' })).toBeNull()
+  })
+})
+
+// The viewer follows the agent the way the log follows its session: pinned
+// to the end while the reader stays there, and Back to bottom after they
+// scroll away.
+describe('the agent viewer’s transcript', () => {
+  async function openTranscript() {
+    const opened = await open()
+    act(() => opened.app.applyFrame(snapshot([msg('c1', 'Scanning lexer.go.')])))
+    const log = await screen.findByTestId('agent-viewer-log')
+    expect(within(log).getByText('Scanning lexer.go.')).toBeInTheDocument()
+    return { ...opened, log }
+  }
+
+  // atEnd puts the reader at the end of a full view, and grow gives the
+  // transcript the height its next message takes.
+  function atEnd(log: HTMLElement) {
+    scrollState(log, { scrollTop: 400, scrollHeight: 1000, clientHeight: 600 })
+    fireEvent.scroll(log)
+    ;(log as { scrollHeight: number }).scrollHeight = 1400
+  }
+
+  it('follows a message that arrives while the reader is at the end', async () => {
+    const { app, log } = await openTranscript()
+    atEnd(log)
+    act(() => app.applyFrame(messageFrame(msg('c2', 'Found the entry point in Parse.'))))
+    expect(within(log).getByText('Found the entry point in Parse.')).toBeInTheDocument()
+    expect(log.scrollTop).toBe(1400)
+    expect(screen.queryByRole('button', { name: 'Back to bottom' })).toBeNull()
+  })
+
+  it('follows a reply that grows inside a message it already drew', async () => {
+    const { log } = await openTranscript()
+    atEnd(log)
+    const text = within(log).getByText('Scanning lexer.go.')
+    await act(async () => {
+      text.textContent = 'Scanning lexer.go for the entry points.'
+      await Promise.resolve()
+    })
+    expect(log.scrollTop).toBe(1400)
+  })
+
+  it('leaves the reader where they scrolled, and returns on request', async () => {
+    const { app, log } = await openTranscript()
+    scrollState(log, { scrollTop: 100, scrollHeight: 1000, clientHeight: 600 })
+    fireEvent.scroll(log)
+    ;(log as { scrollHeight: number }).scrollHeight = 1400
+    act(() => app.applyFrame(messageFrame(msg('c2', 'Found the entry point in Parse.'))))
+    expect(log.scrollTop).toBe(100)
+    await userEvent.click(screen.getByRole('button', { name: 'Back to bottom' }))
+    expect(log.scrollTop).toBe(1400)
+    expect(screen.queryByRole('button', { name: 'Back to bottom' })).toBeNull()
+  })
+
+  it('follows again after the reader came back to the end', async () => {
+    const { app, log } = await openTranscript()
+    scrollState(log, { scrollTop: 100, scrollHeight: 1000, clientHeight: 600 })
+    fireEvent.scroll(log)
+    ;(log as { scrollHeight: number }).scrollHeight = 1400
+    await userEvent.click(screen.getByRole('button', { name: 'Back to bottom' }))
+    ;(log as { scrollHeight: number }).scrollHeight = 1800
+    act(() => app.applyFrame(messageFrame(msg('c2', 'Found the entry point in Parse.'))))
+    expect(log.scrollTop).toBe(1800)
   })
 })

@@ -15,12 +15,40 @@ export interface TriggerHit {
 // ActionId names the Crush actions of the / menu.
 export type ActionId = 'compact' | 'export' | 'goal' | 'loop' | 'note' | 'ask'
 
+// SystemCommandId names the TUI palette commands the / menu's System group
+// offers, with the TUI's own ids (internal/ui/dialog/commands.go).
+export type SystemCommandId =
+  | 'new_session'
+  | 'stop_web'
+  | 'switch_session'
+  | 'view_agents'
+  | 'switch_model'
+  | 'reload_config'
+  | 'reload_skills'
+  | 'toggle_agent_teams'
+  | 'toggle_thinking'
+  | 'select_reasoning_effort'
+  | 'toggle_sidebar'
+  | 'file_picker'
+  | 'toggle_docker_mcp'
+  | 'toggle_mcps'
+  | 'toggle_skills'
+  | 'toggle_pills'
+  | 'remote_control'
+  | 'toggle_yolo'
+  | 'toggle_sysadmin'
+  | 'toggle_help'
+  | 'init'
+  | 'switch_theme'
+  | 'channels'
+
 // ComposerPick is what a menu item does when picked.
 export type ComposerPick =
   | { kind: 'command'; command: CommandInfo }
   | { kind: 'mcp'; prompt: McpPromptInfo }
   | { kind: 'skill'; name: string }
   | { kind: 'action'; action: ActionId }
+  | { kind: 'system'; command: SystemCommandId }
   | { kind: 'mention'; path: string }
 
 export interface MenuItem {

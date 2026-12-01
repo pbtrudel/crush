@@ -8,6 +8,7 @@ import type { WireMessage } from '../store/app'
 import { scrollState, stubLayout } from '../test/layout'
 import { ToolEnvironmentProvider } from '../tools/environment'
 import Conversation, { type ConversationProps } from './Conversation'
+import buttonCss from './BackToBottom.module.css?raw'
 import conversationStyles from './Conversation.module.css'
 import conversationCss from './Conversation.module.css?raw'
 import { createFollowHold } from './followHold'
@@ -43,8 +44,8 @@ function props(overrides: Partial<ConversationProps> = {}): ConversationProps {
 function articles(): string[] {
   return screen.getAllByRole('article').map((element) => {
     const copy = element.cloneNode(true) as HTMLElement
-    for (const button of copy.querySelectorAll('button[aria-label="Copy message"]')) {
-      button.remove()
+    for (const node of copy.querySelectorAll('button[aria-label="Copy message"], [data-working]')) {
+      node.remove()
     }
     return copy.textContent ?? ''
   })
@@ -105,6 +106,21 @@ describe('Conversation', () => {
     const rendered = screen.getAllByRole('article').length
     expect(rendered).toBeGreaterThan(0)
     expect(rendered).toBeLessThan(40)
+  })
+
+  // The chat spins the way the TUI does while a turn is still being written,
+  // and holds still once it settles.
+  it('spins in the chat while a turn is live, and not once it is idle', () => {
+    const { rerender } = render(<Conversation {...props({ status: 'running' })} />)
+    expect(
+      screen.getByTestId('conversation-log').querySelector('[data-working]'),
+      'a live turn spins',
+    ).not.toBeNull()
+    rerender(<Conversation {...props({ status: 'idle' })} />)
+    expect(
+      screen.getByTestId('conversation-log').querySelector('[data-working]'),
+      'a settled turn holds still',
+    ).toBeNull()
   })
 
   it('follows a reply that grows in place while the log is at its end', () => {
@@ -892,9 +908,9 @@ describe("the docked panel's gutter", () => {
   })
 
   it('moves Back to bottom clear of it, so a tall panel never covers the button', () => {
-    expect(declarationsOf(conversationCss, `${docked} .toEnd`), 'the button keeps clear').toContain('right: 348px')
-    expect(declarationsOf(conversationCss, '.toEnd'), 'and sits where it always did otherwise').toContain(
-      'right: 16px',
+    expect(declarationsOf(conversationCss, `${docked} [data-back-to-bottom]`), 'the button keeps clear').toContain(
+      'right: 348px',
     )
+    expect(declarationsOf(buttonCss, '.toEnd'), 'and sits where it always did otherwise').toContain('right: 16px')
   })
 })

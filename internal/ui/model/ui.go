@@ -1256,6 +1256,8 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, m.webInputMode(msg))
 	case WebPlanHandoffMsg:
 		cmds = append(cmds, m.webPlanHandoff(msg))
+	case WebRemoteControlMsg:
+		cmds = append(cmds, m.webRemoteControl(msg)...)
 	case WebStoppedMsg:
 		cmds = append(cmds, util.ReportInfo("Web mode stopped from the browser. Run /web to start it again."))
 	case remoteControlStartedMsg:

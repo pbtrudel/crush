@@ -22,6 +22,7 @@ func (g *Gateway) registerSessionRoutes(api *http.ServeMux) {
 	g.route(api, "PUT /api/sessions/{sid}", g.handleRenameSession)
 	g.route(api, "DELETE /api/sessions/{sid}", g.handleDeleteSession)
 	g.route(api, "POST /api/sessions/{sid}/automation", g.handleAutomation)
+	g.route(api, "POST /api/sessions/{sid}/remote-control", g.handleRemoteControl)
 	g.route(api, "POST /api/follow", g.handleFollow)
 }
 

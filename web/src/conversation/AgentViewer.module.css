@@ -67,11 +67,23 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
+/* The reader's surface inside the sheet: the transcript scrolls, and Back to
+ * bottom is placed against this box. */
 .body {
+  position: relative;
+  display: flex;
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+}
+
+.log {
+  flex: 1;
+  min-height: 0;
   padding: 16px 20px;
+  overflow-y: auto;
+  /* The follow rule owns the position, so the browser's own anchoring is
+     off, as it is in the log. */
+  overflow-anchor: none;
 }
 
 /* The fixed sentences a loading, empty or missing conversation shows. */

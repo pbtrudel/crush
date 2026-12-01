@@ -46,6 +46,11 @@ type Options struct {
 	// owns the automation state, and returns the reply to show. Nil means
 	// no terminal is attached, and the automation route answers 503.
 	OnAutomation func(ctx context.Context, sessionID, name, args string) (string, error)
+	// OnRemoteControl toggles the terminal's Discord bridge for the
+	// session, the way its palette does, and returns the resulting state
+	// (a RemoteControl constant). Nil means no terminal is attached, and
+	// the remote control route answers 503.
+	OnRemoteControl func(ctx context.Context, sessionID string) (string, error)
 	// InputMode is the terminal's mode when the gateway starts. Empty
 	// means code.
 	InputMode string
@@ -231,6 +236,7 @@ type Gateway struct {
 	onInputModeRequested func(bool)
 	onPlanHandoff        func(string, bool)
 	onAutomation         func(ctx context.Context, sessionID, name, args string) (string, error)
+	onRemoteControl      func(ctx context.Context, sessionID string) (string, error)
 
 	// onDetach is Options.OnDetach, fixed at start. The detach route
 	// answers 503 no_terminal when it is nil, and runs it once.
@@ -356,6 +362,7 @@ func Start(ctx context.Context, opts Options) (*Gateway, error) {
 		onPlanHandoff:        opts.OnPlanHandoff,
 		onDetach:             opts.OnDetach,
 		onAutomation:         opts.OnAutomation,
+		onRemoteControl:      opts.OnRemoteControl,
 		inputMode:            normalizeInputMode(opts.InputMode),
 		planReady:            opts.PlanReady,
 		statuses:             make(map[string]string),
@@ -487,6 +494,22 @@ func (g *Gateway) automationCallback() func(ctx context.Context, sessionID, name
 	g.onMu.RLock()
 	defer g.onMu.RUnlock()
 	return g.onAutomation
+}
+
+// setOnRemoteControl replaces the callback for browser remote control
+// toggles. It is safe to call while a handler is reading it.
+func (g *Gateway) setOnRemoteControl(fn func(ctx context.Context, sessionID string) (string, error)) {
+	g.onMu.Lock()
+	g.onRemoteControl = fn
+	g.onMu.Unlock()
+}
+
+// remoteControlCallback returns the terminal callback for remote control
+// toggles, or nil when no terminal is attached.
+func (g *Gateway) remoteControlCallback() func(ctx context.Context, sessionID string) (string, error) {
+	g.onMu.RLock()
+	defer g.onMu.RUnlock()
+	return g.onRemoteControl
 }
 
 // InputMode returns the mode the terminal last reported.

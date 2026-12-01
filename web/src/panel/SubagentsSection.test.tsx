@@ -111,6 +111,16 @@ describe('the Subagents section', () => {
     expect(region).toHaveTextContent('Done')
   })
 
+  // The working spinner is the TUI's: a running agent's row cycles its
+  // characters, and a settled one holds still.
+  it('spins on a running row and holds still once the run is done', async () => {
+    mount([run('m2$$tc-1', 'running', 'Map the parser'), run('other', 'done', 'Old research')])
+    const region = await screen.findByRole('region', { name: 'Subagents' })
+    const row = (name: string) => within(region).getByRole('button', { name: new RegExp(`^${name}`) })
+    expect(row('Map the parser').querySelector('[data-working]'), 'a live run spins').not.toBeNull()
+    expect(row('Old research').querySelector('[data-working]'), 'a done run does not').toBeNull()
+  })
+
   it('shows a subagent’s own failure on its row', async () => {
     const panel = mount([run('m2$$tc-1', 'failed', 'Map the parser')])
     act(() =>

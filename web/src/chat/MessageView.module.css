@@ -20,25 +20,6 @@
   min-width: 0;
 }
 
-.streaming > .segment:last-of-type::after {
-  content: '▍';
-  margin-left: 2px;
-  color: var(--dsw-alias-label-secondary);
-  animation: blink 1s steps(2, start) infinite;
-}
-
-@keyframes blink {
-  to {
-    visibility: hidden;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .streaming > .segment:last-of-type::after {
-    animation: none;
-  }
-}
-
 .userText {
   margin: 0;
   white-space: pre-wrap;

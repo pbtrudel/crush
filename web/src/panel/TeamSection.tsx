@@ -10,6 +10,7 @@ import {
 
 import type { TeamMember, TeamTask } from '../api/wire'
 import { errorText } from '../app/toasts'
+import Working from '../chat/Working'
 import { isComposingKey } from '../composer/editor/keymap'
 import { useAgentViewer } from '../conversation/agentViewer'
 import { land, useFocusLeave } from '../interactions/focus'
@@ -271,7 +272,12 @@ function MemberRow({ member, panel, headingId, interrupt }: MemberRowProps) {
     <li ref={node}>
       <div className={styles.member}>
         <span className={styles.glyph} aria-hidden="true">
-          <span className={panelStyles.dot} data-state={memberDots[member.status] ?? 'idle'} />
+          {/* A working teammate spins where a settled one carries its dot. */}
+          {running ? (
+            <Working />
+          ) : (
+            <span className={panelStyles.dot} data-state={memberDots[member.status] ?? 'idle'} />
+          )}
         </span>
         <span className={styles.memberText}>
           <span className={styles.memberName}>{member.name}</span>

@@ -20,8 +20,9 @@ import { usePending } from './usePending'
 // outside close it, and closing hands the focus back to its button when the
 // focus was in the popover. The listeners live in one effect, so StrictMode's
 // second run replaces them and a close or an unmount removes the only live
-// pair.
-export function usePopover(): {
+// pair. openRequest is a counter: each change opens the popover, which is how
+// the / menu's Switch Model and Select Reasoning Effort reach it.
+export function usePopover(openRequest?: number): {
   open: boolean
   toggle(): void
   close(): void
@@ -49,6 +50,14 @@ export function usePopover(): {
   }, [])
   const dismiss = useCallback(() => setOpen(false), [])
   const toggle = useCallback(() => setOpen((value) => !value), [])
+  const seenRequest = useRef(openRequest)
+  useEffect(() => {
+    if (openRequest === undefined || openRequest === seenRequest.current) {
+      return
+    }
+    seenRequest.current = openRequest
+    setOpen(true)
+  }, [openRequest])
   // onKeyDown is the picker wrapper's key handler. Escape is taken only
   // while the panel is open: on the closed button it is the composer's,
   // where it dismisses a card above the editor as it would without a
@@ -169,6 +178,8 @@ export interface ModelPickerProps {
   onModel(info: ModelInfo): void
   // onSignIn opens the sign-in dialog; the panel's last row offers it.
   onSignIn?(): void
+  // openRequest opens the menu each time it changes.
+  openRequest?: number
 }
 
 interface ProviderGroup {
@@ -278,8 +289,8 @@ export function useRadioArrows(group: string): RadioArrows {
   return { preview, onKeyDown, onKeyUp, takes, previewAt, reset, forget }
 }
 
-export default function ModelPicker({ model, api, generation, onModel, onSignIn }: ModelPickerProps) {
-  const popover = usePopover()
+export default function ModelPicker({ model, api, generation, onModel, onSignIn, openRequest }: ModelPickerProps) {
+  const popover = usePopover(openRequest)
   const toasts = useToasts()
   const panelId = useId()
   const [listing, setListing] = useState<ProviderList | null>(null)

@@ -1,8 +1,9 @@
-import { useCallback, useContext, useEffect, useId, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useId, useRef, useSyncExternalStore, type ReactNode } from 'react'
 
 import type { SessionStatus } from '../api/wire'
 import { useToasts } from '../app/toasts'
 import { isTurnActive } from '../chat/toolStatus'
+import Working from '../chat/Working'
 import Modal from '../interactions/Modal'
 import { runState, runStatusText } from '../panel/runs'
 import { teammateStatusText } from '../panel/team'
@@ -10,6 +11,8 @@ import { unknownSessionCode, type AppState, type WireMessage } from '../store/ap
 import { ToolEnvironmentContext, ToolEnvironmentProvider } from '../tools/environment'
 import type { AgentViewerRequest } from './agentViewer'
 import styles from './AgentViewer.module.css'
+import BackToBottom from './BackToBottom'
+import { useFollowEnd } from './followEnd'
 import { callNotOnScreen } from './reveal'
 
 // noSubscribe is the null store's subscription: a viewer without the
@@ -127,9 +130,16 @@ function Viewer({ request, titleId, onClose }: ViewerProps) {
   const missing = refused || unknown || gone
   const running = isTurnActive(childStatus) || status === 'Running'
 
-  // The viewer's own environment: expanding a block here must not stop the
-  // main log following its end.
-  const stopFollowing = useCallback(() => undefined, [])
+  // The transcript follows the agent the way the log follows its session:
+  // pinned to the end while the reader stays there, and Back to bottom
+  // after they scroll away.
+  const log = useRef<HTMLDivElement>(null)
+  const follow = useFollowEnd(log)
+  const { setPinned } = follow
+  // Expanding a block here must not stop the main log following its end, so
+  // the viewer holds its own grip instead. The environment rebuilds its
+  // value when this changes, so it is stable across renders.
+  const stopFollowing = useCallback(() => setPinned(false), [setPinned])
   const revealCall: (() => boolean) | undefined = request.revealCall
   const showCall = () => {
     if (revealCall?.() === true) {
@@ -158,7 +168,9 @@ function Viewer({ request, titleId, onClose }: ViewerProps) {
             {request.name}
           </h2>
           <p className={styles.meta}>
-            {status}
+            {/* A live agent spins the way the TUI's working line does; a
+                settled one says its word and holds still. */}
+            {running ? <Working label={status} /> : status}
             {request.model === undefined || request.model === '' ? null : ` · ${request.model}`}
           </p>
         </div>
@@ -179,7 +191,21 @@ function Viewer({ request, titleId, onClose }: ViewerProps) {
         renderTranscript={environment.renderTranscript}
         onReaderExpand={stopFollowing}
       >
-        <div className={styles.body}>{body}</div>
+        <div className={styles.body}>
+          <div
+            ref={log}
+            className={styles.log}
+            data-testid="agent-viewer-log"
+            role="log"
+            aria-label={`${request.name} transcript`}
+            aria-live="off"
+            tabIndex={-1}
+            onScroll={() => follow.trackScroll()}
+          >
+            {body}
+          </div>
+          {follow.away ? <BackToBottom onClick={follow.jumpToEnd} /> : null}
+        </div>
       </ToolEnvironmentProvider>
     </div>
   )
