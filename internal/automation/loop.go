@@ -127,6 +127,12 @@ func ParseInterval(s string) (time.Duration, error) {
 	default:
 		return 0, fmt.Errorf("invalid interval unit %q", m[2])
 	}
+	// The conversion to time.Duration wraps for intervals that do not fit
+	// in an int64 of nanoseconds, which would turn a huge interval into a
+	// negative one and then, via NormalizeInterval, into one minute.
+	if n*float64(unit) > float64(math.MaxInt64) {
+		return 0, fmt.Errorf("interval %q is too large (max %s)", s, time.Duration(math.MaxInt64))
+	}
 	return time.Duration(n * float64(unit)), nil
 }
 

@@ -34,6 +34,23 @@ func TestParseInterval(t *testing.T) {
 	}
 }
 
+// TestParseIntervalRejectsOverflow pins that an interval too large for a
+// time.Duration is refused instead of wrapping negative, which
+// NormalizeInterval would silently turn into a one-minute loop.
+func TestParseIntervalRejectsOverflow(t *testing.T) {
+	t.Parallel()
+
+	for _, in := range []string{"300000d", "99999999999999h"} {
+		got, err := ParseInterval(in)
+		require.Error(t, err, in)
+		require.Zero(t, got, in)
+	}
+	// A duration that only just fits still parses.
+	got, err := ParseInterval("106751d")
+	require.NoError(t, err)
+	require.Equal(t, 106751*24*time.Hour, got)
+}
+
 func TestNormalizeInterval(t *testing.T) {
 	t.Parallel()
 

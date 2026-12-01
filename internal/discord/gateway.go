@@ -42,9 +42,12 @@ const (
 	// gatewayBackoffCap bounds reconnect delays.
 	gatewayBackoffCap = 60 * time.Second
 
-	// gatewayCloseAuthFailed and friends are permanent failure codes
-	// worth a one-time user-visible note instead of silent retries.
+	// gatewayCloseAuthFailed, gatewayCloseZombie, and friends are
+	// permanent failure codes, or a private-use code this client sends
+	// itself, worth a one-time user-visible note instead of silent
+	// retries.
 	gatewayCloseAuthFailed        = 4004
+	gatewayCloseZombie            = 4000
 	gatewayCloseInvalidIntents    = 4013
 	gatewayCloseDisallowedIntents = 4014
 )
@@ -176,6 +179,11 @@ type gateway struct {
 	stateMu sync.Mutex
 	seq     *int64
 	session string
+	// awaitingAck reports that a heartbeat is out and Discord has not
+	// acknowledged it yet. A half-open socket answers nothing, so a
+	// heartbeat that goes unacknowledged across a whole interval is the
+	// only sign the connection is dead.
+	awaitingAck bool
 
 	// dial is the websocket dialer; overridable in tests.
 	dial func(ctx context.Context, url string) (*websocket.Conn, error)
@@ -315,8 +323,9 @@ func (g *gateway) connect(ctx context.Context) error {
 			}
 			return errGatewayReconnect
 		case gwOpHeartbeatAck:
-			// Nothing to track; a missing ack is covered by the read
-			// deadline imposed by the caller's context.
+			g.stateMu.Lock()
+			g.awaitingAck = false
+			g.stateMu.Unlock()
 		}
 	}
 }
@@ -422,7 +431,10 @@ func (g *gateway) dispatch(p gatewayPayload) {
 }
 
 // heartbeatLoop sends keepalives at the interval Discord asked for until
-// the connection or bridge context ends.
+// the connection or bridge context ends. A heartbeat that is still
+// unacknowledged when the next one is due means the socket is a zombie:
+// it accepts writes and answers nothing, so the connection is closed with
+// a private-use code and run() reconnects.
 func (g *gateway) heartbeatLoop(ctx context.Context, conn *websocket.Conn, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -431,6 +443,14 @@ func (g *gateway) heartbeatLoop(ctx context.Context, conn *websocket.Conn, inter
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			g.stateMu.Lock()
+			zombie := g.awaitingAck
+			g.stateMu.Unlock()
+			if zombie {
+				slog.Warn("Discord gateway stopped acknowledging heartbeats; reconnecting")
+				_ = conn.Close(gatewayCloseZombie, "zombie connection")
+				return
+			}
 			g.sendHeartbeat(ctx, conn)
 		}
 	}
@@ -443,6 +463,7 @@ func (g *gateway) sendHeartbeat(ctx context.Context, conn *websocket.Conn) {
 	if g.seq != nil {
 		d = *g.seq
 	}
+	g.awaitingAck = true
 	g.stateMu.Unlock()
 	if err := g.write(ctx, conn, map[string]any{"op": gwOpHeartbeat, "d": d}); err != nil {
 		slog.Debug("Discord heartbeat failed", "error", err.Error())

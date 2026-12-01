@@ -105,6 +105,16 @@ describe('the Shared tasks section', () => {
     expect(panel.api.messageTeammate).not.toHaveBeenCalled()
   })
 
+  // The spinner is ten characters wide; in the 16px glyph cell it spilled
+  // over the name and out of the panel.
+  it('spins a working teammate on its detail line, not in the glyph cell', () => {
+    mount()
+    const spinner = document.querySelector('[data-team-panel] [data-working]')
+    expect(spinner).not.toBeNull()
+    expect(spinner?.closest('li')).toHaveTextContent('Ports the parser')
+    expect(spinner?.parentElement?.previousElementSibling).toHaveTextContent('alice')
+  })
+
   // A member without a session has no conversation to open.
   it('offers no View for a teammate with no session', () => {
     mount()

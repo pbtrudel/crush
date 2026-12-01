@@ -3,6 +3,7 @@ package discord
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -302,6 +303,54 @@ func TestGatewayResumesWithSessionState(t *testing.T) {
 		require.Contains(t, string(handshake.D), `"seq":`)
 	case <-time.After(10 * time.Second):
 		t.Fatal("gateway did not resume after the drop")
+	}
+}
+
+// TestGatewayClosesUnackedHeartbeat pins that a connection which stops
+// acknowledging heartbeats is dropped instead of being trusted forever: a
+// half-open socket answers nothing, so only the missing ACK reveals it.
+func TestGatewayClosesUnackedHeartbeat(t *testing.T) {
+	t.Parallel()
+
+	closed := make(chan websocket.StatusCode, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.CloseNow() }()
+		ctx := r.Context()
+		writeGatewayFrame(t, ctx, conn, gatewayPayload{Op: gwOpHello, D: json.RawMessage(`{"heartbeat_interval":20}`)})
+		if _, _, err := conn.Read(ctx); err != nil {
+			return
+		}
+		// Read the heartbeats and never acknowledge them.
+		for {
+			if _, _, err := conn.Read(ctx); err != nil {
+				var ce websocket.CloseError
+				if errors.As(err, &ce) {
+					select {
+					case closed <- ce.Code:
+					default:
+					}
+				}
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	g := newGateway("tok", defaultGatewayIntents)
+	g.url = srv.URL
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() { _ = g.run(ctx, nil) }()
+
+	select {
+	case code := <-closed:
+		require.Equal(t, websocket.StatusCode(4000), code, "an unacked heartbeat must close the connection as a zombie")
+	case <-time.After(5 * time.Second):
+		t.Fatal("an unacknowledged heartbeat did not close the connection")
 	}
 }
 

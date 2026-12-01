@@ -117,12 +117,6 @@ func (s *eventSink) detach(sub *sinkSub) {
 	s.mu.Unlock()
 }
 
-func (s *eventSink) subCount() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.subs)
-}
-
 // publish encodes once and hands the frame to every subscriber.
 func (s *eventSink) publish(payload any) {
 	data, key := s.encode(payload)
@@ -199,15 +193,6 @@ func (q *sinkSub) overflowed() <-chan struct{} { return q.overflow }
 
 func (q *sinkSub) signalOverflow() {
 	q.overflowOnce.Do(func() { close(q.overflow) })
-}
-
-// frameDatas is a test-facing projection of a drained batch.
-func frameDatas(frames []sinkFrame) [][]byte {
-	out := make([][]byte, 0, len(frames))
-	for _, f := range frames {
-		out = append(out, f.data)
-	}
-	return out
 }
 
 // encodeEventPayload converts a raw event into its SSE bytes and the key

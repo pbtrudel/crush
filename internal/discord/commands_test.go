@@ -25,7 +25,7 @@ func newCommandBridge(t *testing.T) (*Bridge, *fakeEnv, *fakeAPI) {
 	env := newFakeEnv()
 	env.cfg.Options = &config.Options{DataDirectory: t.TempDir()}
 	api := newFakeAPI()
-	b := newBridge(env, nil, "sess-1", Config{Token: "t", ChannelIDs: []string{"chan-1"}}, "code", bridgeDeps{
+	b := newBridge(env, nil, "sess-1", Config{Token: "t", ChannelIDs: []string{"chan-1"}, AllowedUserIDs: []string{"u1"}}, "code", bridgeDeps{
 		api:          api,
 		now:          time.Now,
 		tick:         10 * time.Millisecond,
