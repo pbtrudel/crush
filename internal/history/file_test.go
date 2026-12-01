@@ -34,3 +34,32 @@ func TestWithToolCallIDIgnoresAnEmptyID(t *testing.T) {
 	require.Same(t, ctx, history.WithToolCallID(ctx, ""))
 	require.NotSame(t, ctx, history.WithToolCallID(ctx, "tc-7"))
 }
+
+// TestCreateVersionNumbering pins the version numbering: the first write
+// of a path is version 0, each CreateVersion is the next one, and the
+// counter is shared across sessions because a path's history is global.
+func TestCreateVersionNumbering(t *testing.T) {
+	t.Parallel()
+	svc, sessionID := newHistoryTestService(t)
+	ctx := t.Context()
+
+	first, err := svc.Create(ctx, sessionID, "a.go", "v0")
+	require.NoError(t, err)
+	require.EqualValues(t, 0, first.Version)
+
+	second, err := svc.CreateVersion(ctx, sessionID, "a.go", "v1")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, second.Version)
+
+	third, err := svc.CreateVersion(ctx, sessionID, "a.go", "v2")
+	require.NoError(t, err)
+	require.EqualValues(t, 2, third.Version)
+
+	other, err := svc.CreateVersion(ctx, sessionID, "b.go", "b0")
+	require.NoError(t, err)
+	require.EqualValues(t, 0, other.Version, "a path with no history starts at version 0")
+
+	fourth, err := svc.CreateVersion(ctx, sessionID, "a.go", "v3")
+	require.NoError(t, err)
+	require.EqualValues(t, 3, fourth.Version)
+}

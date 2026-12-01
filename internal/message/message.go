@@ -452,6 +452,12 @@ func (s *service) flushOne(ctx context.Context, id string, syncCaller bool) erro
 			// latest here would pin every finished message's parts
 			// for the life of the process.
 			p.latest = Message{}
+			if snap.IsFinished() {
+				// A finished message is not updated again, so the entry
+				// and its seal cache — the escaped text of the whole
+				// stream — have no further use.
+				delete(s.pending, id)
+			}
 		}
 		s.mu.Unlock()
 

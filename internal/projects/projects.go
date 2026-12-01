@@ -96,16 +96,6 @@ func load(path string) (*ProjectList, error) {
 	return &list, nil
 }
 
-// Save writes the projects list to disk.
-func Save(list *ProjectList) error {
-	path, unlock, err := lockProjects()
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	return save(path, list)
-}
-
 // save writes the projects list to path. The caller must hold lockProjects.
 func save(path string, list *ProjectList) error {
 	data, err := json.MarshalIndent(list, "", "  ")

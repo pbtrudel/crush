@@ -377,6 +377,10 @@ func Load(ctx context.Context, workingDir, dataDir string, debug bool, opts ...L
 			cfg.setDefaults(workingDir, dataDir)
 			store.config = cfg
 			store.loadedPaths = append(store.loadedPaths, store.workspacePath)
+		} else {
+			// Dropping the file silently hides a config the user expects
+			// to apply, which is very hard to debug from the outside.
+			slog.Warn("Failed to merge workspace config", "path", store.workspacePath, "error", mergeErr)
 		}
 	}
 

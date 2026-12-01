@@ -116,3 +116,41 @@ func TestUpdate_DebouncedFlushesStayConsistent(t *testing.T) {
 	require.Len(t, stored.Parts, 1)
 	require.Equal(t, sb.String(), stored.Content().Text)
 }
+
+// TestUpdate_DropsPendingStateOnceFinished pins that a finished message
+// leaves no pending entry behind. The entry's seal cache holds the escaped
+// text of the whole stream, so keeping one per message would grow with
+// every turn the process streams.
+func TestUpdate_DropsPendingStateOnceFinished(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	svc, sessionID := newTestService(t, WithDebounce(0))
+	s := svc.(*service)
+
+	msg, err := svc.Create(ctx, sessionID, CreateMessageParams{Role: Assistant})
+	require.NoError(t, err)
+
+	// Two writes so the seal is active and holding a cached prefix.
+	msg.AppendContent("streamed chunk ")
+	require.NoError(t, svc.Update(ctx, msg))
+	msg.AppendContent("streamed chunk ")
+	require.NoError(t, svc.Update(ctx, msg))
+	require.Contains(t, s.pending, msg.ID)
+	require.NotEmpty(t, s.pending[msg.ID].seal.entries, "the running stream should have a warm seal")
+
+	msg.AddFinish(FinishReasonEndTurn, "", "")
+	require.NoError(t, svc.Update(ctx, msg))
+
+	_, ok := s.pending[msg.ID]
+	require.False(t, ok, "a finished message must drop its pending state and its seal cache")
+
+	// The row on disk still round-trips to the in-memory parts.
+	stored, err := svc.Get(ctx, msg.ID)
+	require.NoError(t, err)
+	want, err := marshalParts(msg.Parts)
+	require.NoError(t, err)
+	got, err := marshalParts(stored.Parts)
+	require.NoError(t, err)
+	require.Equal(t, string(want), string(got))
+}

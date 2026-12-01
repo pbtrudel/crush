@@ -165,11 +165,11 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listMessagesPageBeforeStmt, err = db.PrepareContext(ctx, listMessagesPageBefore); err != nil {
 		return nil, fmt.Errorf("error preparing query ListMessagesPageBefore: %w", err)
 	}
-	if q.listNewFilesStmt, err = db.PrepareContext(ctx, listNewFiles); err != nil {
-		return nil, fmt.Errorf("error preparing query ListNewFiles: %w", err)
-	}
 	if q.listSessionReadFilesStmt, err = db.PrepareContext(ctx, listSessionReadFiles); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessionReadFiles: %w", err)
+	}
+	if q.listSessionTreeStmt, err = db.PrepareContext(ctx, listSessionTree); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSessionTree: %w", err)
 	}
 	if q.listSessionsStmt, err = db.PrepareContext(ctx, listSessions); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessions: %w", err)
@@ -188,6 +188,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listUserMessagesBySessionStmt, err = db.PrepareContext(ctx, listUserMessagesBySession); err != nil {
 		return nil, fmt.Errorf("error preparing query ListUserMessagesBySession: %w", err)
+	}
+	if q.maxFileVersionStmt, err = db.PrepareContext(ctx, maxFileVersion); err != nil {
+		return nil, fmt.Errorf("error preparing query MaxFileVersion: %w", err)
 	}
 	if q.recordFileReadStmt, err = db.PrepareContext(ctx, recordFileRead); err != nil {
 		return nil, fmt.Errorf("error preparing query RecordFileRead: %w", err)
@@ -453,14 +456,14 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listMessagesPageBeforeStmt: %w", cerr)
 		}
 	}
-	if q.listNewFilesStmt != nil {
-		if cerr := q.listNewFilesStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing listNewFilesStmt: %w", cerr)
-		}
-	}
 	if q.listSessionReadFilesStmt != nil {
 		if cerr := q.listSessionReadFilesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSessionReadFilesStmt: %w", cerr)
+		}
+	}
+	if q.listSessionTreeStmt != nil {
+		if cerr := q.listSessionTreeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSessionTreeStmt: %w", cerr)
 		}
 	}
 	if q.listSessionsStmt != nil {
@@ -491,6 +494,11 @@ func (q *Queries) Close() error {
 	if q.listUserMessagesBySessionStmt != nil {
 		if cerr := q.listUserMessagesBySessionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listUserMessagesBySessionStmt: %w", cerr)
+		}
+	}
+	if q.maxFileVersionStmt != nil {
+		if cerr := q.maxFileVersionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing maxFileVersionStmt: %w", cerr)
 		}
 	}
 	if q.recordFileReadStmt != nil {
@@ -619,14 +627,15 @@ type Queries struct {
 	listMessagesBySessionFromCutStmt     *sql.Stmt
 	listMessagesBySessionFromSummaryStmt *sql.Stmt
 	listMessagesPageBeforeStmt           *sql.Stmt
-	listNewFilesStmt                     *sql.Stmt
 	listSessionReadFilesStmt             *sql.Stmt
+	listSessionTreeStmt                  *sql.Stmt
 	listSessionsStmt                     *sql.Stmt
 	listSkillsDisabledStmt               *sql.Stmt
 	listSkillsEnabledStmt                *sql.Stmt
 	listToolMessagesFromStmt             *sql.Stmt
 	listUnfinishedAssistantsStmt         *sql.Stmt
 	listUserMessagesBySessionStmt        *sql.Stmt
+	maxFileVersionStmt                   *sql.Stmt
 	recordFileReadStmt                   *sql.Stmt
 	renameSessionStmt                    *sql.Stmt
 	setSessionArchivedStmt               *sql.Stmt
@@ -688,14 +697,15 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listMessagesBySessionFromCutStmt:     q.listMessagesBySessionFromCutStmt,
 		listMessagesBySessionFromSummaryStmt: q.listMessagesBySessionFromSummaryStmt,
 		listMessagesPageBeforeStmt:           q.listMessagesPageBeforeStmt,
-		listNewFilesStmt:                     q.listNewFilesStmt,
 		listSessionReadFilesStmt:             q.listSessionReadFilesStmt,
+		listSessionTreeStmt:                  q.listSessionTreeStmt,
 		listSessionsStmt:                     q.listSessionsStmt,
 		listSkillsDisabledStmt:               q.listSkillsDisabledStmt,
 		listSkillsEnabledStmt:                q.listSkillsEnabledStmt,
 		listToolMessagesFromStmt:             q.listToolMessagesFromStmt,
 		listUnfinishedAssistantsStmt:         q.listUnfinishedAssistantsStmt,
 		listUserMessagesBySessionStmt:        q.listUserMessagesBySessionStmt,
+		maxFileVersionStmt:                   q.maxFileVersionStmt,
 		recordFileReadStmt:                   q.recordFileReadStmt,
 		renameSessionStmt:                    q.renameSessionStmt,
 		setSessionArchivedStmt:               q.setSessionArchivedStmt,
