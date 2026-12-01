@@ -243,17 +243,21 @@ func (m *UI) handleFileEvent(file history.File) tea.Cmd {
 	if m.session == nil || file.SessionID != m.session.ID {
 		return nil
 	}
+	// Capture the session: the command runs off the Update goroutine, where
+	// a new session may already have replaced this one.
+	sessionID := m.session.ID
 
 	return func() tea.Msg {
 		ctx, cancel := common.WorkspaceOpContext()
 		defer cancel()
-		sessionFiles, err := m.loadSessionFiles(ctx, m.session.ID)
+		sessionFiles, err := m.loadSessionFiles(ctx, sessionID)
 		// could not load session files
 		if err != nil {
 			return util.NewErrorMsg(err)
 		}
 
 		return sessionFilesUpdatesMsg{
+			sessionID:    sessionID,
 			sessionFiles: sessionFiles,
 		}
 	}

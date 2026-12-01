@@ -108,6 +108,12 @@ type Service interface {
 	// of a fetch-modify-save, which costs two round trips per step and can
 	// clobber a concurrent sub-agent's totals.
 	AddStepUsage(ctx context.Context, sessionID string, usage StepUsage) (Session, error)
+	// ApplyCompaction adopts a compaction summary, writing only the fields a
+	// compaction owns: the summary pointers, the reset context snapshot, and
+	// the estimate flag. The usage totals are written by the incrementing
+	// queries, so a fetch-modify-save here would erase a rollup that landed
+	// while the summary was being written.
+	ApplyCompaction(ctx context.Context, sessionID, summaryMessageID, cutMessageID string, completionTokens int64, estimated bool) (Session, error)
 	UpdateTodos(ctx context.Context, sessionID string, todos []Todo) error
 	SetTitleIfUnchanged(ctx context.Context, sessionID, expectedTitle, title string) error
 	Rename(ctx context.Context, id string, title string) error
@@ -334,6 +340,33 @@ func (s *service) AddStepUsage(ctx context.Context, sessionID string, usage Step
 	session.EstimatedUsage = usage.Estimated
 	s.Publish(pubsub.UpdatedEvent, session)
 	s.rollupUsageToParent(ctx, sessionID, session.ParentSessionID, usage.CacheReadTokens, usage.ContextTokens, usage.Cost)
+	return session, nil
+}
+
+// ApplyCompaction adopts a compaction summary without touching the usage
+// totals: those are written by the incrementing queries, and a
+// fetch-modify-save here would overwrite whatever landed while the summary
+// was being written.
+func (s *service) ApplyCompaction(ctx context.Context, sessionID, summaryMessageID, cutMessageID string, completionTokens int64, estimated bool) (Session, error) {
+	dbSession, err := s.q.ApplyCompaction(ctx, db.ApplyCompactionParams{
+		ID: sessionID,
+		SummaryMessageID: sql.NullString{
+			String: summaryMessageID,
+			Valid:  summaryMessageID != "",
+		},
+		SummaryCutMessageID: sql.NullString{
+			String: cutMessageID,
+			Valid:  cutMessageID != "",
+		},
+		CompletionTokens: completionTokens,
+	})
+	if err != nil {
+		return Session{}, err
+	}
+	s.setEstimatedUsageState(sessionID, estimated)
+	session := s.fromDBItem(dbSession)
+	session.EstimatedUsage = estimated
+	s.Publish(pubsub.UpdatedEvent, session)
 	return session, nil
 }
 

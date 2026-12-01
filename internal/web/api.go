@@ -436,16 +436,25 @@ func (g *Gateway) handleGrant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_pending", "permission request is no longer pending")
 		return
 	}
-	var resolved bool
+	var (
+		resolved bool
+		err      error
+	)
 	switch body.Action {
 	case "allow":
-		resolved = g.ws.PermissionGrant(req)
+		resolved, err = g.ws.PermissionGrant(req)
 	case "allow_session":
-		resolved = g.ws.PermissionGrantPersistent(req)
+		resolved, err = g.ws.PermissionGrantPersistent(req)
 	case "deny":
-		resolved = g.ws.PermissionDeny(req)
+		resolved, err = g.ws.PermissionDeny(req)
 	default:
 		writeError(w, http.StatusBadRequest, "bad_action", "action must be allow, allow_session or deny")
+		return
+	}
+	if err != nil {
+		// The answer never reached the workspace, so the request may
+		// still be pending. Keep it in the pending set for a retry.
+		writeError(w, http.StatusBadGateway, "workspace_error", "the workspace did not accept the answer")
 		return
 	}
 	if !resolved {

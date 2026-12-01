@@ -137,6 +137,10 @@ type cliProcess struct {
 
 	stderr *tailBuffer
 
+	// promptFile is the file the system prompt was written to, removed when
+	// the process exits.
+	promptFile string
+
 	// id is the Claude session ID this process reads and writes.
 	id string
 	// persisted reports whether the CLI has written any of this turn to its
@@ -174,7 +178,18 @@ func findExecutable() (string, error) {
 // connection while initialize is still in flight, and an unanswered handshake
 // leaves Claude running with no tools at all.
 func startProcess(ctx context.Context, cfg launchConfig, mcpHandler func(context.Context, string, json.RawMessage) (json.RawMessage, error)) (*cliProcess, *initializeResult, error) {
-	args := buildArgs(cfg)
+	promptFile, err := writeSystemPromptFile(cfg.SystemPrompt)
+	if err != nil {
+		return nil, nil, fmt.Errorf("claude system prompt: %w", err)
+	}
+	// The file lives as long as the process that reads it.
+	processOwns := false
+	defer func() {
+		if !processOwns && promptFile != "" {
+			_ = os.Remove(promptFile)
+		}
+	}()
+	args := buildArgs(cfg, promptFile)
 	// The process lifetime is managed by stop, not by the request that started
 	// it, so the context is detached from the caller's cancellation.
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), cfg.Executable, args...)
@@ -201,16 +216,18 @@ func startProcess(ctx context.Context, cfg launchConfig, mcpHandler func(context
 	}
 
 	p := &cliProcess{
-		cmd:      cmd,
-		stdin:    stdin,
-		dir:      cfg.Dir,
-		pending:  make(map[string]chan *controlResponseBody),
-		events:   make(chan *envelope, 256),
-		done:     make(chan struct{}),
-		closed:   make(chan struct{}),
-		readDone: make(chan struct{}),
-		stderr:   newTailBuffer(16 << 10),
+		cmd:        cmd,
+		stdin:      stdin,
+		dir:        cfg.Dir,
+		promptFile: promptFile,
+		pending:    make(map[string]chan *controlResponseBody),
+		events:     make(chan *envelope, 256),
+		done:       make(chan struct{}),
+		closed:     make(chan struct{}),
+		readDone:   make(chan struct{}),
+		stderr:     newTailBuffer(16 << 10),
 	}
+	processOwns = true
 	p.mcpHandler = mcpHandler
 
 	go p.readLoop(stdout)
@@ -226,7 +243,9 @@ func startProcess(ctx context.Context, cfg launchConfig, mcpHandler func(context
 
 // buildArgs assembles the CLI invocation. The shape mirrors what the Claude
 // Agent SDK sends, because that is the configuration Anthropic supports.
-func buildArgs(cfg launchConfig) []string {
+// promptFile is the file holding the system prompt, or empty when the launch
+// sends none.
+func buildArgs(cfg launchConfig, promptFile string) []string {
 	args := []string{
 		"--output-format", "stream-json",
 		"--verbose",
@@ -254,8 +273,10 @@ func buildArgs(cfg launchConfig) []string {
 		// Crush shows reasoning, so ask for summarized thinking.
 		args = append(args, "--thinking-display", "summarized")
 	}
-	if cfg.SystemPrompt != "" {
-		args = append(args, "--system-prompt", cfg.SystemPrompt)
+	if promptFile != "" {
+		// The prompt goes through a file: a long agent prompt exceeds the
+		// 32767-character command line Windows allows.
+		args = append(args, "--system-prompt-file", promptFile)
 	}
 	if cfg.Model != "" {
 		args = append(args, "--model", cfg.Model)
@@ -282,6 +303,30 @@ func buildArgs(cfg launchConfig) []string {
 		args = append(args, "--no-session-persistence")
 	}
 	return args
+}
+
+// writeSystemPromptFile writes the system prompt to a private file the CLI
+// reads with --system-prompt-file. The prompt can be longer than a Windows
+// command line allows, and a temp file it creates is already 0600.
+func writeSystemPromptFile(prompt string) (string, error) {
+	if prompt == "" {
+		return "", nil
+	}
+	f, err := os.CreateTemp("", "crush-claude-system-prompt-*.txt")
+	if err != nil {
+		return "", err
+	}
+	name := f.Name()
+	if _, err := f.WriteString(prompt); err != nil {
+		_ = f.Close()
+		_ = os.Remove(name)
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(name)
+		return "", err
+	}
+	return name, nil
 }
 
 // buildEnv merges the user's environment with the isolation settings and the
@@ -621,6 +666,9 @@ func (p *cliProcess) stop(ctx context.Context) {
 			<-p.readDone
 		}
 		_ = p.cmd.Wait()
+		if p.promptFile != "" {
+			_ = os.Remove(p.promptFile)
+		}
 		p.doneOnce.Do(func() { close(p.done) })
 	})
 }

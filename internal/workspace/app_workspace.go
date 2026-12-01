@@ -73,6 +73,14 @@ func (w *AppWorkspace) SessionRename(ctx context.Context, sessionID, title strin
 }
 
 func (w *AppWorkspace) DeleteSession(ctx context.Context, sessionID string) error {
+	// A summary being written ahead of the compaction limit has nothing
+	// left to compact into once the session is gone, and the rest of the
+	// state the agent kept for it has to go with it.
+	if coord := w.app.Agent(); coord != nil {
+		if c, ok := coord.(interface{ CancelBackgroundCompaction(string) }); ok {
+			c.CancelBackgroundCompaction(sessionID)
+		}
+	}
 	return w.app.Sessions.Delete(ctx, sessionID)
 }
 
@@ -335,16 +343,16 @@ func (w *AppWorkspace) GetDefaultSmallModel(providerID string) config.SelectedMo
 
 // -- Permissions --
 
-func (w *AppWorkspace) PermissionGrant(perm permission.PermissionRequest) bool {
-	return w.app.Permissions.Grant(perm)
+func (w *AppWorkspace) PermissionGrant(perm permission.PermissionRequest) (bool, error) {
+	return w.app.Permissions.Grant(perm), nil
 }
 
-func (w *AppWorkspace) PermissionGrantPersistent(perm permission.PermissionRequest) bool {
-	return w.app.Permissions.GrantPersistent(perm)
+func (w *AppWorkspace) PermissionGrantPersistent(perm permission.PermissionRequest) (bool, error) {
+	return w.app.Permissions.GrantPersistent(perm), nil
 }
 
-func (w *AppWorkspace) PermissionDeny(perm permission.PermissionRequest) bool {
-	return w.app.Permissions.Deny(perm)
+func (w *AppWorkspace) PermissionDeny(perm permission.PermissionRequest) (bool, error) {
+	return w.app.Permissions.Deny(perm), nil
 }
 
 func (w *AppWorkspace) PermissionMode() permission.PermissionMode {
