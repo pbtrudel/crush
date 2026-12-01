@@ -819,3 +819,36 @@ func TestUsageAndSaveBumpUpdatedAt(t *testing.T) {
 	require.NoError(t, err)
 	require.Greater(t, fetched.UpdatedAt, int64(1700000000), "Save must bump updated_at")
 }
+
+// A compaction adopts its summary without rewriting the usage totals: a
+// rollup that landed while the summary was being written must survive it.
+func TestApplyCompactionLeavesUsageTotalsAlone(t *testing.T) {
+	t.Parallel()
+
+	dataDir := t.TempDir()
+	t.Cleanup(func() { require.NoError(t, db.Release(dataDir)) })
+
+	conn, err := db.Connect(t.Context(), dataDir)
+	require.NoError(t, err)
+	svc := NewService(db.New(conn), conn)
+	ctx := t.Context()
+
+	sess, err := svc.Create(ctx, "compaction")
+	require.NoError(t, err)
+	_, err = svc.AddStepUsage(ctx, sess.ID, StepUsage{
+		PromptTokens: 150_000, CompletionTokens: 40, CacheReadTokens: 1_000, ContextTokens: 500, Cost: 2.5,
+	})
+	require.NoError(t, err)
+	require.NoError(t, svc.AddSessionUsage(ctx, sess.ID, 0, 0, 1.25))
+
+	got, err := svc.ApplyCompaction(ctx, sess.ID, "summary-id", "cut-id", 800, true)
+	require.NoError(t, err)
+	require.Equal(t, "summary-id", got.SummaryMessageID)
+	require.Equal(t, "cut-id", got.SummaryCutMessageID)
+	require.Zero(t, got.PromptTokens, "the context snapshot resets at a compaction")
+	require.Equal(t, int64(800), got.CompletionTokens)
+	require.True(t, got.EstimatedUsage)
+	require.InDelta(t, 3.75, got.Cost, 1e-9, "cost is not rewritten by the adoption")
+	require.Equal(t, int64(1_000), got.TotalCacheReadTokens)
+	require.Equal(t, int64(500), got.TotalContextTokens)
+}

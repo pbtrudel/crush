@@ -2,6 +2,7 @@ package claudeagent
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -70,10 +71,38 @@ func TestChatTurnSendsOneSystemPrompt(t *testing.T) {
 		req.SystemPrompt,
 	)
 
-	args := buildArgs(launchFor(req, "claude"))
-	require.Contains(t, args, "--system-prompt")
+	promptFile, err := writeSystemPromptFile(req.SystemPrompt)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.Remove(promptFile) })
+
+	args := buildArgs(launchFor(req, "claude"), promptFile)
 	require.NotContains(t, args, "--append-system-prompt")
-	require.Equal(t, req.SystemPrompt, fakeFlagValue(t, args, "--system-prompt"))
+	require.NotContains(t, args, "--system-prompt", "the prompt must not travel on the command line")
+	require.Equal(t, promptFile, fakeFlagValue(t, args, "--system-prompt-file"))
+}
+
+// TestSystemPromptGoesThroughAPrivateFile checks the prompt reaches the CLI in
+// a 0600 file: a long agent prompt is bigger than the command line Windows
+// accepts.
+func TestSystemPromptGoesThroughAPrivateFile(t *testing.T) {
+	t.Parallel()
+
+	prompt := strings.Repeat("You are Crush. ", 4000)
+	path, err := writeSystemPromptFile(prompt)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.Remove(path) })
+
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	body, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, prompt, string(body))
+
+	empty, err := writeSystemPromptFile("")
+	require.NoError(t, err)
+	require.Empty(t, empty, "a launch without a prompt writes no file")
+	require.NotContains(t, buildArgs(launchConfig{Executable: "claude"}, ""), "--system-prompt-file")
 }
 
 // TestUtilityTurnSendsItsOwnSystemPrompt checks that a title or compaction

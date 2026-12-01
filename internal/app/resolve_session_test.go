@@ -80,6 +80,10 @@ func (m *mockSessionService) AddStepUsage(_ context.Context, _ string, usage ses
 	return session.Session{ID: "mock"}, nil
 }
 
+func (m *mockSessionService) ApplyCompaction(_ context.Context, _ string, _, _ string, _ int64, _ bool) (session.Session, error) {
+	return session.Session{ID: "mock"}, nil
+}
+
 func (m *mockSessionService) UpdateTodos(context.Context, string, []session.Todo) error {
 	return nil
 }
