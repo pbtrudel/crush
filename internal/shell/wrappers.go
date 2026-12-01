@@ -43,8 +43,10 @@ var commandWrappers = []commandWrapper{
 	{name: "timeout", skipOperands: 1, valueFlags: []string{"-s", "--signal", "-k", "--kill-after"}},
 }
 
-// envValueFlags are the flags env accepts that take a value.
-var envValueFlags = []string{"-u", "--unset", "-C", "--chdir"}
+// envValueFlags are the flags env accepts that take a value. -C/--chdir is
+// deliberately absent: it moves the command to another directory, so the
+// paths the safe list checked are not the ones the command reads.
+var envValueFlags = []string{"-u", "--unset"}
 
 // envNoValueFlags are the flags env accepts that take none.
 var envNoValueFlags = []string{"-i", "--ignore-environment", "-0", "--null"}
@@ -97,18 +99,17 @@ func peelWrapper(argv []string) ([]string, bool) {
 				return nil, false
 			}
 			return rest, true
+		case w.name == "env" && tok == "-":
+			// A bare dash is env's -i, not the command it runs.
+			rest = rest[1:]
 		case isFlag(tok):
 			// A spelling this function does not recognize may mean
 			// something other than a flag, so refuse to guess.
 			if w.name == "env" && !knownEnvFlag(tok) {
 				return nil, false
 			}
-			// A flag that takes a separate value consumes the next token
-			// too, unless it was given as --flag=value.
-			consumesValue := slices.Contains(w.valueFlags, flagName(tok)) &&
-				!strings.Contains(tok, "=")
 			rest = rest[1:]
-			if consumesValue {
+			if takesSeparateValue(tok, w.valueFlags) {
 				if len(rest) == 0 {
 					return nil, false
 				}
@@ -125,6 +126,34 @@ func peelWrapper(argv []string) ([]string, bool) {
 	}
 	// Wrapper with no inner command.
 	return nil, false
+}
+
+// takesSeparateValue reports whether tok is one of the wrapper's value-taking
+// flags with its value in the following token, so that token must be skipped
+// rather than read as the command. Three spellings reach such a flag:
+//
+//   - the flag itself, `timeout -s KILL`;
+//   - an unambiguous abbreviation of a long flag, which getopt_long accepts
+//     (`nice --adj 5`);
+//   - a short cluster whose last letter is a value flag, `timeout -vs KILL`,
+//     as opposed to an attached value where text follows that letter
+//     (`timeout -sKILL` takes nothing more).
+func takesSeparateValue(tok string, valueFlags []string) bool {
+	name := flagName(tok)
+	if strings.Contains(tok, "=") {
+		// --flag=value carries its value already.
+		return false
+	}
+	if strings.HasPrefix(name, "--") {
+		return slices.ContainsFunc(valueFlags, func(f string) bool {
+			return strings.HasPrefix(f, "--") && strings.HasPrefix(f, name)
+		})
+	}
+	if !strings.HasPrefix(name, "-") {
+		return false
+	}
+	short := []rune(name)
+	return slices.Contains(valueFlags, "-"+string(short[len(short)-1]))
 }
 
 // isFlag reports whether tok is a command-line flag rather than an operand.

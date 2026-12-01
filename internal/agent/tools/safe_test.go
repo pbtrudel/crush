@@ -164,6 +164,20 @@ func TestIsSafeReadOnly_Denied(t *testing.T) {
 		{"git diff with one outside path", "git diff /root/.ssh/id_rsa"},
 		{"git diff with a revision operand", "git diff HEAD~1"},
 		{"git blame reading a file's contents", "git blame --contents /root/.ssh/id_rsa HEAD -- main.go"},
+		// blame's other file readers: -S names a file of revs, and
+		// --ignore-revs-file names a file of commits.
+		{"git blame reading a revs file", "git blame -S /root/.ssh/id_rsa HEAD -- main.go"},
+		{"git blame reading a revs file, clustered", "git blame -wS /root/.ssh/id_rsa HEAD -- main.go"},
+		{"git blame reading an ignore-revs file", "git blame --ignore-revs-file=/root/.ssh/id_rsa HEAD -- main.go"},
+		// git grep --no-index searches files the repository does not own.
+		{"git grep reading any file", "git grep --no-index -e . /root/.ssh/id_rsa"},
+		{"git grep reading any file, abbreviated", "git grep --no-ind -e . /root/.ssh/id_rsa"},
+		// env -C moves the command out of the workspace, so anything it
+		// runs reads paths the safety check never looked at.
+		{"env changing the directory", "env -C /tmp git grep --no-index -e . id"},
+		{"env changing the directory, attached", "env -C/tmp ls"},
+		{"env changing the directory, long flag", "env --chdir=/tmp ls"},
+		{"env changing the directory, abbreviated", "env --ch=/tmp ls"},
 
 		// The remote is queried over the network without -n.
 		{"git remote show without -n", "git remote show origin"},
@@ -329,6 +343,10 @@ func TestEnvSplitStringIsBlocked(t *testing.T) {
 		"env -iu ls touch x",
 		"env -0u ls touch x",
 		"env --uns ls touch x",
+		// -C moves the command to another directory, so the paths the
+		// safety check read are not the paths that get read.
+		"env -C /tmp git grep --no-index -e . id",
+		"env --ch=/tmp git grep --no-index -e . id",
 	} {
 		assert.Truef(t, shell.IsCommandBlocked(command, blocked), "expected %q to be blocked", command)
 		assert.Falsef(t, isSafeReadOnly(command, nil), "expected %q to need a permission prompt", command)

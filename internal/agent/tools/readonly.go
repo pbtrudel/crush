@@ -23,8 +23,9 @@ var readOnlyCommands = []safeCommand{
 	{argv: []string{"grep"}, allowOperands: true},
 	// Unlike the safe list, operands are allowed here: a diff of two
 	// revisions reads nothing outside the repository, and this list only
-	// asks whether the step could have finished a task.
-	{argv: []string{"git", "diff"}, allowOperands: true},
+	// asks whether the step could have finished a task. The flags that run
+	// a program or write a file are still refused.
+	{argv: []string{"git", "diff"}, denyFlags: gitDiffDenyFlags, allowOperands: true},
 	{argv: []string{"head"}, allowOperands: true},
 	{argv: []string{"pgrep"}, allowOperands: true},
 	// --pre runs a program on every searched file, and --hostname-bin

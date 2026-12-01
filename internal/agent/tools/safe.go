@@ -74,6 +74,12 @@ var gitCodeExecFlags = []string{
 // with no prompt to say the file is outside the workspace.
 var gitDiffDenyFlags = append(slices.Clone(gitCodeExecFlags), "--no-index")
 
+// gitBlameDenyFlags adds blame's own file readers to the shared set. -S names
+// a file of revisions to ignore and --ignore-revs-file names a file of
+// commits, so either one prints lines of a file the workspace does not own.
+// -S is blame's alone: in git log it is the harmless pickaxe.
+var gitBlameDenyFlags = append(slices.Clone(gitCodeExecFlags), "-S", "--ignore-revs-file")
+
 // safeCommands are the command forms that skip the permission prompt.
 //
 // The bar for membership is that the command cannot write to the
@@ -140,7 +146,7 @@ var safeCommands = []safeCommand{
 	{argv: []string{"whoami"}, allowOperands: false},
 
 	// Git — read-only porcelain.
-	{argv: []string{"git", "blame"}, denyFlags: gitCodeExecFlags, allowOperands: true},
+	{argv: []string{"git", "blame"}, denyFlags: gitBlameDenyFlags, allowOperands: true},
 	{argv: []string{"git", "describe"}, denyFlags: gitCodeExecFlags, allowOperands: true},
 	// `git diff` takes no operands here: git switches to no-index mode by
 	// itself when a path lies outside the repository, so
@@ -148,7 +154,9 @@ var safeCommands = []safeCommand{
 	// revision from a path would mean resolving pathspecs against the
 	// repository, and a prompt on `git diff HEAD~1` is the cheaper answer.
 	{argv: []string{"git", "diff"}, denyFlags: gitDiffDenyFlags, allowOperands: false},
-	{argv: []string{"git", "grep"}, denyFlags: gitCodeExecFlags, allowOperands: true},
+	// git grep --no-index searches files the repository does not own, so it
+	// takes the diff deny list rather than the shared one.
+	{argv: []string{"git", "grep"}, denyFlags: gitDiffDenyFlags, allowOperands: true},
 	{argv: []string{"git", "log"}, denyFlags: gitCodeExecFlags, allowOperands: true},
 	{argv: []string{"git", "ls-files"}, denyFlags: gitCodeExecFlags, allowOperands: true},
 	{argv: []string{"git", "rev-parse"}, denyFlags: gitCodeExecFlags, allowOperands: true},
