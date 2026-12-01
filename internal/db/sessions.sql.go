@@ -171,10 +171,14 @@ func (q *Queries) DeleteSession(ctx context.Context, id string) error {
 const getLastSession = `-- name: GetLastSession :one
 SELECT id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, channel, total_cache_read_tokens, total_context_tokens, summary_cut_message_id, archived
 FROM sessions
+WHERE parent_session_id IS NULL AND archived = 0
 ORDER BY updated_at DESC
 LIMIT 1
 `
 
+// Only a root, unarchived session is a candidate for continuation: a
+// child session belongs to a subagent, and an archived one was retired
+// by the user.
 func (q *Queries) GetLastSession(ctx context.Context) (Session, error) {
 	row := q.queryRow(ctx, q.getLastSessionStmt, getLastSession)
 	var i Session
@@ -459,7 +463,8 @@ SET
     summary_message_id = ?,
     summary_cut_message_id = ?,
     cost = ?,
-    todos = ?
+    todos = ?,
+    updated_at = strftime('%s', 'now')
 WHERE id = ?
 RETURNING id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, channel, total_cache_read_tokens, total_context_tokens, summary_cut_message_id, archived
 `
