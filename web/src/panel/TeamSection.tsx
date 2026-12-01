@@ -272,16 +272,20 @@ function MemberRow({ member, panel, headingId, interrupt }: MemberRowProps) {
     <li ref={node}>
       <div className={styles.member}>
         <span className={styles.glyph} aria-hidden="true">
-          {/* A working teammate spins where a settled one carries its dot. */}
-          {running ? (
-            <Working />
-          ) : (
-            <span className={panelStyles.dot} data-state={memberDots[member.status] ?? 'idle'} />
-          )}
+          <span className={panelStyles.dot} data-state={memberDots[member.status] ?? 'idle'} />
         </span>
         <span className={styles.memberText}>
           <span className={styles.memberName}>{member.name}</span>
-          {detail === '' ? null : <span className={styles.memberDetail}>{detail}</span>}
+          {/* The spinner is ten characters wide and the glyph cell fits only
+              a dot, so a working teammate spins on its detail line, the way
+              the subagents panel shows a running subagent. */}
+          {running ? (
+            <span className={styles.memberDetail}>
+              <Working label={detail} />
+            </span>
+          ) : detail === '' ? null : (
+            <span className={styles.memberDetail}>{detail}</span>
+          )}
         </span>
         {member.session_id === '' || openViewer === null ? null : (
           <button

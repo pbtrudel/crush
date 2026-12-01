@@ -136,3 +136,5 @@ func TestShutdownBoundsTheModelWatch(t *testing.T) {
 		t.Fatal("Shutdown waited on a stalled model watch")
 	}
 }
+
+func (g *Gateway) token() string { return g.secret }

@@ -182,8 +182,9 @@ func (g *Gateway) handleShell(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The TUI marks a command the session's first message so the workspace
-	// generates a title from it.
-	msgs, err := g.ws.ListMessages(r.Context(), sid)
+	// generates a title from it. One page answers the question without
+	// reading a long transcript in full.
+	page, _, err := g.messagePage(r.Context(), sid, "", 1)
 	if err != nil {
 		writeWorkspaceError(w, "run_shell", err)
 		return
@@ -193,7 +194,7 @@ func (g *Gateway) handleShell(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, "run_shell", err)
 		return
 	}
-	if !g.startShell(id, sid, body.Command, len(msgs) == 0) {
+	if !g.startShell(id, sid, body.Command, len(page) == 0) {
 		writeError(w, http.StatusServiceUnavailable, "shutting_down", "Crush is shutting down")
 		return
 	}

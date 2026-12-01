@@ -6,10 +6,12 @@ import (
 	"strings"
 )
 
-// Environment variables read by the bridge. The token and at least one
-// channel id are required; the channel is where /rc creates its control
-// thread. The optional allow-list restricts which Discord users may
-// drive the session (empty means any member who can post in the thread).
+// Environment variables read by the bridge. The token, at least one
+// channel id, and the allow-list are required; the channel is where /rc
+// creates its control thread. The allow-list names the Discord users who
+// may drive the session, so a bridge without it would answer every member
+// of the server (and every other bot) with prompts and permission
+// approvals.
 const (
 	EnvBotToken       = "DISCORD_BOT_TOKEN"
 	EnvChannelIDs     = "DISCORD_CHANNEL_IDS"
@@ -27,8 +29,8 @@ type Config struct {
 	// The first one is used.
 	ChannelIDs []string
 
-	// AllowedUserIDs optionally restricts who can drive the session.
-	// Empty means every member of the thread.
+	// AllowedUserIDs restricts who can drive the session. It is required
+	// and never widened: an entry must match the Discord user id exactly.
 	AllowedUserIDs []string
 }
 
@@ -43,17 +45,23 @@ func LoadConfig() (Config, error) {
 	if len(channels) == 0 {
 		return Config{}, fmt.Errorf("%s is not set (comma-separated channel ids)", EnvChannelIDs)
 	}
+	allowed := splitList(os.Getenv(EnvAllowedUserIDs))
+	if len(allowed) == 0 {
+		return Config{}, fmt.Errorf("%s is not set (comma-separated Discord user ids); remote control refuses to run without an allow-list", EnvAllowedUserIDs)
+	}
 	return Config{
 		Token:          token,
 		ChannelIDs:     channels,
-		AllowedUserIDs: splitList(os.Getenv(EnvAllowedUserIDs)),
+		AllowedUserIDs: allowed,
 	}, nil
 }
 
-// allowedUser reports whether a Discord user id may drive the session.
+// allowedUser reports whether a Discord user id may drive the session. An
+// empty allow-list allows nobody: this check is the only thing between a
+// Discord message and the agent's tools.
 func (c Config) allowedUser(id string) bool {
-	if len(c.AllowedUserIDs) == 0 {
-		return true
+	if id == "" {
+		return false
 	}
 	for _, allowed := range c.AllowedUserIDs {
 		if allowed == id {

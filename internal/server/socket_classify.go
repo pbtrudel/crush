@@ -2,8 +2,10 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
+	"os"
 	"syscall"
 )
 
@@ -24,4 +26,25 @@ func IsStaleSocketErr(err error) bool {
 		return false
 	}
 	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, fs.ErrNotExist)
+}
+
+// RemoveStaleSocketFile removes path only when it is a Unix socket file,
+// so a --host that names some other file cannot delete it. A path that is
+// already gone counts as clean. Callers should have classified the node as
+// stale first.
+func RemoveStaleSocketFile(path string) error {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if fi.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("%q exists and is not a socket", path)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }

@@ -20,13 +20,19 @@ This feature only exists in this fork.
 3. Invite the bot to your server with the **Create Public Threads**,
    **Send Messages**, **Add Reactions**, and **Read Message History**
    permissions.
-4. Export two environment variables (optionally a third):
+4. Export three environment variables, all required:
 
    ```bash
    export DISCORD_BOT_TOKEN="..."      # bot token
    export DISCORD_CHANNEL_IDS="..."    # comma-separated channel ids; the first is used
-   export DISCORD_ALLOWED_USER_IDS=""  # optional: comma-separated user ids allowed to drive the session
+   export DISCORD_ALLOWED_USER_IDS="..."  # comma-separated user ids allowed to drive the session
    ```
+
+   The allow-list is mandatory: the bridge refuses to start without it,
+   because any member of the server who can post in the thread (and any
+   other bot, through reactions) could otherwise drive your session and
+   approve permission prompts. Copy a user id from Discord with
+   **Right click a user → Copy User ID** (Developer Mode must be on).
 
 5. Start Crush, type `/rc` (or `/remote_control`, `/discord`) in the
    command palette and pick **Toggle Remote Control (Discord)**.
@@ -126,8 +132,8 @@ first (and vice versa).
 - The bridge lives inside the running Crush process. Quitting Crush (or
   `/rc` again) posts a farewell in the thread and disconnects the bot;
   the thread itself is kept for history.
-- Messages from bots are ignored, and `DISCORD_ALLOWED_USER_IDS` can
-  restrict who may drive the session (empty means any member who can post
-  in the thread).
+- Messages from bots are ignored, and only the users named in
+  `DISCORD_ALLOWED_USER_IDS` may drive the session. The list is required;
+  there is no "allow everyone" mode.
 - Images attached in Discord are forwarded to the agent as attachments
   (up to 8 MiB each).

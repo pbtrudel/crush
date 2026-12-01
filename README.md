@@ -110,8 +110,8 @@ conversation and a live status footer (state, tool counts, context and
 cache usage) are mirrored there, messages typed in the thread drive the
 session, and `/model`, `/plan`, `/yolo`, `/stop`, permissions via
 reactions, and custom commands all work from Discord. Configure it with
-`DISCORD_BOT_TOKEN` and `DISCORD_CHANNEL_IDS` (plus an optional
-`DISCORD_ALLOWED_USER_IDS` allow-list) and see
+`DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_IDS` and the required
+`DISCORD_ALLOWED_USER_IDS` allow-list, and see
 [docs/discord-remote-control.md](docs/discord-remote-control.md) for the
 bot setup and the full command reference.
 
