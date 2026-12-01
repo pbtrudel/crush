@@ -159,6 +159,10 @@ func NewReplaceSymbolTool(
 				}
 			}
 
+			if fileChangedSinceLoad(params.FilePath, string(content), true) {
+				return staleWriteError(params.FilePath), nil
+			}
+
 			if files != nil && sessionID != "" {
 				if _, err := files.CreateVersion(ctx, sessionID, params.FilePath, string(content)); err != nil {
 					slog.Warn("Failed to create file version before replace", "path", params.FilePath, "error", err)

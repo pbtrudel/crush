@@ -60,14 +60,13 @@ func NewRenameTool(
 				return fantasy.NewTextResponse(fmt.Sprintf("No rename edits generated for symbol '%s'", params.Symbol)), nil
 			}
 
+			affectedFiles := collectAffectedFiles(edit)
+
+			// The request is built after the edits are known, so the dialog
+			// can name the files and the grant covers this rename alone.
 			sessionID := GetSessionFromContext(ctx)
 			if sessionID != "" && permissions != nil {
-				granted, err := permissions.Request(ctx, permission.CreatePermissionRequest{
-					SessionID:   sessionID,
-					ToolCallID:  call.ID,
-					ToolName:    RenameToolName,
-					Description: fmt.Sprintf("Rename '%s' to '%s'", params.Symbol, params.NewName),
-				})
+				granted, err := permissions.Request(ctx, renamePermissionRequest(sessionID, call.ID, resolved.path, params, affectedFiles))
 				if err != nil {
 					return fantasy.ToolResponse{}, fmt.Errorf("permission request failed: %w", err)
 				}
@@ -75,8 +74,6 @@ func NewRenameTool(
 					return NewPermissionDeniedResponse(), nil
 				}
 			}
-
-			affectedFiles := collectAffectedFiles(edit)
 
 			if files != nil && sessionID != "" {
 				for _, path := range affectedFiles {
@@ -120,4 +117,32 @@ func NewRenameTool(
 			return fantasy.NewTextResponse(text), nil
 		},
 	)
+}
+
+// RenamePermissionsParams carries the files a rename touches into the
+// permission dialog.
+type RenamePermissionsParams struct {
+	Symbol        string   `json:"symbol"`
+	NewName       string   `json:"new_name"`
+	AffectedFiles []string `json:"affected_files"`
+}
+
+// renamePermissionRequest builds the prompt for a rename. The grant key is
+// the rename itself, not the file or the tool: without it one "allow for
+// this session" approves every later rename of any symbol.
+func renamePermissionRequest(sessionID, callID, symbolPath string, params RenameParams, affectedFiles []string) permission.CreatePermissionRequest {
+	return permission.CreatePermissionRequest{
+		SessionID:   sessionID,
+		Path:        symbolPath,
+		ToolCallID:  callID,
+		ToolName:    RenameToolName,
+		Action:      "rename",
+		GrantKey:    params.Symbol + "->" + params.NewName,
+		Description: fmt.Sprintf("Rename '%s' to '%s' in %d file(s): %s", params.Symbol, params.NewName, len(affectedFiles), strings.Join(affectedFiles, ", ")),
+		Params: RenamePermissionsParams{
+			Symbol:        params.Symbol,
+			NewName:       params.NewName,
+			AffectedFiles: affectedFiles,
+		},
+	}
 }

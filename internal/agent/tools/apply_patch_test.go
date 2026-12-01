@@ -3,12 +3,15 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"charm.land/fantasy"
+	"github.com/charmbracelet/crush/internal/permission"
+	"github.com/charmbracelet/crush/internal/pubsub"
 	"github.com/stretchr/testify/require"
 )
 
@@ -178,6 +181,174 @@ func TestApplyPatchMovesAFile(t *testing.T) {
 
 	_, err := os.Stat(f.path("from.txt"))
 	require.True(t, os.IsNotExist(err), "the source of a move must be gone")
+}
+
+// A move writes a second path, and that destination can lie outside the
+// workspace whose grant covered the source, so it needs its own prompt.
+func TestApplyPatchAsksPermissionForAMoveOutsideTheWorkingDir(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "from.txt"), []byte("alpha\n"), 0o644))
+	outside := filepath.Join(t.TempDir(), "to.txt")
+
+	permissions := &countingPermissionService{
+		mockViewPermissionService: mockViewPermissionService{
+			Broker: pubsub.NewBroker[permission.PermissionRequest](),
+		},
+	}
+	tool := NewApplyPatchTool(nil, permissions, &mockHistoryService{}, &mockEditFileTracker{lastRead: time.Now().Add(time.Second)}, dir)
+
+	input, err := json.Marshal(ApplyPatchParams{Patch: fmt.Sprintf(`*** Begin Patch
+*** Update File: from.txt
+*** Move to: %s
+@@
+ alpha
++BETA
+*** End Patch
+`, outside)})
+	require.NoError(t, err)
+
+	ctx := context.WithValue(t.Context(), SessionIDContextKey, "session")
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "call", Name: ApplyPatchToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.False(t, resp.IsError, resp.Content)
+	require.Len(t, permissions.requests, 2, "a move outside the workspace must be asked about")
+	require.Equal(t, dir, permissions.requests[0].Path, "the source inside the workspace is the workspace")
+	require.Equal(t, outside, permissions.requests[1].Path)
+	require.Equal(t, "write", permissions.requests[1].Action)
+
+	content, err := os.ReadFile(outside)
+	require.NoError(t, err)
+	require.Equal(t, "alpha\nBETA\n", string(content))
+}
+
+// A destination is checked by the place its path names, not by its text: a
+// directory inside the workspace that links to one outside is outside, so
+// the move needs its own prompt.
+func TestApplyPatchAsksPermissionForAMoveThroughALinkOutside(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "from.txt"), []byte("alpha\n"), 0o644))
+	outside := t.TempDir()
+	link := filepath.Join(dir, "linked")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	permissions := &countingPermissionService{
+		mockViewPermissionService: mockViewPermissionService{
+			Broker: pubsub.NewBroker[permission.PermissionRequest](),
+		},
+	}
+	tool := NewApplyPatchTool(nil, permissions, &mockHistoryService{}, &mockEditFileTracker{lastRead: time.Now().Add(time.Second)}, dir)
+
+	destination := filepath.Join(link, "to.txt")
+	input, err := json.Marshal(ApplyPatchParams{Patch: fmt.Sprintf(`*** Begin Patch
+*** Update File: from.txt
+*** Move to: %s
+@@
+ alpha
++BETA
+*** End Patch
+`, destination)})
+	require.NoError(t, err)
+
+	ctx := context.WithValue(t.Context(), SessionIDContextKey, "session")
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "call", Name: ApplyPatchToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.False(t, resp.IsError, resp.Content)
+	require.Len(t, permissions.requests, 2, "a move through a link out of the workspace must be asked about")
+	params, ok := permissions.requests[1].Params.(EditPermissionsParams)
+	require.True(t, ok)
+	require.Equal(t, destination, params.FilePath)
+
+	content, err := os.ReadFile(filepath.Join(outside, "to.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "alpha\nBETA\n", string(content))
+}
+
+// A move that stays inside the workspace is covered by the prompt on the
+// source, so it asks once.
+func TestApplyPatchAsksOnceForAMoveInsideTheWorkingDir(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "from.txt"), []byte("alpha\n"), 0o644))
+
+	permissions := &countingPermissionService{
+		mockViewPermissionService: mockViewPermissionService{
+			Broker: pubsub.NewBroker[permission.PermissionRequest](),
+		},
+	}
+	tool := NewApplyPatchTool(nil, permissions, &mockHistoryService{}, &mockEditFileTracker{lastRead: time.Now().Add(time.Second)}, dir)
+
+	input, err := json.Marshal(ApplyPatchParams{Patch: `*** Begin Patch
+*** Update File: from.txt
+*** Move to: to.txt
+@@
+ alpha
++BETA
+*** End Patch
+`})
+	require.NoError(t, err)
+
+	ctx := context.WithValue(t.Context(), SessionIDContextKey, "session")
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "call", Name: ApplyPatchToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.False(t, resp.IsError, resp.Content)
+	require.Len(t, permissions.requests, 1, "a move inside the workspace must not ask twice")
+}
+
+// Two sections naming one file both plan from the file on disk, so the
+// second write would silently drop the first one's change.
+func TestApplyPatchRefusesTwoSectionsForOneFile(t *testing.T) {
+	t.Parallel()
+
+	f := newApplyPatchFixture(t)
+	f.write(t, "twice.txt", "alpha\nbeta\n")
+
+	resp := f.run(t, `*** Begin Patch
+*** Update File: twice.txt
+@@
+ alpha
++first
+*** Update File: twice.txt
+@@
+ beta
++second
+*** End Patch
+`)
+	require.True(t, resp.IsError)
+	require.Contains(t, resp.Content, "twice.txt")
+	require.Equal(t, "alpha\nbeta\n", f.read(t, "twice.txt"), "a refused patch writes nothing")
+}
+
+// A destination that another section also names is the same collision: the
+// planned move and the added file would fight over one path.
+func TestApplyPatchRefusesAMoveOntoAnotherSection(t *testing.T) {
+	t.Parallel()
+
+	f := newApplyPatchFixture(t)
+	f.write(t, "from.txt", "alpha\n")
+
+	resp := f.run(t, `*** Begin Patch
+*** Update File: from.txt
+*** Move to: to.txt
+@@
+ alpha
++BETA
+*** Add File: to.txt
++other
+*** End Patch
+`)
+	require.True(t, resp.IsError)
+	require.Contains(t, resp.Content, "to.txt")
+	require.Equal(t, "alpha\n", f.read(t, "from.txt"))
+
+	_, err := os.Stat(f.path("to.txt"))
+	require.True(t, os.IsNotExist(err), "a refused patch must not create the destination")
 }
 
 func TestApplyPatchContextMismatchLeavesTheFileAlone(t *testing.T) {

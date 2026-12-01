@@ -13,6 +13,8 @@ import (
 	"charm.land/fantasy"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/home"
+	"github.com/charmbracelet/crush/internal/permission"
+	"github.com/charmbracelet/crush/internal/pubsub"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,7 +34,7 @@ func TestGrepToolAnswersNoMatchesFound(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello"), 0o644))
 
-	tool := NewGrepTool(dir, config.ToolGrep{})
+	tool := NewGrepTool(&mockPermissionService{}, dir, config.ToolGrep{})
 	input, err := json.Marshal(GrepParams{Pattern: "absent-pattern"})
 	require.NoError(t, err)
 
@@ -58,7 +60,7 @@ func TestGrepToolReportsTotalMatchesBeforeCap(t *testing.T) {
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "many.txt"), []byte(content.String()), 0o644))
 
-	tool := NewGrepTool(dir, config.ToolGrep{})
+	tool := NewGrepTool(&mockPermissionService{}, dir, config.ToolGrep{})
 	input, err := json.Marshal(GrepParams{Pattern: "match line"})
 	require.NoError(t, err)
 
@@ -525,11 +527,14 @@ func TestGrepToolExpandsHomeDirectory(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(filepath.Join(home.Dir(), "tilde-grep.txt"), []byte("needle"), 0o644))
 
-	tool := NewGrepTool(t.TempDir(), config.ToolGrep{})
+	tool := NewGrepTool(&mockPermissionService{}, t.TempDir(), config.ToolGrep{})
 	input, err := json.Marshal(GrepParams{Pattern: "needle", Path: "~"})
 	require.NoError(t, err)
 
-	resp, err := tool.Run(context.Background(), fantasy.ToolCall{
+	// A home directory search is outside the workspace, so it needs a
+	// session to ask about.
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+	resp, err := tool.Run(ctx, fantasy.ToolCall{
 		ID:    "test-call",
 		Name:  GrepToolName,
 		Input: string(input),
@@ -537,4 +542,55 @@ func TestGrepToolExpandsHomeDirectory(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, resp.IsError)
 	require.Contains(t, resp.Content, "needle")
+}
+
+// Grep searched anywhere without the prompt view and ls ask for, so a grant
+// on the workspace also covered the rest of the disk.
+func TestGrepToolPromptsForAPathOutsideTheWorkspace(t *testing.T) {
+	t.Parallel()
+
+	workingDir := t.TempDir()
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "notes.txt"), []byte("needle\n"), 0o644))
+
+	permissions := &countingPermissionService{
+		mockViewPermissionService: mockViewPermissionService{
+			Broker: pubsub.NewBroker[permission.PermissionRequest](),
+		},
+	}
+	tool := NewGrepTool(permissions, workingDir, config.ToolGrep{})
+	input, err := json.Marshal(GrepParams{Pattern: "needle", Path: outside})
+	require.NoError(t, err)
+
+	ctx := context.WithValue(t.Context(), SessionIDContextKey, "test-session")
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "grep-outside", Name: GrepToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.False(t, resp.IsError, resp.Content)
+	require.Len(t, permissions.requests, 1, "a search outside the workspace must be asked about")
+	require.Equal(t, outside, permissions.requests[0].Path)
+	require.Equal(t, "search", permissions.requests[0].Action)
+	require.Contains(t, resp.Content, "needle")
+}
+
+// The same search inside the workspace asks nothing.
+func TestGrepToolDoesNotPromptForTheWorkspace(t *testing.T) {
+	t.Parallel()
+
+	workingDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workingDir, "notes.txt"), []byte("needle\n"), 0o644))
+
+	permissions := &countingPermissionService{
+		mockViewPermissionService: mockViewPermissionService{
+			Broker: pubsub.NewBroker[permission.PermissionRequest](),
+		},
+	}
+	tool := NewGrepTool(permissions, workingDir, config.ToolGrep{})
+	input, err := json.Marshal(GrepParams{Pattern: "needle", Path: workingDir})
+	require.NoError(t, err)
+
+	ctx := context.WithValue(t.Context(), SessionIDContextKey, "test-session")
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "grep-inside", Name: GrepToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.False(t, resp.IsError, resp.Content)
+	require.Empty(t, permissions.requests, "a search inside the workspace must not prompt")
 }

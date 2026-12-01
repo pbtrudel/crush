@@ -86,6 +86,27 @@ func (bs *BackgroundShell) SetSessionID(sessionID string) {
 	bs.sessionID = sessionID
 }
 
+// AttachSession attaches the owning session to a job that outlived its
+// foreground window, and reports whether it was still running to take it. A
+// job that already finished has decided whether to announce its completion,
+// so the caller must answer its output inline instead of promising a notice
+// that will not come.
+func (bs *BackgroundShell) AttachSession(sessionID string) bool {
+	// finishMu is the lock the job's own goroutine takes to mark itself
+	// finished, so taking it decides the race: either the session lands
+	// before that mark and the goroutine sees it, or the mark lands first
+	// and the attach is refused.
+	bs.finishMu.Lock()
+	defer bs.finishMu.Unlock()
+	if bs.finished {
+		return false
+	}
+	bs.sessionMu.Lock()
+	defer bs.sessionMu.Unlock()
+	bs.sessionID = sessionID
+	return true
+}
+
 func (bs *BackgroundShell) session() string {
 	bs.sessionMu.RLock()
 	defer bs.sessionMu.RUnlock()

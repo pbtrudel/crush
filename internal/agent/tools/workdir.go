@@ -1,6 +1,10 @@
 package tools
 
-import "context"
+import (
+	"context"
+	"path/filepath"
+	"strings"
+)
 
 type workingDirKey struct{}
 
@@ -39,4 +43,22 @@ func WithTaskWorktree(ctx context.Context) context.Context {
 func InTaskWorktree(ctx context.Context) bool {
 	in, _ := ctx.Value(taskWorktreeKey{}).(bool)
 	return in
+}
+
+// outsideWorkingDir reports whether path lies outside workingDir. It compares
+// the places the two paths name, not their text: a link inside the workspace
+// that points out of it is outside, and a workspace reached through a link
+// must not make everything in it look like an escape. A path it cannot
+// resolve counts as outside, so the call is asked about rather than allowed.
+func outsideWorkingDir(workingDir, path string) bool {
+	absWorkingDir, err := filepath.Abs(workingDir)
+	if err != nil {
+		return true
+	}
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return true
+	}
+	relPath, err := filepath.Rel(resolveSymlinks(absWorkingDir), resolveSymlinks(absPath))
+	return err != nil || strings.HasPrefix(relPath, "..")
 }

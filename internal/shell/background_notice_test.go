@@ -81,7 +81,7 @@ func TestBackgroundJobSessionAttachedLateStillNotifies(t *testing.T) {
 
 	// The job outlived the foreground window, so the tool layer attaches the
 	// session after the fact and its completion must still be announced.
-	bgShell.SetSessionID("session-late")
+	require.True(t, bgShell.AttachSession("session-late"), "a running job must take a session")
 	require.NoError(t, os.WriteFile(release, nil, 0o644))
 
 	deadline := time.After(5 * time.Second)
@@ -97,6 +97,35 @@ func TestBackgroundJobSessionAttachedLateStillNotifies(t *testing.T) {
 			t.Fatal("timed out waiting for the late-attached session notice")
 		}
 	}
+}
+
+// A job that already decided its completion must refuse a late session:
+// its output was answered inline, so no notice may follow.
+func TestAttachSessionRefusesAFinishedJob(t *testing.T) {
+	t.Parallel()
+
+	manager := newBackgroundShellManager()
+	job, err := manager.Start(t.Context(), nil, t.TempDir(), nil, "echo done", "", testMaxJobs)
+	require.NoError(t, err)
+	job.Wait()
+
+	require.False(t, job.AttachSession("session-late"), "a finished job has already decided its completion")
+	require.Empty(t, job.session(), "a refused attach must not record the session")
+}
+
+// A running job takes the session, so its completion is announced.
+func TestAttachSessionTakesARunningJobsSession(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	manager := newBackgroundShellManager()
+	job, err := manager.Start(ctx, nil, t.TempDir(), nil, "sleep 30", "", testMaxJobs)
+	require.NoError(t, err)
+	require.True(t, job.AttachSession("session-attached"))
+	require.Equal(t, "session-attached", job.session())
+	require.NoError(t, manager.Kill(ctx, job.ID))
 }
 
 func TestBackgroundJobAwaitedSuppressesNotice(t *testing.T) {

@@ -63,7 +63,7 @@ INSERT INTO read_files (
 ) VALUES (
     ?,
     ?,
-    strftime('%s', 'now')
+    CAST(unixepoch('subsec') * 1000 AS INTEGER)
 ) ON CONFLICT(path, session_id) DO UPDATE SET
     read_at = excluded.read_at
 `
@@ -73,6 +73,8 @@ type RecordFileReadParams struct {
 	Path      string `json:"path"`
 }
 
+// Milliseconds since the epoch: a read and a write in the same second have
+// to stay apart.
 func (q *Queries) RecordFileRead(ctx context.Context, arg RecordFileReadParams) error {
 	_, err := q.exec(ctx, q.recordFileReadStmt, recordFileRead, arg.SessionID, arg.Path)
 	return err

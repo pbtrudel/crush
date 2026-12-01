@@ -206,6 +206,44 @@ func TestWriteRefusesAWriteTheFileChangedUnder(t *testing.T) {
 	require.Equal(t, "external\n", string(b), "the change made during the prompt must stand")
 }
 
+// The read guard used whole seconds on both sides, so a write by something
+// else in the same second as the session's read looked like no change at all.
+func TestWriteRefusesAChangeFromTheSameSecondAsTheRead(t *testing.T) {
+	t.Parallel()
+
+	workingDir := t.TempDir()
+	filePath := filepath.Join(workingDir, "f.go")
+	require.NoError(t, os.WriteFile(filePath, []byte("external\n"), 0o644))
+
+	// Pin the modification time instead of trusting the filesystem to
+	// keep a fraction: the change has to fall later in the same second
+	// the session read the file.
+	readAt := time.Date(2024, time.March, 1, 10, 30, 0, 0, time.UTC)
+	touchedAt := readAt.Add(500 * time.Millisecond)
+	require.NoError(t, os.Chtimes(filePath, touchedAt, touchedAt))
+
+	info, err := os.Stat(filePath)
+	require.NoError(t, err)
+	if info.ModTime().Truncate(time.Second).Equal(info.ModTime()) {
+		t.Skip("this filesystem keeps whole-second modification times")
+	}
+
+	tracker := &mockEditFileTracker{lastRead: readAt}
+
+	ctx := context.WithValue(t.Context(), SessionIDContextKey, "test-session")
+	tool := NewWriteTool(nil, &mockPermissionService{}, &mockHistoryService{}, tracker, workingDir)
+	input, err := json.Marshal(WriteParams{FilePath: filePath, Content: "mine\n"})
+	require.NoError(t, err)
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "test-call", Name: WriteToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.True(t, resp.IsError)
+	require.Contains(t, resp.Content, "modified since it was last read")
+
+	b, err := os.ReadFile(filePath)
+	require.NoError(t, err)
+	require.Equal(t, "external\n", string(b), "a change in the read's own second must stand")
+}
+
 // A file that did not exist when the tool looked and does when the prompt
 // closes is the same race: writing would erase what was created meanwhile.
 func TestWriteRefusesAFileCreatedWhileAwaitingPermission(t *testing.T) {
