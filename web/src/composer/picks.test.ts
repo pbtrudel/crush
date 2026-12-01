@@ -12,6 +12,7 @@ function deps(api: Partial<ComposerApi>, askArgs = vi.fn(), pending = () => fals
   const runSettled = vi.fn()
   const toasts = createToasts()
   const runAction = vi.fn(async () => true)
+  const runSystem = vi.fn()
   // settle stands in for the container: the real one chooses between the
   // editor and the pick's stored draft from the live view.
   const settle = vi.fn((into: PickEditor, _token: string) => into.replace(null))
@@ -26,9 +27,10 @@ function deps(api: Partial<ComposerApi>, askArgs = vi.fn(), pending = () => fals
     runSucceeded,
     runSettled,
     runAction,
+    runSystem,
     settle,
   }
-  return { ...pick, toasts, opened, runStarted, runSucceeded, runSettled, runAction, settle }
+  return { ...pick, toasts, opened, runStarted, runSucceeded, runSettled, runAction, runSystem, settle }
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -193,6 +195,15 @@ describe('handlePick', () => {
     const chip = editor(false)
     handlePick({ kind: 'skill', name: 'go-tests' }, chip, deps({}))
     expect(chip.replace).toHaveBeenCalledWith({ kind: 'skill', name: 'go-tests' })
+  })
+
+  it('clears the trigger and runs a System command at once', () => {
+    const into = { replace: vi.fn(() => true), token: () => '/reload' }
+    const d = deps({})
+    handlePick({ kind: 'system', command: 'reload_config' }, into, d)
+    expect(into.replace).toHaveBeenCalledWith(null)
+    expect(d.runSystem).toHaveBeenCalledWith('reload_config')
+    expect(d.runAction).not.toHaveBeenCalled()
   })
 
   it('puts a text-taking action in a leading chip at once', () => {

@@ -971,6 +971,33 @@ describe('ComposerContainer', () => {
     })
   }
 
+  it('runs a System command from the / menu under its TUI name and clears the trigger', async () => {
+    const { client, store, calls } = commandSetup([])
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/reload')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    const options = await within(list).findAllByRole('option')
+    expect(options[0]).toHaveTextContent('Reload Configuration')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(calls.some((call) => call.path === '/api/config/reload')).toBe(true))
+    expect(calls.find((call) => call.path === '/api/config/reload')?.method).toBe('POST')
+    await waitFor(() => expect(readDraft(editorIn(box()))).toEqual(emptyDraft))
+  })
+
+  it('opens the model picker from the / menu', async () => {
+    const { client, store } = commandSetup([], {
+      'GET /api/providers': new Response(JSON.stringify({ choices: [] }), { status: 200 }),
+    })
+    render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)
+    await waitFor(() => expect(box()).toHaveAttribute('data-extras', extrasMarker))
+    typeText(box(), '/model')
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    await within(list).findAllByRole('option')
+    pressKey(box(), 'Enter')
+    await waitFor(() => expect(screen.getByRole('searchbox', { name: 'Search models' })).toHaveFocus())
+  })
+
   it('asks for a command argument over the editor and runs it', async () => {
     const { client, store, calls } = commandSetup([fixCommand])
     render(<ComposerContainer sessionId="s1" client={client} store={store} storage={memoryStorage()} />)

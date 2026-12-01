@@ -77,6 +77,13 @@ export type PromptResponse = z.infer<typeof promptResponseSchema>
 
 export type PermissionMode = 'normal' | 'yolo' | 'sysadmin'
 
+// remoteControlStateSchema is what the terminal's Discord bridge toggle
+// left: off, starting (the terminal shows the thread link once it is up),
+// or other_session (the terminal shows another session, and the bridge
+// follows the terminal's).
+const remoteControlStateSchema = z.enum(['off', 'starting', 'other_session'])
+export type RemoteControlState = z.infer<typeof remoteControlStateSchema>
+
 // PromptPayload is one send: the text the agent reads, the files the person
 // attached, and the workspace paths their @ mentions name.
 export interface PromptPayload {
@@ -123,6 +130,7 @@ export interface ComposerApi {
   summarize(sessionId: string): Promise<void>
   exportSession(sessionId: string): Promise<string>
   automation(sessionId: string, name: 'goal' | 'loop', args: string): Promise<string>
+  remoteControl(sessionId: string): Promise<RemoteControlState>
   addNote(sessionId: string, text: string): Promise<void>
   ask(sessionId: string, question: string): Promise<string>
   runShell(sessionId: string, command: string): Promise<string>
@@ -239,6 +247,10 @@ export function createComposerApi(client: ApiClient): ComposerApi {
       z
         .object({ reply: z.string() })
         .parse(await client.send('POST', session(sessionId, 'automation'), { name, args }, quick)).reply,
+    remoteControl: async (sessionId) =>
+      z
+        .object({ state: remoteControlStateSchema })
+        .parse(await client.send('POST', session(sessionId, 'remote-control'), {}, quick)).state,
     addNote: async (sessionId, text) => {
       await client.send('POST', session(sessionId, 'notes'), { text }, quick)
     },

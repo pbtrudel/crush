@@ -215,6 +215,18 @@ crush --continue
 				return "", ctx.Err()
 			}
 		})
+		webCtl.SetOnRemoteControl(func(ctx context.Context, sessionID string) (string, error) {
+			// The TUI holds the Discord bridge, so it runs the same toggle
+			// as its palette and answers the state it left.
+			reply := make(chan string, 1)
+			go func() { program.Send(ui.WebRemoteControlMsg{SessionID: sessionID, Reply: reply}) }()
+			select {
+			case state := <-reply:
+				return state, nil
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		})
 		webCtl.SetOnStopped(func(reason string) {
 			go func() { program.Send(ui.WebStoppedMsg{Reason: reason}) }()
 		})

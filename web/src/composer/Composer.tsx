@@ -99,6 +99,9 @@ export interface ComposerProps {
   // another stayed open (the plan handoff over a side answer): the editor
   // takes the focus back just as it does when the last card closes.
   focusEditor?: number
+  // fileRequest is a counter: each change opens the file chooser, as the
+  // / menu's Open File Picker does.
+  fileRequest?: number
   // concealed hides the composer while an approval or question card
   // stands in for it. It is a class, never an unmount: the editor keeps
   // its draft, its selection, its attachments and its undo history.
@@ -176,6 +179,7 @@ export default function Composer({
   above,
   onEscape,
   focusEditor,
+  fileRequest,
   concealed = false,
 }: ComposerProps) {
   const { editor, draft, clear, replace, forget } = useComposerEditor(storage, sessionId)
@@ -192,6 +196,14 @@ export default function Composer({
   const dragDepth = useRef(0)
   const fileInput = useRef<HTMLInputElement>(null)
   const nextFileId = useRef(0)
+  const seenFileRequest = useRef(fileRequest)
+  useEffect(() => {
+    if (fileRequest === undefined || fileRequest === seenFileRequest.current) {
+      return
+    }
+    seenFileRequest.current = fileRequest
+    fileInput.current?.click()
+  }, [fileRequest])
 
   const writeFiles = useCallback((next: PendingFile[]) => {
     filesRef.current = next

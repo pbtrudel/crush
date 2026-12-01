@@ -1,7 +1,7 @@
 import { errorText, type Toasts } from '../app/toasts'
 import { actionSpecs } from './actions'
 import type { CommandArgument, ComposerApi } from './api'
-import type { ActionId, ComposerPick, PickEditor } from './triggers/types'
+import type { ActionId, ComposerPick, PickEditor, SystemCommandId } from './triggers/types'
 
 // ArgsRequest asks the argument form for a command's values, and runs it
 // with them.
@@ -37,6 +37,8 @@ export interface PickDeps {
   // says it went through; the trigger is removed only then, so a refused
   // action leaves the draft as the person wrote it.
   runAction(id: ActionId, text: string): Promise<boolean>
+  // runSystem runs a System command, which takes no text.
+  runSystem(id: SystemCommandId): void
   // settle removes a run's typed trigger from the draft it was picked in.
   // The editor is the live one: a pick that finishes after a session
   // switch settles in the pick's own session instead.
@@ -119,6 +121,12 @@ export function handlePick(pick: ComposerPick, editor: PickEditor, deps: PickDep
         pick.prompt.args,
         (sessionId, values) => deps.api.runMcpPrompt(sessionId, pick.prompt, values),
       )
+      return
+    case 'system':
+      // A System command opens a dialog or flips a setting; nothing of it
+      // belongs in the draft, so its trigger goes at once.
+      editor.replace(null)
+      deps.runSystem(pick.command)
       return
     case 'action': {
       // A text-taking action leaves a leading chip; Enter dispatches the

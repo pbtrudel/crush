@@ -101,12 +101,14 @@ describe('createComposerApi', () => {
     const { api, calls } = fake({
       'POST /api/sessions/s1/export': { path: '/repo/session.md' },
       'POST /api/sessions/s1/automation': { reply: 'Goal set.' },
+      'POST /api/sessions/s1/remote-control': { state: 'starting' },
       'POST /api/sessions/s1/ask': { answer: 'Recursive descent.' },
       'POST /api/sessions': { id: 's9', title: 'New Session' },
     })
     expect(await api.exportSession('s1')).toBe('/repo/session.md')
     expect(await api.automation('s1', 'goal', 'ship it')).toBe('Goal set.')
     expect(calls.at(-1)?.body).toEqual({ name: 'goal', args: 'ship it' })
+    expect(await api.remoteControl('s1')).toBe('starting')
     expect(await api.ask('s1', 'How?')).toBe('Recursive descent.')
     expect(await api.createSession()).toBe('s9')
   })
@@ -221,6 +223,7 @@ describe('composer deadlines', () => {
       ['summarize', (api) => api.summarize('s1')],
       ['exportSession', (api) => api.exportSession('s1')],
       ['automation', (api) => api.automation('s1', 'goal', 'ship it')],
+      ['remoteControl', (api) => api.remoteControl('s1')],
       ['addNote', (api) => api.addNote('s1', 'buy milk')],
     ]
     for (const [name, run] of routes) {

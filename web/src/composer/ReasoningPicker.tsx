@@ -64,14 +64,16 @@ export interface ReasoningPickerProps {
   // then has already written a newer model, so the answer is dropped.
   generation(): number
   onModel(info: ModelInfo): void
+  // openRequest opens the menu each time it changes.
+  openRequest?: number
 }
 
 // ReasoningPicker offers the model's reasoning effort, or its think switch
 // for a model that reasons without levels. It is the same popover as the
 // model picker: Escape is taken only while the panel is open, the radios
 // commit on a click, Enter or Space, and the arrows only preview.
-export default function ReasoningPicker({ model, api, generation, onModel }: ReasoningPickerProps) {
-  const popover = usePopover()
+export default function ReasoningPicker({ model, api, generation, onModel, openRequest }: ReasoningPickerProps) {
+  const popover = usePopover(openRequest)
   const toasts = useToasts()
   const panelId = useId()
   const arrows = useRadioArrows(`${panelId}-effort`)

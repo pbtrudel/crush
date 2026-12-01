@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -78,6 +79,21 @@ const SessionChoiceContext = createContext<() => void>(() => undefined)
 // nothing.
 export function useSessionChoice(): () => void {
   return useContext(SessionChoiceContext)
+}
+
+// SidebarControl is what the / menu's Sessions and Toggle Sidebar reach:
+// the frame's own drawer and collapse state. Outside a frame there is none.
+export interface SidebarControl {
+  toggleSidebar(): void
+  // showSessions unfolds the sidebar, or opens the drawer, and puts the
+  // focus in the session list.
+  showSessions(): void
+}
+
+const SidebarControlContext = createContext<SidebarControl | null>(null)
+
+export function useSidebarControl(): SidebarControl | null {
+  return useContext(SidebarControlContext)
 }
 
 const narrowQuery = '(max-width: 767px)'
@@ -320,6 +336,32 @@ export default function AppFrame({
     queueMicrotask(() => land(rightToggle()))
   }
 
+  // sessionsAsk counts Sessions commands in a wide frame: the effect below
+  // focuses the list once the render that unfolds it has committed. A
+  // narrow frame's drawer focuses its first control itself.
+  const [sessionsAsk, setSessionsAsk] = useState(0)
+  const sidebarControl = useMemo<SidebarControl>(
+    () => ({
+      toggleSidebar: () => (narrow ? setDrawerOpen((open) => !open) : setCollapsed((value) => !value)),
+      showSessions: () => {
+        if (narrow) {
+          setDrawerOpen(true)
+          return
+        }
+        setCollapsed(false)
+        setSessionsAsk((count) => count + 1)
+      },
+    }),
+    [narrow],
+  )
+  useEffect(() => {
+    if (sessionsAsk === 0) {
+      return
+    }
+    const list = panel.current?.querySelector<HTMLElement>('nav')
+    ;(list?.querySelector<HTMLElement>(focusableSelector) ?? list)?.focus()
+  }, [sessionsAsk])
+
   const drawerModal = narrow && drawerOpen
   // Ruling R15: the panel takes a column only while the window holds the
   // sidebar (its width, or the rail), the conversation's 400 px, the
@@ -488,114 +530,116 @@ export default function AppFrame({
 
   return (
     <SessionChoiceContext.Provider value={chooseSession}>
-      <div className={styles.app}>
-        {/* Below the breakpoint the drawer's own toggle is hidden with the
-            panel, so a bare top bar carries the opener. Above it nothing
-            sits over the columns: the banner row is gone (M6). */}
-        {narrow ? (
-          <div className={styles.topbar} data-topbar="">
-            <button
-              ref={opener}
-              type="button"
-              className={styles.opener}
-              onClick={() => setDrawerOpen(true)}
-              aria-label="Open sidebar"
-              aria-controls={panelId}
-              aria-expanded={drawerOpen}
-            >
-              »
-            </button>
-          </div>
-        ) : null}
-        {status}
-        <div
-          ref={frame}
-          className={styles.frame}
-          data-testid="app-frame"
-          data-collapsed={collapsed ? 'true' : 'false'}
-          data-drawer={drawerOpen ? 'true' : 'false'}
-          data-right-overlay={rightOverlay ? 'true' : 'false'}
-        >
-          <div
-            ref={panel}
-            id={panelId}
-            data-testid="sidebar-panel"
-            className={clsx(styles.sidebar, collapsed && !narrow && styles.rail, narrow && drawerOpen && styles.drawer)}
-            tabIndex={-1}
-            role={drawerModal ? 'dialog' : undefined}
-            aria-modal={drawerModal ? true : undefined}
-            aria-label={drawerModal ? 'Sessions' : undefined}
-          >
-            <button
-              type="button"
-              className={styles.collapse}
-              onClick={() => (narrow ? closeDrawer() : setCollapsed((value) => !value))}
-              aria-label={narrow ? 'Close sidebar' : collapsed ? 'Open sidebar' : 'Collapse sidebar'}
-              aria-expanded={narrow ? drawerOpen : !collapsed}
-              aria-controls={panelId}
-            >
-              {narrow ? '«' : collapsed ? '»' : '«'}
-            </button>
-            {sidebarHidden ? null : sidebar}
-            {foot === undefined ? null : (
-              <div className={styles.foot} data-rail={collapsed && !narrow ? 'true' : 'false'}>
-                {foot}
-              </div>
-            )}
-          </div>
-          <div
-            className={styles.resizer}
-            role="separator"
-            aria-label="Resize sidebar"
-            aria-orientation="vertical"
-            onPointerDown={startResize}
-          />
-          {/* tabIndex lets a dismissed alert move focus to the region it
-              left behind instead of dropping it to the body. */}
-          <main ref={main} className={styles.center} tabIndex={-1} {...inert}>
-            {children}
-          </main>
-          {hasRight ? (
-            <>
-              <div
-                className={styles.rightResizer}
-                role="separator"
-                aria-label="Resize side panel"
-                aria-orientation="vertical"
-                aria-valuemin={rightMinWidth}
-                aria-valuemax={rightMax}
-                aria-valuenow={rightNow}
-                tabIndex={0}
-                onPointerDown={startRightResize}
-                onKeyDown={resizeRightFromKey}
-              />
-              <aside
-                ref={aside}
-                id={rightId}
-                className={styles.right}
-                aria-label="Side panel"
-                data-overlay={rightOverlay ? 'true' : 'false'}
-                tabIndex={-1}
+      <SidebarControlContext.Provider value={sidebarControl}>
+        <div className={styles.app}>
+          {/* Below the breakpoint the drawer's own toggle is hidden with the
+              panel, so a bare top bar carries the opener. Above it nothing
+              sits over the columns: the banner row is gone (M6). */}
+          {narrow ? (
+            <div className={styles.topbar} data-topbar="">
+              <button
+                ref={opener}
+                type="button"
+                className={styles.opener}
+                onClick={() => setDrawerOpen(true)}
+                aria-label="Open sidebar"
+                aria-controls={panelId}
+                aria-expanded={drawerOpen}
               >
-                {rightOverlay && onRightDismiss !== undefined ? (
-                  <div className={styles.rightHead}>
-                    <button
-                      type="button"
-                      className={styles.rightClose}
-                      data-overlay-close=""
-                      aria-label="Close the side panel"
-                      onClick={closeRightOverlay}
-                    >
-                      Close
-                    </button>
-                  </div>
-                ) : null}
-                {right}
-              </aside>
-            </>
+                »
+              </button>
+            </div>
           ) : null}
+          {status}
+          <div
+            ref={frame}
+            className={styles.frame}
+            data-testid="app-frame"
+            data-collapsed={collapsed ? 'true' : 'false'}
+            data-drawer={drawerOpen ? 'true' : 'false'}
+            data-right-overlay={rightOverlay ? 'true' : 'false'}
+          >
+            <div
+              ref={panel}
+              id={panelId}
+              data-testid="sidebar-panel"
+              className={clsx(styles.sidebar, collapsed && !narrow && styles.rail, narrow && drawerOpen && styles.drawer)}
+              tabIndex={-1}
+              role={drawerModal ? 'dialog' : undefined}
+              aria-modal={drawerModal ? true : undefined}
+              aria-label={drawerModal ? 'Sessions' : undefined}
+            >
+              <button
+                type="button"
+                className={styles.collapse}
+                onClick={() => (narrow ? closeDrawer() : setCollapsed((value) => !value))}
+                aria-label={narrow ? 'Close sidebar' : collapsed ? 'Open sidebar' : 'Collapse sidebar'}
+                aria-expanded={narrow ? drawerOpen : !collapsed}
+                aria-controls={panelId}
+              >
+                {narrow ? '«' : collapsed ? '»' : '«'}
+              </button>
+              {sidebarHidden ? null : sidebar}
+              {foot === undefined ? null : (
+                <div className={styles.foot} data-rail={collapsed && !narrow ? 'true' : 'false'}>
+                  {foot}
+                </div>
+              )}
+            </div>
+            <div
+              className={styles.resizer}
+              role="separator"
+              aria-label="Resize sidebar"
+              aria-orientation="vertical"
+              onPointerDown={startResize}
+            />
+            {/* tabIndex lets a dismissed alert move focus to the region it
+                left behind instead of dropping it to the body. */}
+            <main ref={main} className={styles.center} tabIndex={-1} {...inert}>
+              {children}
+            </main>
+            {hasRight ? (
+              <>
+                <div
+                  className={styles.rightResizer}
+                  role="separator"
+                  aria-label="Resize side panel"
+                  aria-orientation="vertical"
+                  aria-valuemin={rightMinWidth}
+                  aria-valuemax={rightMax}
+                  aria-valuenow={rightNow}
+                  tabIndex={0}
+                  onPointerDown={startRightResize}
+                  onKeyDown={resizeRightFromKey}
+                />
+                <aside
+                  ref={aside}
+                  id={rightId}
+                  className={styles.right}
+                  aria-label="Side panel"
+                  data-overlay={rightOverlay ? 'true' : 'false'}
+                  tabIndex={-1}
+                >
+                  {rightOverlay && onRightDismiss !== undefined ? (
+                    <div className={styles.rightHead}>
+                      <button
+                        type="button"
+                        className={styles.rightClose}
+                        data-overlay-close=""
+                        aria-label="Close the side panel"
+                        onClick={closeRightOverlay}
+                      >
+                        Close
+                      </button>
+                    </div>
+                  ) : null}
+                  {right}
+                </aside>
+              </>
+            ) : null}
+          </div>
         </div>
-      </div>
+      </SidebarControlContext.Provider>
     </SessionChoiceContext.Provider>
   )
 }

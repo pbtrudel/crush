@@ -5,6 +5,12 @@ import type { ModelInfo } from '../api/wire'
 import { errorText, useToasts } from '../app/toasts'
 import { isTurnActive } from '../chat/toolStatus'
 import { useSignIn } from '../interactions/signin/launcher'
+import { useSidebarControl } from '../layout/AppFrame'
+import { useSessionPanel } from '../panel/control'
+import { presentationOf } from '../panel/visibility'
+import { createSettingsApi } from '../settings/api'
+import { useSettings } from '../settings/launcher'
+import { sessionActions } from '../sidebar/actions'
 import { shellRunFor, visibleMessages, type AppState, type AppStore } from '../store/app'
 import { useStore, type Store } from '../store/store'
 import { ActionRefusal, actionSpecs, actionSource, refusal, runAction, startsTurn, type ActionResult } from './actions'
@@ -26,7 +32,8 @@ import SideAnswer from './SideAnswer'
 import { maxPromptMentions, mentionSource, skippedMentionsText } from './sources/mentions'
 import { commandSource, mcpPromptSource, skillSource } from './sources/slash'
 import { stopTurn } from './stop'
-import type { ActionId, ComposerPick, PickEditor } from './triggers/types'
+import { runSystem, systemSource, type SystemContext } from './systemCommands'
+import type { ActionId, ComposerPick, PickEditor, SystemCommandId } from './triggers/types'
 
 export interface ComposerContainerProps {
   sessionId: string | null
@@ -546,9 +553,59 @@ export default function ComposerContainer({
     [api, dispatch, ensureOpenSession, onSent, openedAfterSuccess, pending, runShell, sessionId, store, toasts],
   )
 
+  const settings = useSettings()
+  const panel = useSessionPanel()
+  const sidebar = useSidebarControl()
+  const settingsApi = useMemo(() => createSettingsApi(client), [client])
+  // The pickers and the file chooser open on a counter's change.
+  const [modelRequest, setModelRequest] = useState(0)
+  const [reasoningRequest, setReasoningRequest] = useState(0)
+  const [fileRequest, setFileRequest] = useState(0)
+  // systemContext is read when the menu asks, so a model or session change
+  // relabels the System group without rebuilding the sources.
+  const systemContext = useRef<SystemContext>({ hasSession: false, model: null, layout: false })
+  systemContext.current = { hasSession: sessionId !== null, model, layout: sidebar !== null }
+  const onSystem = useCallback(
+    (id: SystemCommandId) => {
+      void runSystem(id, {
+        toasts,
+        sessionId,
+        model,
+        permissionMode,
+        createSession: async () => (await sessionActions(client).create()).id,
+        selectSession: (id) => store.selectSession(id),
+        detach: () => settingsApi.detach(),
+        reloadConfig: () => settingsApi.reloadConfig(),
+        reloadSkills: () => settingsApi.reloadSkills(),
+        agentTeams: async () => (await settingsApi.config()).agent_teams,
+        setAgentTeams: (enabled) => settingsApi.setAgentTeams(enabled),
+        dockerMcp: async () => (await settingsApi.mcpServers()).docker,
+        setDockerMcp: (enabled) => settingsApi.setDockerMcp(enabled),
+        setThink: async (think) => store.applyModel(await api.setReasoning({ think })),
+        setPermissionMode: (mode) => api.setPermissionMode(mode),
+        initProject: () => settingsApi.initProject(),
+        remoteControl: (id) => api.remoteControl(id),
+        openSettings: (section) => settings.open(section),
+        openModelPicker: () => setModelRequest((count) => count + 1),
+        openReasoningPicker: () => setReasoningRequest((count) => count + 1),
+        openFilePicker: () => setFileRequest((count) => count + 1),
+        showPanel: () => {
+          if (panel !== null && presentationOf(panel.visibility.get(), panel.sessionId) === 'hidden') {
+            panel.visibility.toggle(panel.sessionId)
+          }
+        },
+        togglePanel: () => panel?.visibility.toggle(panel.sessionId),
+        showSessions: () => sidebar?.showSessions(),
+        toggleSidebar: () => sidebar?.toggleSidebar(),
+      })
+    },
+    [api, client, model, panel, permissionMode, sessionId, settings, settingsApi, sidebar, store, toasts],
+  )
+
   const sources = useMemo(
     () => [
       actionSource(sessionId !== null),
+      systemSource(() => systemContext.current),
       commandSource(api),
       skillSource(api),
       mcpPromptSource(api),
@@ -632,10 +689,11 @@ export default function ComposerContainer({
           markRun(target, false)
         },
         runAction: (id, text) => dispatch(id, text),
+        runSystem: onSystem,
         settle,
       })
     },
-    [api, dispatch, ensureOpenSession, markRun, onRun, openedAfterSuccess, pending, sessionId, settle, store, toasts],
+    [api, dispatch, ensureOpenSession, markRun, onRun, onSystem, openedAfterSuccess, pending, sessionId, settle, store, toasts],
   )
 
   const onStop = useCallback(() => stopTurn(client, sessionId, toasts), [client, sessionId, toasts])
@@ -748,10 +806,17 @@ export default function ComposerContainer({
               api={api}
               onModel={onModel}
               onSignIn={() => signIn.open()}
+              openRequest={modelRequest}
             />
           ) : null}
           {model !== null ? (
-            <ReasoningPicker generation={modelGeneration} model={model} api={api} onModel={onModel} />
+            <ReasoningPicker
+              generation={modelGeneration}
+              model={model}
+              api={api}
+              onModel={onModel}
+              openRequest={reasoningRequest}
+            />
           ) : null}
           <PermissionPicker mode={permissionMode} onChange={setPermission} />
           <PlanModeChip mode={inputMode} onToggle={togglePlan} />
@@ -760,6 +825,7 @@ export default function ComposerContainer({
       above={above}
       concealed={concealed}
       focusEditor={focusTick + editorFocus}
+      fileRequest={fileRequest}
       onEscape={() => {
         if (showPlan) {
           // The card's own guard decides: a handoff in flight keeps both

@@ -15,7 +15,7 @@ import { createThemeStore } from '../theme/preference'
 import app from '../theme/app.css?raw'
 import { contrast, rgbOf, vars } from '../theme/contrast'
 import design from '../theme/design-platform.css?raw'
-import AppFrame, { useSessionChoice } from './AppFrame'
+import AppFrame, { useSessionChoice, useSidebarControl, type SidebarControl } from './AppFrame'
 import frameCss from './AppFrame.module.css?raw'
 import { defaultRightWidth, rightMaxWidth, rightMinWidth } from './rightWidth'
 
@@ -125,6 +125,41 @@ describe('AppFrame', () => {
     expect(frame?.getAttribute('data-collapsed')).toBe('true')
     await user.click(screen.getByRole('button', { name: 'Open sidebar' }))
     expect(frame?.getAttribute('data-collapsed')).toBe('false')
+  })
+
+  it('folds the sidebar and shows the session list from its control', () => {
+    let control: SidebarControl | null = null
+    function Probe() {
+      control = useSidebarControl()
+      return null
+    }
+    const { container } = render(
+      <AppFrame
+        sidebar={
+          <nav aria-label="Sessions">
+            <button type="button">First session</button>
+          </nav>
+        }
+      >
+        <Probe />
+      </AppFrame>,
+    )
+    const frame = container.querySelector('[data-testid="app-frame"]')
+    act(() => control?.toggleSidebar())
+    expect(frame?.getAttribute('data-collapsed')).toBe('true')
+    act(() => control?.showSessions())
+    expect(frame?.getAttribute('data-collapsed')).toBe('false')
+    expect(screen.getByRole('button', { name: 'First session' })).toHaveFocus()
+  })
+
+  it('has no sidebar control outside a frame', () => {
+    let control: SidebarControl | null | undefined
+    function Probe() {
+      control = useSidebarControl()
+      return null
+    }
+    render(<Probe />)
+    expect(control).toBeNull()
   })
 
   it('opens the sidebar as a modal drawer below the breakpoint', async () => {

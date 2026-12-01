@@ -36,6 +36,7 @@ type Controller struct {
 	onInputModeRequested func(bool)
 	onPlanHandoff        func(string, bool)
 	onAutomation         func(ctx context.Context, sessionID, name, args string) (string, error)
+	onRemoteControl      func(ctx context.Context, sessionID string) (string, error)
 	onStopped            func(reason string)
 	inputMode            bool
 	inputModeSeq         uint64
@@ -76,6 +77,7 @@ func (c *Controller) Start(ctx context.Context) (string, error) {
 			OnInputModeRequested: c.onInputModeRequested,
 			OnPlanHandoff:        c.onPlanHandoff,
 			OnAutomation:         c.onAutomation,
+			OnRemoteControl:      c.onRemoteControl,
 			OnDetach: func() {
 				c.mu.Lock()
 				started := gw
@@ -139,6 +141,19 @@ func (c *Controller) SetOnAutomation(fn func(ctx context.Context, sessionID, nam
 	c.mu.Unlock()
 	if gw != nil {
 		gw.setOnAutomation(fn)
+	}
+}
+
+// SetOnRemoteControl sets the callback for browser remote control toggles.
+// The terminal holds the Discord bridge, so it toggles it. It may be
+// called after Start; the running gateway is updated too.
+func (c *Controller) SetOnRemoteControl(fn func(ctx context.Context, sessionID string) (string, error)) {
+	c.mu.Lock()
+	c.onRemoteControl = fn
+	gw := c.gw
+	c.mu.Unlock()
+	if gw != nil {
+		gw.setOnRemoteControl(fn)
 	}
 }
 
