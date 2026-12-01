@@ -90,6 +90,58 @@ func (q *Queries) AddStepUsage(ctx context.Context, arg AddStepUsageParams) (Ses
 	return i, err
 }
 
+const applyCompaction = `-- name: ApplyCompaction :one
+UPDATE sessions
+SET
+    summary_message_id = ?,
+    summary_cut_message_id = ?,
+    prompt_tokens = 0,
+    completion_tokens = ?,
+    updated_at = strftime('%s', 'now')
+WHERE id = ?
+RETURNING id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, channel, total_cache_read_tokens, total_context_tokens, summary_cut_message_id, archived
+`
+
+type ApplyCompactionParams struct {
+	SummaryMessageID    sql.NullString `json:"summary_message_id"`
+	SummaryCutMessageID sql.NullString `json:"summary_cut_message_id"`
+	CompletionTokens    int64          `json:"completion_tokens"`
+	ID                  string         `json:"id"`
+}
+
+// A compaction owns the summary pointers and the context snapshot it resets.
+// The usage totals are written by the incrementing queries, so this write
+// cannot erase a step or a sub-agent rollup that landed while the summary
+// was being written.
+func (q *Queries) ApplyCompaction(ctx context.Context, arg ApplyCompactionParams) (Session, error) {
+	row := q.queryRow(ctx, q.applyCompactionStmt, applyCompaction,
+		arg.SummaryMessageID,
+		arg.SummaryCutMessageID,
+		arg.CompletionTokens,
+		arg.ID,
+	)
+	var i Session
+	err := row.Scan(
+		&i.ID,
+		&i.ParentSessionID,
+		&i.Title,
+		&i.MessageCount,
+		&i.PromptTokens,
+		&i.CompletionTokens,
+		&i.Cost,
+		&i.UpdatedAt,
+		&i.CreatedAt,
+		&i.SummaryMessageID,
+		&i.Todos,
+		&i.Channel,
+		&i.TotalCacheReadTokens,
+		&i.TotalContextTokens,
+		&i.SummaryCutMessageID,
+		&i.Archived,
+	)
+	return i, err
+}
+
 const createSession = `-- name: CreateSession :one
 INSERT INTO sessions (
     id,

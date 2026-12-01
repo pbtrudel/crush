@@ -30,6 +30,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.addStepUsageStmt, err = db.PrepareContext(ctx, addStepUsage); err != nil {
 		return nil, fmt.Errorf("error preparing query AddStepUsage: %w", err)
 	}
+	if q.applyCompactionStmt, err = db.PrepareContext(ctx, applyCompaction); err != nil {
+		return nil, fmt.Errorf("error preparing query ApplyCompaction: %w", err)
+	}
 	if q.createFileStmt, err = db.PrepareContext(ctx, createFile); err != nil {
 		return nil, fmt.Errorf("error preparing query CreateFile: %w", err)
 	}
@@ -229,6 +232,11 @@ func (q *Queries) Close() error {
 	if q.addStepUsageStmt != nil {
 		if cerr := q.addStepUsageStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing addStepUsageStmt: %w", cerr)
+		}
+	}
+	if q.applyCompactionStmt != nil {
+		if cerr := q.applyCompactionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing applyCompactionStmt: %w", cerr)
 		}
 	}
 	if q.createFileStmt != nil {
@@ -582,6 +590,7 @@ type Queries struct {
 	tx                                   *sql.Tx
 	addSessionUsageStmt                  *sql.Stmt
 	addStepUsageStmt                     *sql.Stmt
+	applyCompactionStmt                  *sql.Stmt
 	createFileStmt                       *sql.Stmt
 	createMessageStmt                    *sql.Stmt
 	createSessionStmt                    *sql.Stmt
@@ -652,6 +661,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		tx:                                   tx,
 		addSessionUsageStmt:                  q.addSessionUsageStmt,
 		addStepUsageStmt:                     q.addStepUsageStmt,
+		applyCompactionStmt:                  q.applyCompactionStmt,
 		createFileStmt:                       q.createFileStmt,
 		createMessageStmt:                    q.createMessageStmt,
 		createSessionStmt:                    q.createSessionStmt,
