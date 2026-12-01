@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/crush/internal/agentrun"
 	"github.com/charmbracelet/crush/internal/message"
+	"github.com/charmbracelet/crush/internal/permission"
 	"github.com/charmbracelet/crush/internal/pubsub"
 	"github.com/charmbracelet/crush/internal/question"
 	"github.com/charmbracelet/crush/internal/ui/dialog"
@@ -17,6 +18,14 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 )
+
+// The periodic busy probe can fire while these tests drain commands; the
+// embedded nil workspace would panic, so report an agent that is not ready.
+func (w *agentViewerUIWorkspace) AgentIsReady() bool { return false }
+
+func (w *agentViewerUIWorkspace) PermissionMode() permission.PermissionMode {
+	return permission.PermissionModeNormal
+}
 
 func agentViewerLines(prefix string, count int) string {
 	lines := make([]string, 0, count)
