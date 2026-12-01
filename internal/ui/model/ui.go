@@ -1795,6 +1795,12 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		if m.agentViewer != nil {
 			x, y := m.agentViewerMousePosition(msg.X, msg.Y)
+			// Edge-scroll only while dragging a selection: plain hovers
+			// arrive too when an inline form enables all-motion reporting,
+			// and they must not scroll the transcript out of follow mode.
+			if !m.agentViewer.chat.mouseDown {
+				break
+			}
 			if y <= 0 {
 				m.agentViewer.chat.ScrollBy(-1)
 				if !m.agentViewer.chat.SelectedItemInView() {
@@ -4880,6 +4886,20 @@ func (m *UI) ShortHelp() []key.Binding {
 	var binds []key.Binding
 	k := &m.keyMap
 
+	// The agent viewer covers the editor, so it shows the transcript
+	// navigation help of a focused main chat.
+	if m.agentViewer != nil {
+		return []key.Binding{
+			k.Chat.UpDown,
+			k.Chat.UpDownOneItem,
+			k.Chat.PageUp,
+			k.Chat.PageDown,
+			k.Chat.Copy,
+			k.Quit,
+			k.Help,
+		}
+	}
+
 	// When an inline editor is active, show its help.
 	if m.activeInline != nil {
 		if m.focus == uiFocusEditor {
@@ -4983,6 +5003,19 @@ func (m *UI) ShortHelp() []key.Binding {
 
 // FullHelp implements [help.KeyMap].
 func (m *UI) FullHelp() [][]key.Binding {
+	if m.agentViewer != nil {
+		k := &m.keyMap
+		help := k.Help
+		help.SetHelp("ctrl+g", "less")
+		return [][]key.Binding{
+			{k.Commands, k.Models, k.Sessions},
+			{k.Chat.UpDown, k.Chat.UpDownOneItem, k.Chat.PageUp, k.Chat.PageDown},
+			{k.Chat.HalfPageUp, k.Chat.HalfPageDown, k.Chat.Home, k.Chat.End, k.Chat.EndFollow},
+			{k.Chat.Expand, k.Chat.Copy},
+			{help, k.Quit},
+		}
+	}
+
 	// When an inline editor is active, show its help.
 	if m.activeInline != nil {
 		if m.focus == uiFocusEditor {
