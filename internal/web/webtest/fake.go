@@ -1594,19 +1594,19 @@ func (f *Fake) resolvePermission(p permission.PermissionRequest, granted bool) b
 	return true
 }
 
-func (f *Fake) PermissionGrant(p permission.PermissionRequest) bool {
+func (f *Fake) PermissionGrant(p permission.PermissionRequest) (bool, error) {
 	f.record("PermissionGrant:" + p.ID)
-	return f.resolvePermission(p, true)
+	return f.resolvePermission(p, true), nil
 }
 
-func (f *Fake) PermissionGrantPersistent(p permission.PermissionRequest) bool {
+func (f *Fake) PermissionGrantPersistent(p permission.PermissionRequest) (bool, error) {
 	f.record("PermissionGrantPersistent:" + p.ID)
-	return f.resolvePermission(p, true)
+	return f.resolvePermission(p, true), nil
 }
 
-func (f *Fake) PermissionDeny(p permission.PermissionRequest) bool {
+func (f *Fake) PermissionDeny(p permission.PermissionRequest) (bool, error) {
 	f.record("PermissionDeny:" + p.ID)
-	return f.resolvePermission(p, false)
+	return f.resolvePermission(p, false), nil
 }
 
 func (f *Fake) QuestionAnswer(batchID string, a []question.Answer) bool {

@@ -118,6 +118,29 @@ func TestProtoToMessagePrismModel(t *testing.T) {
 
 func protoPtrFloat(v float64) *float64 { return &v }
 
+// A permission answer the server never takes must come back as an error, not
+// as "somebody else resolved it": the agent is still blocked on the request,
+// so the UI has to keep the prompt up and let the user answer again.
+func TestClientWorkspace_PermissionAnswerTimeoutReturnsError(t *testing.T) {
+	orig := agentOpTimeout
+	agentOpTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { agentOpTimeout = orig })
+
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		<-release
+	}))
+	t.Cleanup(func() {
+		close(release)
+		srv.Close()
+	})
+
+	ws := newTestClientWorkspace(t, srv)
+	resolved, err := ws.PermissionGrant(permission.PermissionRequest{ID: "req-1"})
+	require.False(t, resolved)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
 // TestClientWorkspace_PermissionGrantMapping verifies that
 // PermissionGrant on the ClientWorkspace serializes a one-time grant
 // (proto.PermissionAllow) and PermissionGrantPersistent serializes a

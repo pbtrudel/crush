@@ -34,9 +34,9 @@ type commandEnv interface {
 	UpdatePreferredModel(scope config.Scope, modelType config.SelectedModelType, model config.SelectedModel) error
 	GetSession(ctx context.Context, sessionID string) (session.Session, error)
 	CreateSession(ctx context.Context, title string) (session.Session, error)
-	PermissionGrant(perm permission.PermissionRequest) bool
-	PermissionGrantPersistent(perm permission.PermissionRequest) bool
-	PermissionDeny(perm permission.PermissionRequest) bool
+	PermissionGrant(perm permission.PermissionRequest) (bool, error)
+	PermissionGrantPersistent(perm permission.PermissionRequest) (bool, error)
+	PermissionDeny(perm permission.PermissionRequest) (bool, error)
 	PermissionSetSkipRequests(skip bool)
 	PermissionSkipRequests() bool
 	QuestionAnswer(batchID string, responses []question.Answer) bool
@@ -648,11 +648,17 @@ func (b *Bridge) commandPermission(target string, action permissionAction) strin
 	var verb string
 	switch action {
 	case permissionGrant:
-		ok, verb = b.env.PermissionGrant(perm), "Approved"
+		ok, err = b.env.PermissionGrant(perm)
+		verb = "Approved"
 	case permissionGrantSession:
-		ok, verb = b.env.PermissionGrantPersistent(perm), "Approved for the session"
+		ok, err = b.env.PermissionGrantPersistent(perm)
+		verb = "Approved for the session"
 	case permissionDeny:
-		ok, verb = b.env.PermissionDeny(perm), "Denied"
+		ok, err = b.env.PermissionDeny(perm)
+		verb = "Denied"
+	}
+	if err != nil {
+		return iconError + " Could not reach the agent, try again."
 	}
 	if !ok {
 		return "That permission request was already resolved."
