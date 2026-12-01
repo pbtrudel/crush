@@ -1723,14 +1723,38 @@ func hashPrompt(prompt string) string {
 
 // ── Gateway and typing ───────────────────────────────────────────────────
 
-// runGateway fetches the gateway URL once and keeps the connection
-// alive. Errors are surfaced through notes; the bridge stays usable in
-// the meantime (permission cards, etc.) until the gateway returns.
+// runGateway resolves the gateway URL and keeps the connection alive.
+// The lookup is retried with the same capped backoff the connection uses,
+// so a REST failure at startup does not retire remote control for the life
+// of the process. Errors are surfaced through notes; the bridge stays
+// usable in the meantime (permission cards, etc.) until the gateway
+// answers.
 func (b *Bridge) runGateway(ctx context.Context) {
-	url, err := b.api.gatewayURL(ctx)
-	if err != nil {
-		b.note("Discord gateway unavailable: "+err.Error(), true)
-		return
+	backoff := time.Second
+	noted := false
+	var url string
+	for {
+		fetched, err := b.api.gatewayURL(ctx)
+		if err == nil {
+			url = fetched
+			break
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if !noted {
+			noted = true
+			b.note("Discord gateway unavailable, retrying: "+err.Error(), true)
+		}
+		slog.Debug("Discord gateway URL lookup failed", "error", err.Error())
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		backoff = min(backoff*2, gatewayBackoffCap)
 	}
 	b.gateway.url = url
 	b.gateway.onMessage = func(m gatewayMessage) { b.enqueueInput(inputEvent{message: &m}) }

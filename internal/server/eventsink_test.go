@@ -171,3 +171,19 @@ func TestEventSink_AttachAfterOverflowIsSignalled(t *testing.T) {
 		t.Fatal("a connection attached after the sink overflowed was never told")
 	}
 }
+
+// subCount reports how many connections are attached to the sink.
+func (s *eventSink) subCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.subs)
+}
+
+// frameDatas is a test-facing projection of a drained batch.
+func frameDatas(frames []sinkFrame) [][]byte {
+	out := make([][]byte, 0, len(frames))
+	for _, f := range frames {
+		out = append(out, f.data)
+	}
+	return out
+}

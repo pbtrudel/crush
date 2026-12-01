@@ -120,14 +120,19 @@ var lookupIP = net.LookupIP
 
 // CheckListenAddress refuses a TCP listen address that is not loopback.
 // The API has no authentication, so binding it to a routable interface
-// hands shell execution to anyone who can reach the machine. Unix sockets
-// and named pipes have no interface to expose and pass through.
+// hands shell execution to anyone who can reach the machine. Unix socket
+// paths and named pipes have no interface to expose and pass through;
+// Linux abstract sockets (a name starting with '@') do not, because they
+// have no file to restrict and any local process can connect.
 //
 // Every tcp network counts, including tcp4 and tcp6, which reach the same
 // sockets. localhost is resolved and every address it names must be
 // loopback, so a hosts entry cannot smuggle the listener onto a routable
 // interface.
 func CheckListenAddress(network, address string) error {
+	if strings.HasPrefix(network, "unix") && strings.HasPrefix(address, "@") {
+		return fmt.Errorf("refusing to listen on %q: abstract unix sockets have no file permissions, and the server API is unauthenticated", address)
+	}
 	if !strings.HasPrefix(network, "tcp") {
 		return nil
 	}

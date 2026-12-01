@@ -96,6 +96,21 @@ SET
 WHERE id = ?
 RETURNING *;
 
+-- name: ApplyCompaction :one
+-- A compaction owns the summary pointers and the context snapshot it resets.
+-- The usage totals are written by the incrementing queries, so this write
+-- cannot erase a step or a sub-agent rollup that landed while the summary
+-- was being written.
+UPDATE sessions
+SET
+    summary_message_id = ?,
+    summary_cut_message_id = ?,
+    prompt_tokens = 0,
+    completion_tokens = ?,
+    updated_at = strftime('%s', 'now')
+WHERE id = ?
+RETURNING *;
+
 -- name: UpdateSessionTodos :exec
 UPDATE sessions
 SET

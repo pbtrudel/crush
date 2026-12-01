@@ -52,6 +52,7 @@ var valueFlags = map[string]bool{
 	"--system-prompt-snapshot": true,
 	"--append-system-prompt":   true,
 	"--system-prompt":          true,
+	"--system-prompt-file":     true,
 	"--model":                  true,
 	"--effort":                 true,
 	"--mcp-config":             true,
@@ -119,6 +120,14 @@ func parseArgs(args []string) (*options, error) {
 			opts.sessionID = value
 		case "--system-prompt":
 			opts.systemPrompt = value
+		case "--system-prompt-file":
+			// The provider sends a long prompt through a file, which is a
+			// command-line argument on Windows only up to 32767 characters.
+			body, err := os.ReadFile(value)
+			if err != nil {
+				return nil, fmt.Errorf("reading the system prompt file: %w", err)
+			}
+			opts.systemPrompt = string(body)
 		case "--append-system-prompt":
 			opts.appendPrompt = value
 		}

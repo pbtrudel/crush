@@ -39,7 +39,22 @@ func TestListenAcceptsLoopbackTCP(t *testing.T) {
 		srv.Close()
 	}
 
-	// A Unix socket has no interface to expose and is left alone.
+	// A Unix socket path has no interface to expose and is left alone.
+	require.NoError(t, CheckListenAddress("unix", "/tmp/crush-test.sock"))
+}
+
+// TestListenRefusesAbstractUnixSocket pins that a Linux abstract socket (a
+// name starting with '@') is refused: it has no file to chmod, so any local
+// process can reach the unauthenticated API.
+func TestListenRefusesAbstractUnixSocket(t *testing.T) {
+	t.Parallel()
+
+	for _, network := range []string{"unix", "unixpacket"} {
+		err := CheckListenAddress(network, "@crush-test")
+		require.Error(t, err, network)
+		require.Contains(t, err.Error(), "abstract", network)
+	}
+	// A path socket is unaffected.
 	require.NoError(t, CheckListenAddress("unix", "/tmp/crush-test.sock"))
 }
 

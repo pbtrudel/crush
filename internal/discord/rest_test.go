@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 )
@@ -224,6 +225,45 @@ func TestTruncateRunes(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, "héllo", truncateRunes("héllo", 10))
 	require.Equal(t, "hé", truncateRunes("héllo", 2), "must not split UTF-8")
+}
+
+// TestSplitMessageCutsOnRuneBoundary pins that a chunk boundary never
+// lands inside a multi-byte rune: the cut at safeMessageLen is a byte
+// offset, and a rune spanning it reaches Discord as U+FFFD.
+func TestSplitMessageCutsOnRuneBoundary(t *testing.T) {
+	t.Parallel()
+	text := strings.Repeat("€", 700)
+	chunks := splitMessage(text)
+	require.NotEmpty(t, chunks)
+	for i, chunk := range chunks {
+		require.True(t, utf8.ValidString(chunk), "chunk %d splits a rune", i)
+		require.LessOrEqual(t, len(chunk), safeMessageLen, "chunk %d is too long", i)
+	}
+	require.Equal(t, text, strings.Join(chunks, ""), "no rune may be dropped")
+}
+
+// TestSplitMessageCutsAtNewline keeps the newline preference ahead of the
+// rune-boundary backoff.
+func TestSplitMessageCutsAtNewline(t *testing.T) {
+	t.Parallel()
+	first := strings.Repeat("a", 1000)
+	second := strings.Repeat("b", 1000)
+	require.Equal(t, []string{first, second}, splitMessage(first+"\n"+second))
+}
+
+// TestErrorRedactsInteractionToken pins that a failed interaction callback
+// keeps its token out of the error: those errors reach the log, and the
+// token is a bearer credential for the interaction.
+func TestErrorRedactsInteractionToken(t *testing.T) {
+	t.Parallel()
+	c := newTestREST(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"message":"Invalid Webhook Token"}`))
+	})
+	err := c.updateInteraction(t.Context(), "inter-1", "s3cret-token", "hi", nil)
+	require.ErrorContains(t, err, "400")
+	require.NotContains(t, err.Error(), "s3cret-token")
+	require.Contains(t, err.Error(), "/interactions/inter-1/")
 }
 
 // TestEditMessageAlwaysSendsComponents pins the contract that resolving a
