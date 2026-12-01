@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // discordAPIBase is the Discord REST API root. Overridable in tests.
@@ -279,12 +280,15 @@ func (c *restClient) gatewayURL(ctx context.Context) (string, error) {
 // bodyless requests. A 429 response parks the whole client until the
 // retry window passes, then retries once; network errors retry once.
 func (c *restClient) do(ctx context.Context, method, path string, payload any) ([]byte, error) {
+	// Errors reach the log, and an interaction callback path carries the
+	// interaction token, which is a bearer credential.
+	label := redactPath(path)
 	var raw []byte
 	if payload != nil {
 		var err error
 		raw, err = json.Marshal(payload)
 		if err != nil {
-			return nil, fmt.Errorf("marshal request for %s %s: %w", method, path, err)
+			return nil, fmt.Errorf("marshal request for %s %s: %w", method, label, err)
 		}
 	}
 
@@ -302,7 +306,7 @@ func (c *restClient) do(ctx context.Context, method, path string, payload any) (
 		}
 		req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 		if err != nil {
-			return nil, fmt.Errorf("build request for %s %s: %w", method, path, err)
+			return nil, fmt.Errorf("build request for %s %s: %w", method, label, err)
 		}
 		req.Header.Set("Authorization", "Bot "+c.token)
 		if raw != nil {
@@ -314,7 +318,7 @@ func (c *restClient) do(ctx context.Context, method, path string, payload any) (
 			if attempt == 0 {
 				continue
 			}
-			return nil, fmt.Errorf("discord request %s %s: %w", method, path, err)
+			return nil, fmt.Errorf("discord request %s %s: %w", method, label, err)
 		}
 		data, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		_ = resp.Body.Close()
@@ -322,7 +326,7 @@ func (c *restClient) do(ctx context.Context, method, path string, payload any) (
 			if attempt == 0 {
 				continue
 			}
-			return nil, fmt.Errorf("read response for %s %s: %w", method, path, readErr)
+			return nil, fmt.Errorf("read response for %s %s: %w", method, label, readErr)
 		}
 
 		switch {
@@ -332,10 +336,23 @@ func (c *restClient) do(ctx context.Context, method, path string, payload any) (
 		case resp.StatusCode >= 200 && resp.StatusCode < 300:
 			return data, nil
 		default:
-			return nil, fmt.Errorf("discord %s %s: status %d: %s", method, path, resp.StatusCode, truncateRunes(string(data), 200))
+			return nil, fmt.Errorf("discord %s %s: status %d: %s", method, label, resp.StatusCode, truncateRunes(string(data), 200))
 		}
 	}
-	return nil, fmt.Errorf("discord %s %s: exhausted retries", method, path)
+	return nil, fmt.Errorf("discord %s %s: exhausted retries", method, label)
+}
+
+// redactPath replaces the token segment of an interaction callback path
+// (/interactions/<id>/<token>/callback) so error messages and logs never
+// carry it.
+func redactPath(path string) string {
+	parts := strings.Split(path, "/")
+	for i, part := range parts {
+		if part == "interactions" && i+2 < len(parts) {
+			parts[i+2] = "<token>"
+		}
+	}
+	return strings.Join(parts, "/")
 }
 
 // waitBackoff sleeps until a previously seen 429 window has passed.
@@ -405,6 +422,11 @@ func splitMessage(text string) []string {
 		cut := strings.LastIndex(rest[:safeMessageLen], "\n")
 		if cut <= 0 {
 			cut = safeMessageLen
+			// The cut is a byte offset, so it can land inside a
+			// multi-byte rune; back up to the next rune start.
+			for cut > 1 && !utf8.RuneStart(rest[cut]) {
+				cut--
+			}
 		}
 		out = append(out, rest[:cut])
 		rest = strings.TrimPrefix(rest[cut:], "\n")

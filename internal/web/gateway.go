@@ -417,8 +417,6 @@ func (g *Gateway) URL() string { return fmt.Sprintf("http://127.0.0.1:%d", g.por
 // travels in the fragment so it never reaches server logs.
 func (g *Gateway) LaunchURL() string { return g.URL() + "/#t=" + g.secret }
 
-func (g *Gateway) token() string { return g.secret }
-
 // setOnSessionCreated replaces the callback for sessions the terminal
 // should open. It is safe to call while a handler is notifying.
 func (g *Gateway) setOnSessionCreated(fn func(string)) {

@@ -201,6 +201,26 @@ func TestListen_LiveSocketNotRemoved(t *testing.T) {
 	_ = conn.Close()
 }
 
+// TestListen_KeepsNonSocketPath pins that only a socket file is ever
+// removed: a --host pointing at a regular file must fail without deleting
+// it.
+func TestListen_KeepsNonSocketPath(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "notes.txt")
+	require.NoError(t, os.WriteFile(path, []byte("keep me"), 0o644))
+
+	ln, removedStale, err := listen("unix", path)
+	if ln != nil {
+		_ = ln.Close()
+	}
+	require.ErrorContains(t, err, "not a socket")
+	require.False(t, removedStale)
+
+	data, readErr := os.ReadFile(path)
+	require.NoError(t, readErr, "the file must still be on disk")
+	require.Equal(t, "keep me", string(data))
+}
+
 // TestListen_RacingStaleRecovery guards against a listen call that found a
 // stale socket removing the live one a concurrent call bound meanwhile.
 func TestListen_RacingStaleRecovery(t *testing.T) {
@@ -275,4 +295,28 @@ func TestListen_CloseKeepsReplacement(t *testing.T) {
 	require.NoError(t, repl.Close())
 	_, err = os.Stat(path)
 	require.ErrorIs(t, err, fs.ErrNotExist, "a listener must still remove its own socket")
+}
+
+// TestRemoveStaleSocketFile pins that the cleanup shared by the client and
+// the server removes a socket node and nothing else: a path that names a
+// regular file must be left alone.
+func TestRemoveStaleSocketFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	file := filepath.Join(dir, "README.md")
+	require.NoError(t, os.WriteFile(file, []byte("docs"), 0o644))
+	err := RemoveStaleSocketFile(file)
+	require.ErrorContains(t, err, "not a socket")
+	_, statErr := os.Stat(file)
+	require.NoError(t, statErr, "a regular file must never be removed")
+
+	sock := filepath.Join(dir, "s.sock")
+	staleSocketPath(t, sock)
+	require.NoError(t, RemoveStaleSocketFile(sock))
+	_, statErr = os.Stat(sock)
+	require.ErrorIs(t, statErr, fs.ErrNotExist, "a stale socket must be removed")
+
+	require.NoError(t, RemoveStaleSocketFile(filepath.Join(dir, "absent.sock")),
+		"a missing path is already clean")
 }

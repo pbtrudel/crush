@@ -2,6 +2,7 @@ package discord
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/charmbracelet/crush/internal/pubsub"
 	"github.com/charmbracelet/crush/internal/question"
 	"github.com/charmbracelet/crush/internal/session"
+	"github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
 )
 
@@ -50,7 +52,7 @@ func testBridge(t *testing.T, cfg Config) (*Bridge, *fakeEnv, *fakeAPI, chan pub
 }
 
 func testConfig() Config {
-	return Config{Token: "t", ChannelIDs: []string{"chan-1"}}
+	return Config{Token: "t", ChannelIDs: []string{"chan-1"}, AllowedUserIDs: []string{"u1"}}
 }
 
 func evMessage(typ pubsub.EventType, msg message.Message) pubsub.Event[tea.Msg] {
@@ -99,6 +101,56 @@ func TestBridgeMirrorsAssistantTurn(t *testing.T) {
 	b.handleEvent(evMessage(pubsub.UpdatedEvent, assistantMessage("m1", message.TextContent{Text: "late"})))
 	time.Sleep(50 * time.Millisecond)
 	require.False(t, api.hasContentContaining("late"), "completed message ids are ignored")
+}
+
+// TestRunGatewayRetriesURL pins that a failed gateway URL lookup does not
+// retire remote control for the life of the process: the lookup is retried
+// with the same capped backoff the connection itself uses.
+func TestRunGatewayRetriesURL(t *testing.T) {
+	t.Parallel()
+	b, _, api, _ := testBridge(t, testConfig())
+
+	api.mu.Lock()
+	api.gwURL = "ws://127.0.0.1:1/gateway"
+	api.gwErr = errors.New("gateway lookup failed")
+	api.mu.Unlock()
+	dialed := make(chan string, 1)
+	b.gateway.dial = func(ctx context.Context, url string) (*websocket.Conn, error) {
+		select {
+		case dialed <- url:
+		default:
+		}
+		return nil, errors.New("no dial in tests")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		b.runGateway(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	require.Eventually(t, func() bool { return api.gatewayURLCalls() >= 1 }, 2*time.Second, 5*time.Millisecond)
+
+	api.mu.Lock()
+	api.gwErr = nil
+	api.mu.Unlock()
+
+	require.Eventually(t, func() bool { return api.gatewayURLCalls() >= 2 }, 5*time.Second, 10*time.Millisecond,
+		"a failed gateway URL lookup must be retried")
+
+	// The connection loop only starts once the URL is resolved, so its
+	// first dial reports what runGateway stored.
+	select {
+	case url := <-dialed:
+		require.Contains(t, url, "ws://127.0.0.1:1/gateway")
+	case <-time.After(5 * time.Second):
+		t.Fatal("runGateway never dialed the resolved URL")
+	}
 }
 
 // TestBridgeStreamsFullAssistantText pins that a long answer is mirrored

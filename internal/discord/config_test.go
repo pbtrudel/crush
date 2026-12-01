@@ -21,6 +21,14 @@ func TestLoadConfig(t *testing.T) {
 		require.ErrorContains(t, err, EnvChannelIDs)
 	})
 
+	t.Run("missing allow-list", func(t *testing.T) {
+		t.Setenv(EnvBotToken, "tok")
+		t.Setenv(EnvChannelIDs, "123")
+		t.Setenv(EnvAllowedUserIDs, "")
+		_, err := LoadConfig()
+		require.ErrorContains(t, err, EnvAllowedUserIDs)
+	})
+
 	t.Run("full config", func(t *testing.T) {
 		t.Setenv(EnvBotToken, "  tok  ")
 		t.Setenv(EnvChannelIDs, " 1, 2 ,, 3 ")
@@ -36,7 +44,7 @@ func TestLoadConfig(t *testing.T) {
 func TestConfigAllowedUser(t *testing.T) {
 	t.Parallel()
 	open := Config{}
-	require.True(t, open.allowedUser("anyone"), "empty allow-list must allow everyone")
+	require.False(t, open.allowedUser("anyone"), "an empty allow-list must allow nobody")
 
 	restricted := Config{AllowedUserIDs: []string{"u1", "u2"}}
 	require.True(t, restricted.allowedUser("u1"))

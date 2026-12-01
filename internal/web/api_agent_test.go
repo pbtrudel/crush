@@ -324,6 +324,24 @@ func TestShellFirstMessageFlag(t *testing.T) {
 // TestShellChunksCutOnRuneBoundary feeds a chunk that straddles the 16 KiB
 // boundary with a multi-byte rune and checks every published chunk stays
 // under the cap and splits on a rune start.
+// TestShellChecksEmptinessWithOnePage pins that the first-message check
+// pages the store instead of loading the whole transcript: a long session
+// would otherwise be read in full for one boolean.
+func TestShellChecksEmptinessWithOnePage(t *testing.T) {
+	t.Parallel()
+	g, fake := startTest(t)
+	c := dialStream(t, g, "")
+	readFrame(t, c) // Bootstrap.
+	client := authedClient(t, g)
+	startShell(t, client, g, "ls")
+	require.Eventually(t, func() bool {
+		return slices.Contains(fake.CallLog(), "AgentRunShellCommand:s1:ls:true")
+	}, time.Second, 10*time.Millisecond)
+
+	require.Zero(t, fake.ListMessagesCalls(), "the shell check must not read the whole transcript")
+	require.Equal(t, 1, fake.ListMessagesPageCalls(), "the shell check must read one page")
+}
+
 func TestShellChunksCutOnRuneBoundary(t *testing.T) {
 	t.Parallel()
 	g, fake := startTest(t)

@@ -790,7 +790,7 @@ func ensureServer(cmd *cobra.Command, hostURL *url.URL) error {
 				} else if server.IsStaleSocketErr(dialErr) {
 					slog.Warn("Stale socket detected, removing",
 						"path", hostURL.Host, "error", dialErr)
-					if err := os.Remove(hostURL.Host); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					if err := server.RemoveStaleSocketFile(hostURL.Host); err != nil {
 						return fmt.Errorf("failed to remove stale server socket %q: %v", hostURL.Host, err)
 					}
 					needsStart = true
@@ -807,7 +807,7 @@ func ensureServer(cmd *cobra.Command, hostURL *url.URL) error {
 		default:
 			slog.Warn("Unexpected error stat'ing server socket, attempting cleanup",
 				"path", hostURL.Host, "error", statErr)
-			if err := os.Remove(hostURL.Host); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := server.RemoveStaleSocketFile(hostURL.Host); err != nil {
 				return fmt.Errorf("failed to remove stale server socket %q: %v", hostURL.Host, err)
 			}
 			needsStart = true

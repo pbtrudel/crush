@@ -37,6 +37,7 @@ type fakeAPI struct {
 	commandsErr error
 	gwURL       string
 	gwErr       error
+	gwCalls     int
 	createErr   error
 	updateErr   error
 }
@@ -132,7 +133,15 @@ func (f *fakeAPI) editChannelName(ctx context.Context, channelID, name string) e
 func (f *fakeAPI) gatewayURL(ctx context.Context) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.gwCalls++
 	return f.gwURL, f.gwErr
+}
+
+// gatewayURLCalls reports how many times gatewayURL was asked.
+func (f *fakeAPI) gatewayURLCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.gwCalls
 }
 
 func (f *fakeAPI) respondInteraction(ctx context.Context, interactionID, token, content string, ephemeral bool) error {

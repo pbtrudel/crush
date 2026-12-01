@@ -67,7 +67,14 @@ func listen(network, address string) (net.Listener, bool, error) {
 		}
 		defer release()
 
-		if _, err := os.Stat(address); err == nil {
+		if fi, err := os.Lstat(address); err == nil {
+			// A dial to a regular file fails with ECONNREFUSED, the
+			// same as a stale socket, so only a socket node may be
+			// removed. Otherwise --host unix://<some file> would
+			// delete the user's file.
+			if fi.Mode()&os.ModeSocket == 0 {
+				return nil, false, fmt.Errorf("socket path %q exists and is not a socket", address)
+			}
 			conn, dialErr := dialSocket(network, address)
 			if dialErr == nil {
 				// A live server owns the socket. Fall through to
