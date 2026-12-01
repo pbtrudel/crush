@@ -210,8 +210,8 @@ function gated(): { promise: Promise<void>; release: () => void } {
 function articles(): string[] {
   return screen.getAllByRole('article').map((element) => {
     const copy = element.cloneNode(true) as HTMLElement
-    for (const button of copy.querySelectorAll('button[aria-label="Copy message"]')) {
-      button.remove()
+    for (const node of copy.querySelectorAll('button[aria-label="Copy message"], [data-working]')) {
+      node.remove()
     }
     return copy.textContent ?? ''
   })

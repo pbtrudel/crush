@@ -1,0 +1,38 @@
+/* The working spinner: the TUI's cycling characters, its two-colour
+ * gradient and its label. The label is read ink, so it takes the secondary
+ * label the row around it uses; the glyph run is decoration. */
+.working {
+  --working-grad-from: var(--dsw-alias-state-business-primary);
+  --working-grad-to: var(--dsw-alias-state-done-primary);
+  --working-label-fg: var(--dsw-alias-label-secondary);
+  display: inline-flex;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+  font-size: 12px;
+  line-height: inherit;
+  /* The run is decoration: a reader dragging across the message must not
+     pick the cycling characters up. */
+  user-select: none;
+}
+
+/* A code face keeps every rune the same width, so a cycling character does
+ * not shift the label beside it. */
+.glyphs {
+  display: inline-flex;
+  flex: none;
+  overflow: hidden;
+  font-family: var(--ds-font-family-code);
+  white-space: pre;
+}
+
+.glyph {
+  color: var(--working-grad-from);
+}
+
+.label {
+  overflow: hidden;
+  color: var(--working-label-fg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

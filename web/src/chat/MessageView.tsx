@@ -13,6 +13,7 @@ import { segments, type Segment } from './segments'
 import { toolStatus } from './toolStatus'
 import TurnNotice, { noticeFor } from './TurnNotice'
 import { useStreamedSource } from './useStreamedSource'
+import Working from './Working'
 import styles from './MessageView.module.css'
 
 export interface MessageViewProps {
@@ -152,7 +153,7 @@ function MessageView({ message, results, turnActive, depth = 0, footer = null }:
     .join('\n\n')
   return (
     <article
-      className={clsx(styles.message, user ? styles.user : styles.assistant, streaming && styles.streaming)}
+      className={clsx(styles.message, user ? styles.user : styles.assistant)}
       aria-busy={streaming ? true : undefined}
       data-role={message.role}
     >
@@ -168,6 +169,9 @@ function MessageView({ message, results, turnActive, depth = 0, footer = null }:
             last: index === list.length - 1,
             readerExpand,
           })}
+          {/* The turn is still writing: the working spinner takes the place
+              of the blinking caret that used to sit here. */}
+          {streaming && index === list.length - 1 ? <Working /> : null}
         </div>
       ))}
       <TurnNotice finish={finish} />

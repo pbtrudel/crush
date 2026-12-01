@@ -18,7 +18,9 @@ import RightToggle from '../right/RightToggle'
 import type { WireMessage } from '../store/app'
 import { ToolEnvironmentContext } from '../tools/environment'
 import AgentViewerHost from './AgentViewerHost'
+import BackToBottom from './BackToBottom'
 import EndOfTurn, { retryReason } from './EndOfTurn'
+import { useFollowEnd } from './followEnd'
 import type { FollowHold } from './followHold'
 import ReplyStatus from './ReplyStatus'
 import { ConversationRevealContext, callNotOnScreen, type ConversationReveal } from './reveal'
@@ -141,11 +143,10 @@ function Log({
   onLoadOlder,
 }: ConversationProps) {
   const log = useRef<HTMLDivElement>(null)
-  // pinned is whether the reader sits at the end. It is a ref because the
-  // commit reads it, and a state would lag one render behind the scroll.
-  const pinned = useRef(true)
+  // The log follows its end while pinned, and Back to bottom returns to it
+  // after the reader scrolled away. The agent viewer takes the same grip.
+  const { pinned, away, setPinned, trackScroll: followScroll, jumpToEnd } = useFollowEnd(log)
   const shape = useRef<Shape | null>(null)
-  const [away, setAway] = useState(false)
 
   // The index is rebuilt only when a result changes, so a streamed token
   // renders the message it lands in and no other.
@@ -246,8 +247,7 @@ function Log({
     }
     let frame: number | undefined
     const unsubscribe = followHold.subscribe(() => {
-      pinned.current = false
-      setAway(true)
+      setPinned(false)
       if (frame !== undefined) {
         cancelAnimationFrame(frame)
       }
@@ -270,8 +270,7 @@ function Log({
           frame = requestAnimationFrame(check)
           return
         }
-        pinned.current = true
-        setAway(false)
+        setPinned(true)
         element.scrollTop = element.scrollHeight
       }
       frame = requestAnimationFrame(check)
@@ -328,9 +327,7 @@ function Log({
       jumpTop.current = element.scrollTop
       // A jump that cannot leave the end leaves the view pinned there, so
       // no Back to bottom appears for a move that did not happen.
-      const atEnd = isAtEnd(element)
-      pinned.current = atEnd
-      setAway(!atEnd)
+      setPinned(isAtEnd(element))
       setActiveTurn(mark.turn)
     },
     [virtualizer],
@@ -357,8 +354,7 @@ function Log({
         if (!environment.expanded.has(callId)) {
           environment.toggle(callId)
         }
-        pinned.current = false
-        setAway(true)
+        setPinned(false)
         virtualizer.scrollToIndex(index + 1, { align: 'start' })
         setRevealing((previous) => ({ callId, count: (previous?.count ?? 0) + 1 }))
         return true
@@ -396,58 +392,34 @@ function Log({
     return () => cancelAnimationFrame(frame)
   }, [revealing])
 
-  const trackScroll = useCallback(() => {
-    const element = log.current
-    if (element === null) {
-      return
-    }
-    const atEnd = isAtEnd(element)
-    // A scroll that leaves the jumped position is the reader's; the jump's
-    // own scroll event lands on the top it set and keeps its mark.
-    if (jumped.current !== null && element.scrollTop !== jumpTop.current) {
-      jumped.current = null
-    }
-    pinned.current = atEnd
-    setAway(!atEnd)
-    setActiveTurn(activeFor(element.scrollTop))
-    if (shape.current !== null) {
-      shape.current.scrollTop = element.scrollTop
-    }
-  }, [activeFor])
+  // A scroll that leaves the end hands the view to the reader; the rail's
+  // own books follow it, and the shape keeps the position a prepend is
+  // measured against.
+  const trackScroll = useCallback(
+    () =>
+      followScroll((element) => {
+        // A scroll that leaves the jumped position is the reader's; the
+        // jump's own scroll event lands on the top it set and keeps its mark.
+        if (jumped.current !== null && element.scrollTop !== jumpTop.current) {
+          jumped.current = null
+        }
+        setActiveTurn(activeFor(element.scrollTop))
+        if (shape.current !== null) {
+          shape.current.scrollTop = element.scrollTop
+        }
+      }),
+    [activeFor, followScroll],
+  )
 
-  // A streamed delta lands in a row's own memoised view, which does not
-  // re-render this component: the layout effect above cannot see the row
-  // grow. The observer reads the mutation before the browser paints, so a
-  // pinned log follows a child-only tick too. A reader who scrolled up
-  // leaves pinned false and the view alone.
-  useEffect(() => {
-    const element = log.current
-    if (element === null) {
-      return
-    }
-    const observer = new MutationObserver(() => {
-      if (pinned.current) {
-        element.scrollTop = element.scrollHeight
-      }
-    })
-    observer.observe(element, { characterData: true, childList: true, subtree: true })
-    return () => observer.disconnect()
-  }, [])
-
-  const jumpToEnd = useCallback(() => {
-    const element = log.current
-    if (element === null) {
-      return
-    }
-    // The button goes away once the view is back at the end; take the
-    // focus first, so it lands on the log instead of the body.
-    element.focus({ preventScroll: true })
+  // The mutation observer that follows a child-only stream lives in
+  // useFollowEnd, so the log and the agent viewer follow the same way. A
+  // press drops the rail's picked mark too, so the next scroll reads the
+  // turn the view is really on.
+  const backToEnd = useCallback(() => {
     jumped.current = null
     jumpTop.current = null
-    pinned.current = true
-    setAway(false)
-    element.scrollTop = element.scrollHeight
-  }, [])
+    jumpToEnd()
+  }, [jumpToEnd])
 
   return (
     <ConversationRevealContext.Provider value={reveal}>
@@ -521,11 +493,7 @@ function Log({
               />
             ) : null}
           </div>
-          {away ? (
-            <button type="button" className={styles.toEnd} onClick={jumpToEnd}>
-              Back to bottom
-            </button>
-          ) : null}
+          {away ? <BackToBottom onClick={backToEnd} /> : null}
           <SessionPanelHost />
           <AgentViewerHost />
         </div>

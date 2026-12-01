@@ -79,8 +79,9 @@
 }
 
 /* Back to bottom sits in the same end gutter, so a tall docked panel would
-   cover it: it moves clear of the panel's box too, at the same 348px. */
-.body:has([data-session-panel='docked']:not([hidden])) .toEnd {
+   cover it: it moves clear of the panel's box too, at the same 348px. The
+   pill itself is BackToBottom.module.css, which the viewer draws too. */
+.body:has([data-session-panel='docked']:not([hidden])) [data-back-to-bottom] {
   right: 348px;
 }
 
@@ -117,20 +118,6 @@
   border-radius: var(--dsw-radius-sm);
   background: var(--dsw-static-red-400-a12, var(--dsw-alias-bg-layer-2));
   font-size: 12px;
-}
-
-.toEnd {
-  position: absolute;
-  right: 16px;
-  bottom: 16px;
-  padding: 4px 12px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 999px;
-  background: var(--dsw-alias-bg-layer-1);
-  color: inherit;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
 }
 
 .empty {

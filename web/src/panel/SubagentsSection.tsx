@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 
 import type { WebError } from '../api/wire'
+import Working from '../chat/Working'
 import { useAgentViewer } from '../conversation/agentViewer'
 import { useConversationReveal } from '../conversation/reveal'
 import { useFocusLeave } from '../interactions/focus'
@@ -118,7 +119,14 @@ function RunLine({ row, headingId, now, error, onOpen }: RunLineProps) {
       <span data-row-part="lines">
         <span data-row-part="content">{name}</span>
         <span data-row-part="detail" data-tone={error === null ? undefined : 'error'}>
-          {error === null ? runStatusText[state] : `Failed: ${error.error}`}
+          {error !== null ? (
+            `Failed: ${error.error}`
+          ) : state === 'running' ? (
+            // A running subagent spins the way the TUI's working line does.
+            <Working label={runStatusText[state]} />
+          ) : (
+            runStatusText[state]
+          )}
         </span>
       </span>
     </>
